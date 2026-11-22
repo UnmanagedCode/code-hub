@@ -25,7 +25,7 @@ const walk = (rel) => {
 if (built) walk('');
 const html = built ? readFileSync(indexPath, 'utf8') : '';
 const read = (rel) => readFileSync(path.join(DEFAULT_DIST, rel), 'utf8');
-const HOST = ['/pluginBridge.js', '/pluginTheme.css'];
+const HOST = ['../../pluginBridge.js', '../../pluginTheme.css'];
 const refs = () => [...html.matchAll(/\s(?:src|href)="([^"]*)"/g)].map((m) => m[1]);
 const TYPES = { js: /^(?:text|application)\/javascript/, css: /^text\/css/, webmanifest: /^application\/manifest\+json/, svg: /^image\/svg\+xml/ };
 
@@ -42,14 +42,13 @@ test('dist holds the bundles, theme-init.js, the manifest and the icon, and no .
   assert.deepEqual(files.filter((f) => f.endsWith('.map')), []);
 });
 
-// Invariant: the built page has no inline script or style, only relative URLs besides the two host URLs,
-// relative PWA links, and the head order kept.
+// Invariant: the built page has no inline script or style, only relative URLs (the two host links included,
+// left exactly as written in the source), relative PWA links, and the head order kept.
 test('built index.html: no inline script/style, relative URLs, head order kept', () => {
   assert.equal(/<script(?![^>]*\bsrc=)[^>]*>/.test(html), false, 'inline <script>');
   assert.equal(/<style[\s>]/.test(html), false, '<style>');
   assert.equal(/\sstyle\s*=/.test(html), false, 'style=');
   for (const u of refs()) {
-    if (HOST.includes(u)) continue;
     assert.ok(!/^(?:\/|[a-z][a-z0-9+.-]*:)/i.test(u), `not relative: ${u}`);
   }
   assert.match(html, /<link rel="manifest" href="manifest\.webmanifest"/);
@@ -57,7 +56,7 @@ test('built index.html: no inline script/style, relative URLs, head order kept',
   const order = headTags(html)
     .filter((t) => t.tag === 'script' || (t.tag === 'link' && /rel="stylesheet"/.test(t.attrs)))
     .map((t) => t.attrs.match(/(?:src|href)="([^"]+)"/)[1]);
-  assert.deepEqual(order.slice(0, 3), ['/pluginBridge.js', '/pluginTheme.css', 'theme-init.js']);
+  assert.deepEqual(order.slice(0, 3), [...HOST, 'theme-init.js']);
   assert.match(order[3], /^\.\/assets\/index-[A-Za-z0-9_-]+\.js$/);
 });
 
