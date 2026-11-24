@@ -19,6 +19,7 @@ const records = (root) => {
   const f = errorLog(root);
   return existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
 };
+const token = (p) => `${p}-${crypto.randomBytes(4).toString('hex')}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function spawnHub(t, root, { stdin = 'ignore', env = {} } = {}) {
@@ -61,14 +62,20 @@ for (const [stream, cmd] of [['stderr', 'write-stderr'], ['stdout', 'write-stdou
     const { proc, base } = await spawnHub(t, root, { stdin: 'pipe' });
     proc.stdout.destroy();
     proc.stderr.destroy();
-    proc.stdin.write(`${cmd} one\n${cmd} two\n`);
-    await waitFor(() => proc.exitCode !== null || records(root).some((r) => r.kind === 'stdioError' && r.stream === stream));
+    const stdioRecs = () => records(root).filter((r) => r.kind === 'stdioError' && r.stream === stream);
+    proc.stdin.write(`${cmd} one\n`);
+    await waitFor(() => proc.exitCode !== null || stdioRecs().length > 0);
     assert.equal(proc.exitCode, null, `hub exited with ${proc.exitCode}`);
     assert.equal(proc.signalCode, null);
-    const recs = records(root).filter((r) => r.kind === 'stdioError');
-    assert.ok(recs.some((r) => r.stream === stream && r.code === 'EPIPE' && r.action === 'continue'), JSON.stringify(recs));
-    await sleep(100); // let the second write's error land before counting
-    assert.equal(records(root).filter((r) => r.kind === 'stdioError' && r.stream === stream).length, 1);
+    assert.ok(stdioRecs().some((r) => r.code === 'EPIPE' && r.action === 'continue'), JSON.stringify(stdioRecs()));
+    // A later direct write emits a second 'error' (the stream is not destroyed by the first).
+    // The marker rejection, in the same chunk, is handled after that error event, so its
+    // record shows the second error has already been dispatched, with nothing to wait out.
+    const marker = token('after-second-write');
+    proc.stdin.write(`${cmd} two\nreject ${marker}\n`);
+    await waitFor(() => proc.exitCode !== null || records(root).some((r) => r.kind === 'unhandledRejection' && r.message === marker));
+    assert.equal(proc.exitCode, null, `hub exited on the second stream error with ${proc.exitCode}`);
+    assert.equal(stdioRecs().length, 1, 'only the first error per stream is recorded');
     assert.equal((await fetch(`${base}/api/health`)).status, 200);
   });
 }
@@ -98,7 +105,6 @@ test('P1b: the bridge EADDRINUSE console.error into a closed stdio peer leaves t
   assert.equal((await listed()).status, 'ready');
 });
 
-const token = (p) => `${p}-${crypto.randomBytes(4).toString('hex')}`;
 
 // Invariant: an unhandled rejection is written to the error log with
 // action 'continue' and never terminates the hub.

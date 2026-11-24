@@ -58,7 +58,7 @@ The hub's own crash record, written only by a direct `node server.js` run (`inst
 - Bound: when a record would take the file past `ERROR_LOG_CAP_BYTES`, the file is renamed to `hub-errors.log.1` (one generation, overwriting the previous) and a fresh file begins. Constants live in `src/errorLog.js`.
 - Writing is synchronous and never throws; it is a no-op returning `false` when the data dir is unset or unwritable, and creates nothing eagerly.
 - Cause: `console.*` swallows stream errors, so console output into a closed peer is harmless. A direct `process.stdout.write` / `process.stderr.write` after the peer closes emits an unhandled `'error'` that Node turns into exit code `1`. No hub code does that directly today; the stdio guard exists to record and survive the next one.
-- Limitations: no endpoint serves the file. After a stdio error all further console output from that process is lost. Only the first error per stream is recorded.
+- Limitations: no endpoint serves the file. After a stdio error, output to that stream is lost (the other stream still works). Only the first error per stream is recorded.
 
 ## Machine-local registration: `registrations.json` (`$CONDUCTOR_PLUGIN_DATA_DIR/registrations.json`)
 

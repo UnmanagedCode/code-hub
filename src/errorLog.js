@@ -31,13 +31,15 @@ export function recordHubError({ kind, action, stream, error }) {
       kind,
       action,
       ...(stream ? { stream } : {}),
-      code: error?.code ?? null,
+      code: typeof error?.code === 'string' ? clip(error.code) : typeof error?.code === 'number' ? error.code : null,
       message: clip(error instanceof Error ? error.message : util.inspect(error, { depth: 2 })),
       stack: clip(error?.stack ?? null),
     }) + '\n';
     let size = 0;
     try { size = fs.statSync(file).size; } catch (e) { if (e.code !== 'ENOENT') throw e; }
-    if (size + Buffer.byteLength(line) > ERROR_LOG_CAP_BYTES) fs.renameSync(file, `${file}.1`);
+    // Every field is bounded, so one line is far below the cap: rotation always
+    // leaves room for it. Rotate only a file that exists and has content.
+    if (size > 0 && size + Buffer.byteLength(line) > ERROR_LOG_CAP_BYTES) fs.renameSync(file, `${file}.1`);
     fs.appendFileSync(file, line, { mode: 0o600 });
     return true;
   } catch {

@@ -5,8 +5,10 @@ const where = () => { try { return errorLogFile(); } catch { return 'no data dir
 
 export function installProcessGuards() {
   // Losing our own console is not state corruption: record the first error per
-  // stream, swallow it and every later one (the stream is destroyed after the
-  // first, so later writes are no-ops), and keep running. Never writes to the
+  // stream, swallow it and every later one, and keep running. The stream is NOT
+  // destroyed by the error, so every later direct write emits another 'error':
+  // the listener must stay on (`on`, not `once`) or the next one is unhandled,
+  // and `seen` keeps those repeats out of the record. Never writes to the
   // console: it has just failed.
   for (const stream of ['stdout', 'stderr']) {
     let seen = false;

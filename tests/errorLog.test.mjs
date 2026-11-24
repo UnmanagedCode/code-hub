@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync, statSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, statSync, existsSync, readdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { mkRoot, rmRoot, dataDirIn } from './helpers.mjs';
 import { recordHubError, errorLogFile, ERROR_LOG_CAP_BYTES, MAX_FIELD_CHARS } from '../src/errorLog.js';
 
@@ -56,6 +57,8 @@ test('E2: crossing the cap rotates to a single .1 generation', async (t) => {
   recordHubError({ kind: 'uncaughtException', action: 'exit', error: new Error('again') });
   assert.equal(readFileSync(`${f}.1`, 'utf8'), 'y'.repeat(ERROR_LOG_CAP_BYTES - 10));
   assert.equal(lines(f).length, 1);
+  // Exactly one older generation: no .2 (or any other sibling) after two rotations.
+  assert.deepEqual(readdirSync(dirname(f)).filter((n) => n.startsWith('hub-errors.log')).sort(), ['hub-errors.log', 'hub-errors.log.1']);
 });
 
 // Invariant: one record cannot blow the bound.
@@ -77,4 +80,19 @@ test('E4: without a data dir it returns false, throws nothing, writes nothing', 
   delete process.env.CONDUCTOR_PLUGIN_DATA_DIR;
   assert.equal(recordHubError({ kind: 'uncaughtException', action: 'exit', error: new Error('x') }), false);
   assert.equal(existsSync(dataDirIn(r)), false);
+});
+
+// Invariant: a single record never exceeds the cap and is never lost to rotation,
+// whatever the error's own fields hold.
+test('E5: a huge error.code is clipped; the record lands within the cap, with or without a file', async (t) => {
+  await root(t);
+  const f = errorLogFile();
+  const err = () => Object.assign(new Error('x'), { code: 'c'.repeat(2 * 1024 * 1024) });
+  assert.equal(recordHubError({ kind: 'uncaughtException', action: 'exit', error: err() }), true, 'no existing file');
+  assert.ok(statSync(f).size <= ERROR_LOG_CAP_BYTES);
+  assert.ok(lines(f)[0].code.length <= MAX_FIELD_CHARS);
+  assert.equal(existsSync(`${f}.1`), false, 'nothing to rotate');
+  assert.equal(recordHubError({ kind: 'uncaughtException', action: 'exit', error: err() }), true, 'existing file');
+  assert.ok(statSync(f).size <= ERROR_LOG_CAP_BYTES);
+  assert.ok(lines(f).every((r) => r.code.length <= MAX_FIELD_CHARS));
 });
