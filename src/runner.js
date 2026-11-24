@@ -218,12 +218,14 @@ export function stop({ id, pgid }) {
   t.unref();
 }
 
+// A pgid worth signalling as `-pgid`. kill(-1, sig) signals every process the
+// hub may signal, kill(-0, 0) probes the hub's own group, and group 1 is init's,
+// never ours. Persisted pids come off a hand-editable state.json, so callers
+// that kill by a stored pid check this first.
+export function validPgid(pgid) { return Number.isInteger(pgid) && pgid > 1; }
+
 // True while any member of process group `pgid` exists (the leader alone is not
 // enough: a wrapper can exit while its child keeps holding the port).
-function validPgid(pgid) { return Number.isInteger(pgid) && pgid > 0; }
-
-// A non-positive or missing pgid is never a group: kill(-0, 0) would probe this
-// process's own group.
 export function groupAlive(pgid) {
   if (!validPgid(pgid)) return false;
   try { process.kill(-pgid, 0); return true; } catch (e) {

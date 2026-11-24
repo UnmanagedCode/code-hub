@@ -146,7 +146,13 @@ function scheduleRetry(why) {
   retryTimer.unref();
 }
 
-async function evaluate() {
+// Every call site is fire-and-forget: a throw inside the evaluation (an empty
+// dial-candidate list, a subscriber callback) must be logged, not left unhandled.
+function evaluate() {
+  evaluateNow().catch((e) => console.error('[hostRelay] relay evaluation failed unexpectedly:', e));
+}
+
+async function evaluateNow() {
   const myGen = gen;
   clearTimeout(retryTimer);
   retryTimer = null;

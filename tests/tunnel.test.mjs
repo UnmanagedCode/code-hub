@@ -57,3 +57,13 @@ test('available() with no argument is bounded by PROBE_TIMEOUT_MS', async (t) =>
   assert.ok(took >= tunnel.PROBE_TIMEOUT_MS - 50, `gave up only at the bound (${took}ms)`);
   assert.ok(took < tunnel.PROBE_TIMEOUT_MS + 3000, `answered within PROBE_TIMEOUT_MS plus slack (${took}ms)`);
 });
+
+// Invariant: an invalid pid never reaches process.kill(-pid); kill(-1) would
+// signal every process the hub may signal.
+test('stopTunnel never signals an invalid pid', (t) => {
+  const kill = t.mock.method(process, 'kill', () => true);
+  for (const bad of [0, 1, -5, 1.5, NaN, '123', null, undefined]) tunnel.stopTunnel(bad);
+  assert.equal(kill.mock.callCount(), 0);
+  tunnel.stopTunnel(4242); // control: a valid pid is signalled (mocked, so nothing really is)
+  assert.deepEqual(kill.mock.calls.map((c) => c.arguments), [[-4242, 'SIGTERM']]);
+});
