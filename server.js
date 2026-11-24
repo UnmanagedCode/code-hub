@@ -7,6 +7,7 @@ import { DEFAULT_DIST, mountUi, securityHeaders, terminalHandlers } from './src/
 import * as appManager from './src/appManager.js';
 import * as hostRelay from './src/hostRelay.js';
 import { migrateLegacyStore } from './src/migrateStore.js';
+import { installProcessGuards } from './src/processGuard.js';
 
 // `distDir` is a test seam: the built UI to serve.
 export function createServer({ distDir = DEFAULT_DIST } = {}) {
@@ -55,7 +56,9 @@ export async function start({ port = Number(process.env.PORT) || 7000, host = pr
   return server;
 }
 
-// Direct-run guard: only auto-start when invoked as `node server.js`.
+// Direct-run guard: only auto-start (and install the process guards, which
+// tests importing start() must not get) when invoked as `node server.js`.
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  installProcessGuards();
   start().catch((e) => { console.error(e); process.exit(1); });
 }

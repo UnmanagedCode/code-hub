@@ -609,7 +609,8 @@ export async function start(id) {
   // visible, so no listing can show it `starting` with nothing to wait on.
   store.apps[id] = rec;
   trackTransition(id, rec, { settled: proc.settled, wantsAutoShare, readConfig });
-  proc.settled.then(() => syncExposures());
+  proc.settled.then(() => syncExposures())
+    .catch((e) => console.error(`[code-hub] ${id}: syncing exposures after the start settled failed:`, e));
   await persist();
   return { ...rec, urls: urlsFor(id, port) };
 }

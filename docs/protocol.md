@@ -25,7 +25,7 @@ There is **no `stop` command**: code-hub owns the lifecycle and stops an app by 
 
 ## Data dir: `$CONDUCTOR_PLUGIN_DATA_DIR`
 
-Every file code-hub persists (logs, `registrations.json`, `app-settings.json`, `hub-settings.json`, `state.json`, the `relay/` rendezvous dir) lives in its data dir, `$CONDUCTOR_PLUGIN_DATA_DIR` — under code-conductor `<projectsRoot>/.code-conductor/plugins/data/code-hub/`. This page and the others write paths relative to it.
+Every file code-hub persists (logs, `registrations.json`, `app-settings.json`, `hub-settings.json`, `state.json`, `hub-errors.log`, the `relay/` rendezvous dir) lives in its data dir, `$CONDUCTOR_PLUGIN_DATA_DIR` — under code-conductor `<projectsRoot>/.code-conductor/plugins/data/code-hub/`. This page and the others write paths relative to it.
 
 - The variable must be a non-empty absolute path. Otherwise boot exits non-zero, printing `CONDUCTOR_PLUGIN_DATA_DIR is not set — code-hub keeps its data in the directory code-conductor provides; to run code-hub standalone, set CONDUCTOR_PLUGIN_DATA_DIR to an absolute directory path` (a relative or empty value prints `… must be an absolute path (got …)`). Error code `ENODATADIR`.
 - Standalone: `CONDUCTOR_PLUGIN_DATA_DIR=<dir> npm start`. code-hub creates `<dir>` lazily on first write.
@@ -41,6 +41,24 @@ Every file code-hub persists (logs, `registrations.json`, `app-settings.json`, `
 - Retention: the `.log`/`.log.1` of an id that is not running and not mid-start is deleted once its last write is older than `LOG_RETENTION_MS`; an orphan `.log.1` likewise. A running app's log is never deleted. Stopping an app keeps its log.
 - Limitations: lines written between the copy and the truncate are lost. Nothing rotates while no code-hub runs, so the log can grow far past `LOG_CAP_BYTES`; the first sweep at boot keeps only its last `LOG_CAP_BYTES` in `.log.1` and drops the rest of the backlog. That `.log.1` stays until the next rotation overwrites it, the app's next start deletes it, or — for an id that is not running — retention removes it after `LOG_RETENTION_MS`.
 - Constants live in `src/appLog.js`. No API endpoint serves these files; `App.error` carries the crash tail. MCP `list_apps` in json format carries a crashed app's whole retained output ring as `output` (`outputTruncated` when the ring dropped older bytes) and the file's path as `logFile`.
+
+## Hub error log: `hub-errors.log` (`$CONDUCTOR_PLUGIN_DATA_DIR/hub-errors.log`)
+
+The hub's own crash record, written only by a direct `node server.js` run (`installProcessGuards()` in `src/processGuard.js`; `start()` alone installs nothing). Directly in the data dir, not under `logs/` (the app-log sweep owns that). Mode `0600`.
+
+- One JSON line per record: `at` (ISO time), `kind`, `action`, `stream` (only for `stdioError`), `code` (`error.code` or `null`), `message` (`error.message`, or the inspected value for a non-`Error`), `stack` (or `null`). `message` and `stack` are each cut to `MAX_FIELD_CHARS`.
+- Policy by `kind`:
+
+| `kind` | When | `action` |
+|---|---|---|
+| `stdioError` | an `'error'` event on the hub's own `process.stdout` / `process.stderr` (e.g. `EPIPE` once the reader is gone) | `continue` |
+| `unhandledRejection` | a rejection with no handler | `continue` |
+| `uncaughtException` | a synchronous throw reaching the top | `exit` — recorded first, then exit code `1` |
+
+- Bound: when a record would take the file past `ERROR_LOG_CAP_BYTES`, the file is renamed to `hub-errors.log.1` (one generation, overwriting the previous) and a fresh file begins. Constants live in `src/errorLog.js`.
+- Writing is synchronous and never throws; it is a no-op returning `false` when the data dir is unset or unwritable, and creates nothing eagerly.
+- Cause: `console.*` swallows stream errors, so console output into a closed peer is harmless. A direct `process.stdout.write` / `process.stderr.write` after the peer closes emits an unhandled `'error'` that Node turns into exit code `1`. No hub code does that directly today; the stdio guard exists to record and survive the next one.
+- Limitations: no endpoint serves the file. After a stdio error, output to that stream is lost (the other stream still works). Only the first error per stream is recorded.
 
 ## Machine-local registration: `registrations.json` (`$CONDUCTOR_PLUGIN_DATA_DIR/registrations.json`)
 

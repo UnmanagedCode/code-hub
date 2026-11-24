@@ -483,3 +483,14 @@ test('a crashed child reports reason and outputTruncated; error keeps reason + t
   assert.equal(big.outputTruncated, true);
   assert.ok(big.output.length <= runner.OUTPUT_CAP);
 });
+
+// Invariant: a pgid that is not a real group (0, 1 = init's, junk) is never
+// signalled or probed; kill(-1, sig) would reach every process the hub may signal.
+test('stop and groupAlive ignore pgid 0, 1 and non-integers', (t) => {
+  const kill = t.mock.method(process, 'kill', () => true);
+  for (const bad of [0, 1, -5, 1.5, NaN, '123', null, undefined]) {
+    runner.stop({ id: 'x', pgid: bad });
+    assert.equal(runner.groupAlive(bad), false);
+  }
+  assert.equal(kill.mock.callCount(), 0);
+});

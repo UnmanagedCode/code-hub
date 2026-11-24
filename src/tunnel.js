@@ -1,4 +1,5 @@
 import { spawn, execFile } from 'node:child_process';
+import { validPgid } from './runner.js';
 
 // Binary is overridable so tests can inject a fake that prints a canned URL.
 function bin() {
@@ -57,6 +58,6 @@ export function startTunnel(port) {
 }
 
 export function stopTunnel(pid) {
-  if (!pid) return;
+  if (!validPgid(pid)) return;
   try { process.kill(-pid, 'SIGTERM'); } catch { /* already gone */ }
 }

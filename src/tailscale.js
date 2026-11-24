@@ -1,6 +1,7 @@
 import { spawn, execFile } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
 import { pidAlive } from './state.js';
+import { validPgid } from './runner.js';
 
 // Binary is overridable so tests can inject a fake that prints canned status
 // JSON and a canned funnel banner.
@@ -151,7 +152,7 @@ export function looksLikeFunnel(pid) {
 // leaves a seam here for a fallback off-command, should tailscale ever stop
 // removing a foreground funnel's config on exit.
 export function stopFunnel(pid) {
-  if (!pid) return;
+  if (!validPgid(pid)) return;
   try { process.kill(-pid, 'SIGTERM'); } catch { /* already gone */ }
 }
 
@@ -163,7 +164,7 @@ export function stopFunnel(pid) {
 // Polls rather than awaiting an exit event — after a code-hub restart the
 // child is ours only by pid, there is no ChildProcess to listen to.
 export async function waitForExit(pid, { timeoutMs = EXIT_TIMEOUT_MS, intervalMs = 25 } = {}) {
-  if (!pid) return;
+  if (!validPgid(pid)) return;
   const deadline = Date.now() + timeoutMs;
   while (pidAlive(pid)) {
     if (Date.now() >= deadline) {
