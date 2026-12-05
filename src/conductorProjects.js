@@ -24,12 +24,15 @@ import { isWorktreeId } from './projects.js';
 // that does not exist locally.
 const LOCAL_SYSTEM = 'local';
 
-// Loopback fetch of a listing the conductor serves behind its own cache. If it
-// can't answer in 2s it is wedged, and a wedged conductor must not hold up a
-// listing that is otherwise entirely filesystem-derived. The signal is passed
-// to `fetch`, so it bounds body consumption too — a conductor that accepts the
-// connection and then streams forever is still bounded.
-const FETCH_TIMEOUT_MS = 2000;
+// Budget for one loopback fetch of a listing the conductor serves behind its
+// own cache. An uncached listing of ~65 projects was measured at 4.6–6.1s over
+// loopback, so the budget sits well above that; a conductor past it is wedged.
+// A wedged conductor cannot hold up a listing: `snapshot()` never awaits a
+// refresh, so only `appManager.init()`'s one awaited refresh pays the full
+// budget, as a delay to boot. The abort signal is passed to `fetch`, so it
+// bounds body consumption too — a conductor that accepts the connection and
+// then streams forever is still bounded.
+const FETCH_TIMEOUT_MS = 15000;
 
 // At most one conductor call per 5s however many UI clients poll at 2s. The
 // window is counted from the end of the previous ATTEMPT, success or not (see
@@ -44,6 +47,9 @@ const OVERLAY_TTL_MS = 5000;
 let cache = new Map();
 let lastAttemptAt = 0;
 let inFlight = null;
+// True from the first failed refresh of a streak until the next success; it is
+// what holds the log to one warning per streak.
+let failing = false;
 
 let fetchImpl = (...args) => fetch(...args);
 let now = () => Date.now();
@@ -58,6 +64,7 @@ export function _reset() {
   cache = new Map();
   lastAttemptAt = 0;
   inFlight = null;
+  failing = false;
   fetchImpl = (...args) => fetch(...args);
   now = () => Date.now();
 }
@@ -73,28 +80,52 @@ export function snapshot() {
   return cache;
 }
 
+// Why a refresh failed, as one line for the log.
+function describeFailure(e) {
+  if (e?.name === 'TimeoutError') return `timed out after ${FETCH_TIMEOUT_MS}ms`;
+  const code = e?.cause?.code;
+  const msg = e?.message ?? String(e);
+  return code ? `${msg} (${code})` : msg;
+}
+
 // Fetch the catalog and replace the snapshot. Never rejects; single-flight, so
 // concurrent callers share one conductor call. `appManager.init()` awaits this
 // once, off the request path, so the very first `GET /api/apps` already has an
-// overlay.
+// overlay. Every failure keeps the last good answer and is logged once per
+// failure streak, with a note when a refresh next succeeds.
 export async function refresh() {
   if (!isEmbedded()) return;
   if (inFlight) return inFlight;
   inFlight = (async () => {
+    const url = `${process.env.CONDUCTOR_URL}/api/projects`;
+    // A cleared setTimeout rather than AbortSignal.timeout, so the budget runs
+    // on the clock that `t.mock.timers` drives.
+    const ac = new AbortController();
+    const timer = setTimeout(
+      () => ac.abort(new DOMException(`timed out after ${FETCH_TIMEOUT_MS}ms`, 'TimeoutError')),
+      FETCH_TIMEOUT_MS,
+    );
     try {
-      const res = await fetchImpl(`${process.env.CONDUCTOR_URL}/api/projects`, {
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      });
-      if (!res.ok) return;
+      const res = await fetchImpl(url, { signal: ac.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const rows = await res.json();
-      if (!Array.isArray(rows)) return;
+      if (!Array.isArray(rows)) throw new Error('response body is not a JSON array');
       cache = buildSnapshot(rows);
-    } catch {
-      // Conductor down, restarting on another port, timed out, non-JSON body:
-      // every one of these keeps the last good answer. Silent by design — the
-      // conductor is optional context, and a warning on every listing would
-      // be noise, not a signal.
+      if (failing) {
+        failing = false;
+        console.log(`[code-hub] conductor project overlay: GET ${url} succeeded again (${cache.size} projects)`);
+      }
+    } catch (e) {
+      if (!failing) {
+        failing = true;
+        console.warn(
+          `[code-hub] conductor project overlay: GET ${url} failed — ${describeFailure(e)}; ` +
+          `keeping the last good answer (${cache.size} projects) and retrying; ` +
+          'further failures are not logged until a refresh succeeds',
+        );
+      }
     } finally {
+      clearTimeout(timer);
       lastAttemptAt = now();
       inFlight = null;
     }
