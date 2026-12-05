@@ -23,8 +23,9 @@ import crypto from 'node:crypto';
 // and every `__hubauth` param is removed from the request line forwarded
 // upstream.
 //
-// `auth: false` (LAN shares only) skips all of the above entirely — every
-// request and upgrade forwards unconditionally, no creds/token exist.
+// `auth: false` (LAN shares only) skips all of the above: requests and
+// upgrades forward with no gate (`__hubauth` is still removed from upgrade
+// request lines), no creds/token exist.
 //
 // `tls: { key, cert }` (LAN shares only) makes the proxy serve HTTPS instead of
 // plain HTTP, so the token/cookie/Basic-Auth are encrypted on the LAN hop; the
@@ -100,7 +101,9 @@ function splitHubauth(rawUrl) {
   let found = false;
   const kept = [];
   for (const segment of beforeHash.slice(q + 1).split('&')) {
-    const [[name, value] = []] = new URLSearchParams(segment);
+    // The leading '&' stops URLSearchParams from stripping a '?' that opens
+    // the segment, which the URL parser (given the whole query) keeps.
+    const [[name, value] = []] = new URLSearchParams(`&${segment}`);
     if (name === '__hubauth') {
       found = true;
       if (token === null) token = value;
@@ -131,8 +134,9 @@ function splitHubauth(rawUrl) {
 // starting with `auth: false` — this is what lets `setAuth(true)` gate the
 // proxy later with no restart and no new token, so a URL/QR handed out while
 // unauthed (or before an off→on toggle) stays valid for the proxy's whole
-// lifetime. `auth: false` only skips the gate itself: every HTTP request and
-// WS upgrade is forwarded unconditionally, and `username`/`password` read as
+// lifetime. `auth: false` only skips the gate itself: HTTP requests and
+// WS upgrades forward with no gate (`__hubauth` is still removed from upgrade
+// request lines), and `username`/`password` read as
 // `null` (they're hidden, not absent) until auth is turned on.
 export async function startAuthProxy(targetPort, { username = 'hub', password = null, host = '127.0.0.1', port = 0, auth = true, tls = null } = {}) {
   let currentUsername = username;

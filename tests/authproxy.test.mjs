@@ -551,3 +551,71 @@ test('a pinned port already held rejects with EADDRINUSE and leaves nothing list
   });
   await new Promise((r) => probe.close(r));
 });
+
+// Raw HTTP request line, so the request-target reaches the proxy un-normalised.
+function rawHttp(port, path, cookie = null) {
+  return new Promise((resolve, reject) => {
+    const sock = net.connect(port, '127.0.0.1', () => {
+      sock.write(`GET ${path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n${cookie ? `Cookie: ${cookie}\r\n` : ''}\r\n`);
+    });
+    let buf = '';
+    sock.on('data', (d) => (buf += d));
+    sock.on('end', () => resolve(buf.split('\r\n')[0]));
+    sock.on('error', reject);
+  });
+}
+
+test('auth:false strips a wrong or empty __hubauth token from an upgrade', async (t) => {
+  const up = await upstream();
+  const proxy = await startAuthProxy(up.port, { auth: false });
+  t.after(() => { proxy.close(); up.server.close(); });
+
+  await rawUpgrade(proxy.port, null, 'PING', null, '/ws?__hubauth=nope&k=1');
+  await rawUpgrade(proxy.port, null, 'PING', null, '/ws?__hubauth=&k=1');
+  assert.deepEqual(up.seen, ['/ws?k=1', '/ws?k=1']); // removal does not depend on the token matching
+});
+
+test('kept params are forwarded verbatim, not re-encoded', async (t) => {
+  const up = await upstream();
+  const proxy = await startAuthProxy(up.port);
+  t.after(() => { proxy.close(); up.server.close(); });
+
+  const res = await rawUpgrade(proxy.port, null, 'PING', null, `/ws?c=%2f&__hubauth=${proxy.token}&d=a+b`);
+  assert.match(res.statusLine, /101/);
+  assert.deepEqual(up.seen, ['/ws?c=%2f&d=a+b']);
+});
+
+test('the first __hubauth occurrence decides, as on the HTTP path', async (t) => {
+  const up = await upstream();
+  const proxy = await startAuthProxy(up.port);
+  t.after(() => { proxy.close(); up.server.close(); });
+
+  const res = await rawUpgrade(proxy.port, null, 'PING', null, `/ws?__hubauth=&__hubauth=${proxy.token}`);
+  assert.match(res.statusLine, /401/);
+  assert.deepEqual(up.seen, []);
+});
+
+test('a ?-prefixed __hubauth name gets the same auth outcome as over HTTP', async (t) => {
+  const up = await upstream();
+  const proxy = await startAuthProxy(up.port);
+  t.after(() => { proxy.close(); up.server.close(); });
+
+  // `??__hubauth=<token>` names the param `?__hubauth`, which is not the token.
+  assert.match(await rawHttp(proxy.port, `/??__hubauth=${proxy.token}`), /401/);
+  const ws = await rawUpgrade(proxy.port, null, 'PING', null, `/ws??__hubauth=${proxy.token}`);
+  assert.match(ws.statusLine, /401/);
+  assert.deepEqual(up.seen, []);
+});
+
+test('a ?-prefixed __hubauth name is forwarded on an upgrade exactly as over HTTP', async (t) => {
+  const up = await upstream();
+  const proxy = await startAuthProxy(up.port);
+  t.after(() => { proxy.close(); up.server.close(); });
+
+  const exchange = await fetch(`http://127.0.0.1:${proxy.port}/?__hubauth=${proxy.token}`, { redirect: 'manual' });
+  const cookie = exchange.headers.get('set-cookie').split(';')[0];
+  const path = '/ws?a=1&?__hubauth=hello';
+  const ws = await rawUpgrade(proxy.port, null, 'PING', cookie, path);
+  assert.match(ws.statusLine, /101/);
+  assert.deepEqual(up.seen, [path]); // the HTTP path forwards req.url untouched too
+});
