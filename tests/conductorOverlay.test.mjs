@@ -23,13 +23,25 @@ function cleanup() {
 }
 
 // Land a known-good snapshot, then make the next fetch fail the given way.
-async function goodThen(failingImpl) {
+// Returns the console.warn calls (as joined strings) the failed refresh made;
+// console is mocked for the test so nothing leaks into the runner's output.
+async function goodThen(t, failingImpl) {
+  const warns = captureConsole(t).warns;
   embed();
   conductorProjects._setFetchImpl(async () => ok([row('alpha', '/trees/alpha')]));
   await conductorProjects.refresh();
   assert.equal(conductorProjects.snapshot().get('alpha'), '/trees/alpha', 'setup: first fetch must land');
   conductorProjects._setFetchImpl(failingImpl);
   await conductorProjects.refresh();
+  return warns;
+}
+
+function captureConsole(t) {
+  const warns = [];
+  const logs = [];
+  t.mock.method(console, 'warn', (...a) => { warns.push(a.join(' ')); });
+  t.mock.method(console, 'log', (...a) => { logs.push(a.join(' ')); });
+  return { warns, logs };
 }
 
 test('a successful fetch maps each local project name to its recorded tree', async (t) => {
@@ -68,14 +80,18 @@ test('CONDUCTOR_URL alone (no plugin id) is not embedded — still no fetch', as
 
 test('a non-2xx response keeps the last good snapshot', async (t) => {
   t.after(cleanup);
-  await goodThen(async () => ({ ok: false, status: 503, json: async () => [] }));
+  const warns = await goodThen(t, async () => ({ ok: false, status: 503, json: async () => [] }));
   assert.equal(conductorProjects.snapshot().get('alpha'), '/trees/alpha');
+  assert.equal(warns.length, 1);
+  assert.match(warns[0], /503/);
 });
 
 test('a body that is not JSON keeps the last good snapshot', async (t) => {
   t.after(cleanup);
-  await goodThen(async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token c'); } }));
+  const warns = await goodThen(t, async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('Unexpected token c'); } }));
   assert.equal(conductorProjects.snapshot().get('alpha'), '/trees/alpha');
+  assert.equal(warns.length, 1);
+  assert.match(warns[0], /Unexpected token c/);
 });
 
 test('a JSON body that is not an array keeps the last good snapshot', async (t) => {
@@ -84,9 +100,11 @@ test('a JSON body that is not an array keeps the last good snapshot', async (t) 
   // guard it walks character by character, every char is refused as a row,
   // and the snapshot is replaced by an empty Map — a silent emptying of the
   // listing rather than a retained answer. A non-iterable body (an object)
-  // would only throw into the same silent catch and prove nothing.
-  await goodThen(async () => ok('["alpha"]'));
+  // would only throw into the same failure path and prove nothing.
+  const warns = await goodThen(t, async () => ok('["alpha"]'));
   assert.deepEqual([...conductorProjects.snapshot()], [['alpha', '/trees/alpha']]);
+  assert.equal(warns.length, 1);
+  assert.match(warns[0], /JSON array/);
 });
 
 test('a successful EMPTY array replaces the snapshot — retention is for failures only', async (t) => {
@@ -94,24 +112,32 @@ test('a successful EMPTY array replaces the snapshot — retention is for failur
   // The conductor answering "no projects" is an answer, not a failure: the
   // last known project may genuinely be gone, and holding it would keep a
   // card for a tree nothing owns.
-  await goodThen(async () => ok([]));
+  const warns = await goodThen(t, async () => ok([]));
   assert.equal(conductorProjects.snapshot().size, 0);
+  assert.equal(warns.length, 0, 'an empty answer is a success, not a failure');
 });
 
 test('a refused connection keeps the last good snapshot', async (t) => {
   t.after(cleanup);
-  await goodThen(async () => { throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }); });
+  // Shaped like undici's: a generic message with the errno on `cause`.
+  const warns = await goodThen(t, async () => {
+    throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }) });
+  });
   assert.equal(conductorProjects.snapshot().get('alpha'), '/trees/alpha');
+  assert.equal(warns.length, 1);
+  assert.match(warns[0], /fetch failed/);
+  assert.match(warns[0], /ECONNREFUSED/);
 });
 
 test('a timeout keeps the last good snapshot, and refresh() still resolves', async (t) => {
   t.after(cleanup);
-  // What AbortSignal.timeout() produces when the budget runs out, raised
-  // without waiting out a real 2s.
-  await goodThen(async () => {
+  // A TimeoutError as the budget's abort raises it, thrown without waiting.
+  const warns = await goodThen(t, async () => {
     throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
   });
   assert.equal(conductorProjects.snapshot().get('alpha'), '/trees/alpha');
+  assert.equal(warns.length, 1);
+  assert.match(warns[0], /timed out/);
 });
 
 test('the fetch carries an abort signal, so the call is bounded', async (t) => {
@@ -125,7 +151,7 @@ test('the fetch carries an abort signal, so the call is bounded', async (t) => {
 
   await conductorProjects.refresh();
   assert.equal(seen.url, 'http://127.0.0.1:1/api/projects');
-  assert.ok(seen.opts?.signal instanceof AbortSignal, 'no abort signal ⇒ the 2s budget is not enforced');
+  assert.ok(seen.opts?.signal instanceof AbortSignal, 'no abort signal ⇒ the fetch budget is not enforced');
   assert.equal(seen.opts.signal.aborted, false);
 });
 
@@ -255,4 +281,97 @@ test('_reset() drops the cached snapshot', async (t) => {
   // read that could fire a refresh.
   conductorProjects._setFetchImpl(async () => { throw new Error('no conductor'); });
   assert.equal(conductorProjects.snapshot().size, 0);
+});
+
+// A fetch that settles on a test-controlled gate, or rejects with the signal's
+// reason when the budget aborts it — what a real fetch does.
+function gatedFetch(rows) {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  let signal = null;
+  const impl = (url, opts) => {
+    signal = opts.signal;
+    return new Promise((resolve, reject) => {
+      const onAbort = () => reject(opts.signal.reason);
+      if (opts.signal.aborted) return onAbort();
+      opts.signal.addEventListener('abort', onAbort, { once: true });
+      gate.then(() => resolve(ok(rows)));
+    });
+  };
+  return { impl, release: () => release(), signal: () => signal };
+}
+
+test('the fetch budget admits a 6.1s answer (the slowest measured) and still aborts a hung one', { timeout: 3000 }, async (t) => {
+  t.after(cleanup);
+  captureConsole(t);
+  // The mock clock drives the SHIPPED budget: no real sleep, no stand-in value.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  embed();
+
+  // A: a slow-but-alive conductor lands its answer.
+  const slow = gatedFetch([row('alpha', '/trees/alpha')]);
+  conductorProjects._setFetchImpl(slow.impl);
+  const a = conductorProjects.refresh();
+  t.mock.timers.tick(6100);
+  assert.equal(slow.signal().aborted, false, 'a 6.1s answer must still be inside the budget');
+  slow.release();
+  await a;
+  assert.equal(conductorProjects.snapshot().get('alpha'), '/trees/alpha');
+
+  // B: a hung one is aborted once the budget runs out and refresh() resolves.
+  const hung = gatedFetch([]);
+  conductorProjects._setFetchImpl(hung.impl);
+  const b = conductorProjects.refresh();
+  t.mock.timers.tick(60_000);
+  assert.equal(hung.signal().aborted, true, 'the budget is a clock-driven timer, aborted by the tick itself');
+  await b;
+  assert.equal(conductorProjects.snapshot().get('alpha'), '/trees/alpha', 'the last good answer is kept');
+});
+
+test('a hung fetch past the budget keeps the last good answer and warns that it timed out', { timeout: 3000 }, async (t) => {
+  t.after(cleanup);
+  const { warns } = captureConsole(t);
+  embed();
+  conductorProjects._setFetchImpl(async () => ok([row('alpha', '/trees/alpha')]));
+  await conductorProjects.refresh();
+
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  conductorProjects._setFetchImpl(gatedFetch([]).impl);
+  const p = conductorProjects.refresh();
+  t.mock.timers.tick(60_000);
+  await p;
+
+  assert.equal(conductorProjects.snapshot().get('alpha'), '/trees/alpha');
+  assert.equal(warns.length, 1);
+  assert.match(warns[0], /timed out/);
+});
+
+test('a failure streak warns once, a success notes the recovery, and a new streak warns again', async (t) => {
+  t.after(cleanup);
+  const { warns, logs } = captureConsole(t);
+  embed();
+  let mode = 'down';
+  conductorProjects._setFetchImpl(async () => {
+    if (mode === 'down') throw new Error('down');
+    return ok([row('alpha', '/trees/alpha')]);
+  });
+
+  // The boot case: nothing has ever succeeded, so the snapshot is empty.
+  await conductorProjects.refresh();
+  await conductorProjects.refresh();
+  await conductorProjects.refresh();
+  assert.equal(warns.length, 1, 'repeated failures in one streak log once');
+  assert.equal(conductorProjects.snapshot().size, 0);
+  assert.equal(logs.length, 0);
+
+  mode = 'up';
+  await conductorProjects.refresh();
+  assert.equal(logs.length, 1, 'the first success after a streak is noted');
+  assert.equal(conductorProjects.snapshot().get('alpha'), '/trees/alpha');
+  await conductorProjects.refresh();
+  assert.equal(logs.length, 1, 'a run that keeps succeeding stays quiet');
+
+  mode = 'down';
+  await conductorProjects.refresh();
+  assert.equal(warns.length, 2, 'a new streak warns again');
 });
