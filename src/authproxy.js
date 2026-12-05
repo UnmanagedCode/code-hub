@@ -18,8 +18,10 @@ import crypto from 'node:crypto';
 // Basic Auth forwards it (curl/API-client fallback); else 401. This keeps
 // credentials out of the document URL entirely — a credentialed URL breaks
 // any shared app's relative `fetch()` calls in Chromium. WS upgrades accept
-// a valid cookie or Basic Auth only (no token handling — the browser already
-// carries the cookie set during the document's load).
+// a valid `?__hubauth=` token, cookie or Basic Auth (a non-browser WS client
+// can't follow the redirect or keep a cookie). No cookie is set on an upgrade,
+// and every `__hubauth` param is removed from the request line forwarded
+// upstream.
 //
 // `auth: false` (LAN shares only) skips all of the above entirely — every
 // request and upgrade forwards unconditionally, no creds/token exist.
@@ -80,6 +82,32 @@ function rawHeaderLines(rawHeaders) {
     out += `${rawHeaders[i]}: ${rawHeaders[i + 1]}\r\n`;
   }
   return out;
+}
+
+// Splits every `__hubauth` param out of a raw request-target. Returns
+// { url, token }: `url` without those params (other params, path and fragment
+// byte-for-byte; a `?` the removal empties is dropped) and `token` = the first
+// such value, or null. Names are decoded like URLSearchParams so an encoded
+// spelling can neither authenticate nor survive upstream.
+function splitHubauth(rawUrl) {
+  const hash = rawUrl.indexOf('#');
+  const fragment = hash === -1 ? '' : rawUrl.slice(hash);
+  const beforeHash = hash === -1 ? rawUrl : rawUrl.slice(0, hash);
+  const q = beforeHash.indexOf('?');
+  if (q === -1) return { url: rawUrl, token: null };
+  const path = beforeHash.slice(0, q);
+  let token = null;
+  let found = false;
+  const kept = [];
+  for (const segment of beforeHash.slice(q + 1).split('&')) {
+    const [[name, value] = []] = new URLSearchParams(segment);
+    if (name === '__hubauth') {
+      found = true;
+      if (token === null) token = value;
+    } else kept.push(segment);
+  }
+  if (!found) return { url: rawUrl, token: null };
+  return { url: path + (kept.length ? `?${kept.join('&')}` : '') + fragment, token };
 }
 
 // Start an auth proxy in front of `targetPort`. Resolves once it is listening.
@@ -176,16 +204,19 @@ export async function startAuthProxy(targetPort, { username = 'hub', password = 
   const makeServer = () => {
     const server = tls ? https.createServer(tls, handler) : http.createServer(handler);
 
-    // WebSocket / other upgrades: gate (cookie or Basic — no token handling),
-    // then pipe raw sockets to the upstream.
+    // WebSocket / other upgrades: gate (token, cookie or Basic; no cookie is
+    // set), then pipe raw sockets to the upstream with `__hubauth` removed
+    // from the request line whether or not the gate is on.
     server.on('upgrade', (req, socket, head) => {
-      if (currentAuth && !isGateAuthed(req)) {
+      const { url: upstreamUrl, token: providedToken } = splitHubauth(req.url);
+      const tokenOk = providedToken !== null && credsMatch(providedToken, token);
+      if (currentAuth && !tokenOk && !isGateAuthed(req)) {
         socket.write(`HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="${REALM}"\r\nConnection: close\r\n\r\n`);
         socket.destroy();
         return;
       }
       const up = net.connect(targetPort, '127.0.0.1', () => {
-        up.write(`${req.method} ${req.url} HTTP/1.1\r\n${rawHeaderLines(req.rawHeaders)}\r\n`);
+        up.write(`${req.method} ${upstreamUrl} HTTP/1.1\r\n${rawHeaderLines(req.rawHeaders)}\r\n`);
         if (head && head.length) up.write(head);
         up.pipe(socket);
         socket.pipe(up);

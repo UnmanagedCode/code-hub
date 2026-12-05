@@ -14,11 +14,13 @@ import { ALT_LOOPBACK, altLoopbackBindable, listeningAddrs } from './helpers.mjs
 // HTTP forward + the WS-upgrade raw pipe without pulling in a ws library.
 function upstream() {
   const server = http.createServer((req, res) => { res.writeHead(200); res.end('ok'); });
+  const seen = []; // request-target of each upgrade the app receives
   server.on('upgrade', (req, socket) => {
+    seen.push(req.url);
     socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
     socket.on('data', (d) => socket.write(d)); // echo
   });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port })));
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port, seen })));
 }
 
 const basic = (user, pass) => 'Basic ' + Buffer.from(`${user}:${pass}`).toString('base64');
@@ -44,11 +46,11 @@ function httpsGet(port, path, headers = {}) {
 }
 
 // Raw WS-upgrade handshake over a TLS socket (wss). Same shape as rawUpgrade.
-function tlsUpgrade(port, authHeader, payload = 'PING', cookieHeader = null) {
+function tlsUpgrade(port, authHeader, payload = 'PING', cookieHeader = null, path = '/ws') {
   return new Promise((resolve, reject) => {
     const sock = tls.connect({ port, host: '127.0.0.1', rejectUnauthorized: false }, () => {
       const lines = [
-        'GET /ws HTTP/1.1', `Host: 127.0.0.1:${port}`,
+        `GET ${path} HTTP/1.1`, `Host: 127.0.0.1:${port}`,
         'Upgrade: websocket', 'Connection: Upgrade',
         'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==', 'Sec-WebSocket-Version: 13',
       ];
@@ -75,11 +77,11 @@ function tlsUpgrade(port, authHeader, payload = 'PING', cookieHeader = null) {
 
 // Raw WS-upgrade handshake over a bare TCP socket. Resolves with the status
 // line and, on a 101, whether the payload we sent was echoed back.
-function rawUpgrade(port, authHeader, payload = 'PING', cookieHeader = null) {
+function rawUpgrade(port, authHeader, payload = 'PING', cookieHeader = null, path = '/ws') {
   return new Promise((resolve, reject) => {
     const sock = net.connect(port, '127.0.0.1', () => {
       const lines = [
-        'GET /ws HTTP/1.1', `Host: 127.0.0.1:${port}`,
+        `GET ${path} HTTP/1.1`, `Host: 127.0.0.1:${port}`,
         'Upgrade: websocket', 'Connection: Upgrade',
         'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==', 'Sec-WebSocket-Version: 13',
       ];
@@ -136,6 +138,86 @@ test('gates and forwards WebSocket upgrades', async (t) => {
   const good = await rawUpgrade(proxy.port, basic(proxy.username, proxy.password));
   assert.match(good.statusLine, /101/);
   assert.equal(good.echoed, true); // bytes round-tripped through the authed tunnel
+  assert.deepEqual(up.seen, ['/ws']); // no token: the request line is forwarded unchanged
+});
+
+test('a valid __hubauth query token authenticates a WS upgrade and never reaches upstream', async (t) => {
+  const up = await upstream();
+  const proxy = await startAuthProxy(up.port);
+  t.after(() => { proxy.close(); up.server.close(); });
+
+  const res = await rawUpgrade(proxy.port, null, 'PING', null, `/ws?a=1&__hubauth=${proxy.token}&b=%20x`);
+  assert.match(res.statusLine, /101/);
+  assert.equal(res.echoed, true);
+  assert.deepEqual(up.seen, ['/ws?a=1&b=%20x']); // other params byte-for-byte
+});
+
+test('a query token that is the only param leaves no empty ?', async (t) => {
+  const up = await upstream();
+  const proxy = await startAuthProxy(up.port);
+  t.after(() => { proxy.close(); up.server.close(); });
+
+  assert.match((await rawUpgrade(proxy.port, null, 'PING', null, `/?__hubauth=${proxy.token}`)).statusLine, /101/);
+  assert.match((await rawUpgrade(proxy.port, null, 'PING', null, `/p?__hubauth=${proxy.token}#f`)).statusLine, /101/);
+  assert.deepEqual(up.seen, ['/', '/p#f']);
+});
+
+test('an encoded or repeated __hubauth name is stripped everywhere', async (t) => {
+  const up = await upstream();
+  const proxy = await startAuthProxy(up.port);
+  t.after(() => { proxy.close(); up.server.close(); });
+
+  const res = await rawUpgrade(proxy.port, null, 'PING', null, `/ws?%5F%5Fhubauth=${proxy.token}&k=1&__hubauth=x`);
+  assert.match(res.statusLine, /101/); // first occurrence decides, like the HTTP path
+  assert.deepEqual(up.seen, ['/ws?k=1']);
+});
+
+test('a wrong or empty __hubauth token on a WS upgrade is 401 without other auth', async (t) => {
+  const up = await upstream();
+  const proxy = await startAuthProxy(up.port);
+  t.after(() => { proxy.close(); up.server.close(); });
+
+  for (const q of ['nope', '']) {
+    const res = await rawUpgrade(proxy.port, null, 'PING', null, `/ws?__hubauth=${q}`);
+    assert.match(res.statusLine, /401/);
+    assert.equal(res.echoed, false);
+  }
+  assert.deepEqual(up.seen, []);
+});
+
+test('a wrong token falls through to cookie and to Basic on a WS upgrade', async (t) => {
+  const up = await upstream();
+  const proxy = await startAuthProxy(up.port);
+  t.after(() => { proxy.close(); up.server.close(); });
+
+  const exchange = await fetch(`http://127.0.0.1:${proxy.port}/?__hubauth=${proxy.token}`, { redirect: 'manual' });
+  const cookie = exchange.headers.get('set-cookie').split(';')[0];
+  const viaCookie = await rawUpgrade(proxy.port, null, 'PING', cookie, '/ws?__hubauth=nope&k=1');
+  const viaBasic = await rawUpgrade(proxy.port, basic(proxy.username, proxy.password), 'PING', null, '/ws?__hubauth=nope&k=1');
+  assert.match(viaCookie.statusLine, /101/);
+  assert.match(viaBasic.statusLine, /101/);
+  assert.deepEqual(up.seen, ['/ws?k=1', '/ws?k=1']); // stripped even when the token isn't what authed
+});
+
+test('auth:false strips a __hubauth token from a forwarded upgrade', async (t) => {
+  const up = await upstream();
+  const proxy = await startAuthProxy(up.port, { auth: false });
+  t.after(() => { proxy.close(); up.server.close(); });
+
+  const res = await rawUpgrade(proxy.port, null, 'PING', null, `/ws?__hubauth=${proxy.token}`);
+  assert.match(res.statusLine, /101/);
+  assert.deepEqual(up.seen, ['/ws']);
+});
+
+test('tls: a query token authenticates a wss upgrade', async (t) => {
+  const up = await upstream();
+  const proxy = await startAuthProxy(up.port, { host: '0.0.0.0', tls: lanCert() });
+  t.after(() => { proxy.close(); up.server.close(); });
+
+  const res = await tlsUpgrade(proxy.port, null, 'PING', null, `/?__hubauth=${proxy.token}`);
+  assert.match(res.statusLine, /101/);
+  assert.equal(res.echoed, true);
+  assert.deepEqual(up.seen, ['/']);
 });
 
 test('token in the query sets a cookie and redirects, stripping only __hubauth', async (t) => {
