@@ -18,11 +18,14 @@ import crypto from 'node:crypto';
 // Basic Auth forwards it (curl/API-client fallback); else 401. This keeps
 // credentials out of the document URL entirely — a credentialed URL breaks
 // any shared app's relative `fetch()` calls in Chromium. WS upgrades accept
-// a valid cookie or Basic Auth only (no token handling — the browser already
-// carries the cookie set during the document's load).
+// a valid `?__hubauth=` token, cookie or Basic Auth (a non-browser WS client
+// can't follow the redirect or keep a cookie). No cookie is set on an upgrade,
+// and every `__hubauth` param is removed from the request line forwarded
+// upstream.
 //
-// `auth: false` (LAN shares only) skips all of the above entirely — every
-// request and upgrade forwards unconditionally, no creds/token exist.
+// `auth: false` (LAN shares only) skips all of the above: requests and
+// upgrades forward with no gate (`__hubauth` is still removed from upgrade
+// request lines), no creds/token exist.
 //
 // `tls: { key, cert }` (LAN shares only) makes the proxy serve HTTPS instead of
 // plain HTTP, so the token/cookie/Basic-Auth are encrypted on the LAN hop; the
@@ -82,6 +85,34 @@ function rawHeaderLines(rawHeaders) {
   return out;
 }
 
+// Splits every `__hubauth` param out of a raw request-target. Returns
+// { url, token }: `url` without those params (other params, path and fragment
+// byte-for-byte; a `?` the removal empties is dropped) and `token` = the first
+// such value, or null. Names are decoded like URLSearchParams so an encoded
+// spelling can neither authenticate nor survive upstream.
+function splitHubauth(rawUrl) {
+  const hash = rawUrl.indexOf('#');
+  const fragment = hash === -1 ? '' : rawUrl.slice(hash);
+  const beforeHash = hash === -1 ? rawUrl : rawUrl.slice(0, hash);
+  const q = beforeHash.indexOf('?');
+  if (q === -1) return { url: rawUrl, token: null };
+  const path = beforeHash.slice(0, q);
+  let token = null;
+  let found = false;
+  const kept = [];
+  for (const segment of beforeHash.slice(q + 1).split('&')) {
+    // The leading '&' stops URLSearchParams from stripping a '?' that opens
+    // the segment, which the URL parser (given the whole query) keeps.
+    const [[name, value] = []] = new URLSearchParams(`&${segment}`);
+    if (name === '__hubauth') {
+      found = true;
+      if (token === null) token = value;
+    } else kept.push(segment);
+  }
+  if (!found) return { url: rawUrl, token: null };
+  return { url: path + (kept.length ? `?${kept.join('&')}` : '') + fragment, token };
+}
+
 // Start an auth proxy in front of `targetPort`. Resolves once it is listening.
 // Returns { port, hosts, auth, username, password, token, setCredentials(), setAuth(), close() }.
 // The password is the caller's `password` (an app's default share login — see
@@ -103,8 +134,9 @@ function rawHeaderLines(rawHeaders) {
 // starting with `auth: false` — this is what lets `setAuth(true)` gate the
 // proxy later with no restart and no new token, so a URL/QR handed out while
 // unauthed (or before an off→on toggle) stays valid for the proxy's whole
-// lifetime. `auth: false` only skips the gate itself: every HTTP request and
-// WS upgrade is forwarded unconditionally, and `username`/`password` read as
+// lifetime. `auth: false` only skips the gate itself: HTTP requests and
+// WS upgrades forward with no gate (`__hubauth` is still removed from upgrade
+// request lines), and `username`/`password` read as
 // `null` (they're hidden, not absent) until auth is turned on.
 export async function startAuthProxy(targetPort, { username = 'hub', password = null, host = '127.0.0.1', port = 0, auth = true, tls = null } = {}) {
   let currentUsername = username;
@@ -176,16 +208,19 @@ export async function startAuthProxy(targetPort, { username = 'hub', password = 
   const makeServer = () => {
     const server = tls ? https.createServer(tls, handler) : http.createServer(handler);
 
-    // WebSocket / other upgrades: gate (cookie or Basic — no token handling),
-    // then pipe raw sockets to the upstream.
+    // WebSocket / other upgrades: gate (token, cookie or Basic; no cookie is
+    // set), then pipe raw sockets to the upstream with `__hubauth` removed
+    // from the request line whether or not the gate is on.
     server.on('upgrade', (req, socket, head) => {
-      if (currentAuth && !isGateAuthed(req)) {
+      const { url: upstreamUrl, token: providedToken } = splitHubauth(req.url);
+      const tokenOk = providedToken !== null && credsMatch(providedToken, token);
+      if (currentAuth && !tokenOk && !isGateAuthed(req)) {
         socket.write(`HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="${REALM}"\r\nConnection: close\r\n\r\n`);
         socket.destroy();
         return;
       }
       const up = net.connect(targetPort, '127.0.0.1', () => {
-        up.write(`${req.method} ${req.url} HTTP/1.1\r\n${rawHeaderLines(req.rawHeaders)}\r\n`);
+        up.write(`${req.method} ${upstreamUrl} HTTP/1.1\r\n${rawHeaderLines(req.rawHeaders)}\r\n`);
         if (head && head.length) up.write(head);
         up.pipe(socket);
         socket.pipe(up);
