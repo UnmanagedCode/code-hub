@@ -1,6 +1,6 @@
 import * as hostRelay from './hostRelay.js';
 
-// Every running app's port, mirrored onto the Docker host's 127.0.0.1 through
+// Every running app's port, mirrored onto the Docker or Windows host's 127.0.0.1 through
 // the host relay (loopback scope: the relay binds it on loopback only, no TLS
 // and no login — the same trust as an ordinary local dev server). The set is
 // derived from appManager's store on every change; nothing is persisted, and

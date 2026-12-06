@@ -423,6 +423,56 @@ class ParseArgsWsl(unittest.TestCase):
         self.assertEqual(args.listen_host, "172.17.0.1")
 
 
+class MainWsl(unittest.TestCase):
+    """main() with --wsl: the store is found first, then the WSL switch address is
+    looked up, canonicalised and used as the control listen address."""
+
+    STORE = "\\\\wsl.localhost\\Ubuntu\\home\\u\\.code-conductor\\plugins\\data\\code-hub"
+
+    def run_main(self, argv, gateway="172.024.48.1", gateway_error=None):
+        served, distros = [], []
+
+        def fake_gateway(distro, run=None):
+            distros.append(distro)
+            if gateway_error:
+                raise gateway_error
+            return gateway
+
+        async def fake_serve(args, rdir, store):
+            served.append(args)
+
+        real_parse = relay.parse_args
+        # A padded spelling stands in for Python 3.9.0-3.9.4, which accept one.
+        with mock.patch.object(relay.ipaddress, "IPv4Address", lenient_ipv4), \
+                mock.patch.object(relay, "parse_args", lambda a: real_parse(a, platform="win32")), \
+                mock.patch.object(relay, "locate_store", return_value=self.STORE), \
+                mock.patch.object(relay, "wsl_gateway", fake_gateway), \
+                mock.patch.object(relay, "relay_dir", return_value="rdir"), \
+                mock.patch.object(relay, "serve", fake_serve), \
+                mock.patch.object(relay, "log"), \
+                mock.patch.object(relay, "default_route_ipv4", side_effect=OSError("no route")):
+            code = relay.main(argv)
+        return code, served, distros
+
+    # The canonicalised gateway becomes the listen address, at the default port.
+    def test_gateway_becomes_the_listen_address(self):
+        code, served, _ = self.run_main(["--wsl"])
+        self.assertEqual(code, 0)
+        self.assertEqual(served[0].listen_host, "172.24.48.1")
+        self.assertEqual(served[0].listen, "172.24.48.1:%d" % relay.DEFAULT_LISTEN_PORT)
+
+    # With no distro given, the one in the store's UNC path is used; an explicit one wins.
+    def test_distro_is_inferred_from_the_store_unless_given(self):
+        self.assertEqual(self.run_main(["--wsl"])[2], ["Ubuntu"])
+        self.assertEqual(self.run_main(["--wsl", "Debian"])[2], ["Debian"])
+
+    # A failed lookup exits with the relay's own prefix and the cause.
+    def test_wsl_error_exits_with_the_message(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.run_main(["--wsl"], gateway_error=relay.WslError("cannot read the WSL 2 default gateway of Ubuntu: boom"))
+        self.assertEqual(str(caught.exception.code), "code-hub-relay: cannot read the WSL 2 default gateway of Ubuntu: boom")
+
+
 class Mac(unittest.TestCase):
     """P-Mac (S5): the MAC is HMAC-SHA256 over label, role, both nonces, session
     and conn; the two labels differ, so a relay can't reflect the hub's MAC; the

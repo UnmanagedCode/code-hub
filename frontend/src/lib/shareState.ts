@@ -113,8 +113,9 @@ export function internalReachText(environment: HubEnvironment): string {
 }
 
 // Resolve how a LAN share is reachable from the host's LAN when code-hub runs
-// in a container or WSL 2, or null when there's nothing to say (no relay configured and
-// not a bridge-only container, or not a LAN share). `level` is 'warn' whenever
+// in a container or WSL 2, or null when there's nothing to say (no relay
+// configured and the addresses not internal to the container or VM, or not a
+// LAN share). `level` is 'warn' whenever
 // the shown addresses may not reach the LAN.
 export function resolveLanReachNotice(shared: Partial<Tunnel> | null | undefined, environment: HubEnvironment): ReachNotice | null {
   if (!shared || shared.kind !== 'lan') return null;
@@ -136,8 +137,8 @@ export function resolveLanReachNotice(shared: Partial<Tunnel> | null | undefined
   return null;
 }
 
-// Whether a QR helps: not while the share's addresses are container-internal
-// and the relay isn't carrying it — a phone scanning it would reach nothing.
+// Whether a QR helps: not while the share's addresses are internal to the
+// container or WSL 2 VM and the relay isn't carrying it — a phone scanning it would reach nothing.
 // Open and Copy stay, for a browser on the same machine.
 export function qrUseful(shared: Partial<Tunnel> | null | undefined): boolean {
   return !(shared?.containerInternal && shared.relay?.state !== 'up');

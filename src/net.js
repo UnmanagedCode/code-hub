@@ -205,19 +205,27 @@ export function parseWslKernel(osrelease) {
   return /^\d+\.\d+\.\d+-\d+-Microsoft$/.test(text.trim()) ? 'wsl1' : 'wsl2';
 }
 
+// `wslinfo --networking-mode` output → the mode, lowercased and trimmed.
+export function parseNetworkingMode(stdout) {
+  return String(stdout ?? '').trim().toLowerCase();
+}
+
 // Pure environment decision → { env, reason }. env is 'container' (Docker /
 // Podman), 'wsl' (WSL 2 with NAT networking — the VM's addresses never reach
 // the LAN, like a container's bridge) or 'host' (everything else, including
 // WSL 1 and mirrored WSL 2, which share Windows' addresses). A container wins
-// over a WSL kernel (Docker Desktop containers report one). Anything unclear
-// fails safe to 'host': a misclassification then means "no fallback", never
-// ungated LAN exposure.
+// over a WSL kernel (Docker Desktop containers report one). Only a positive
+// `nat` answer from wslinfo gives 'wsl'; anything unclear — including a
+// missing wslinfo (WSL < 2.0.4, or a distro without /usr/bin) — fails safe to
+// 'host', because mirrored mode (WSL ≥ 2.0.0) makes the default-route
+// interface a real LAN adapter, where a forwarder would be ungated LAN
+// exposure. A misclassification then means "no fallback", never that.
 export function classifyEnvironment({ container, kernel, networkingMode = null, networkingError = null }) {
   if (container) return { env: 'container', reason: 'container marker file present' };
   if (!kernel) return { env: 'host', reason: 'not a WSL kernel' };
   if (kernel === 'wsl1') return { env: 'host', reason: 'WSL 1 uses the Windows network stack directly: nothing to bridge' };
   if (networkingError) return { env: 'host', reason: `wslinfo failed: ${networkingError}` };
-  if (networkingMode === null) return { env: 'wsl', reason: 'WSL 2, no wslinfo: presumed NAT networking' };
+  if (networkingMode === null) return { env: 'host', reason: 'wslinfo not found: networking mode unknown (needs WSL ≥ 2.0.4)' };
   if (networkingMode === 'nat') return { env: 'wsl', reason: 'WSL 2 with NAT networking' };
   return { env: 'host', reason: `WSL 2 with ${networkingMode} networking: shares Windows' addresses` };
 }
@@ -230,7 +238,7 @@ function realEnvironmentProbe() {
   let networkingError = null;
   if (kernel === 'wsl2') {
     try {
-      networkingMode = cp.execFileSync('wslinfo', ['--networking-mode'], { timeout: 2000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim().toLowerCase();
+      networkingMode = parseNetworkingMode(cp.execFileSync('wslinfo', ['--networking-mode'], { timeout: 2000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
     } catch (e) {
       if (e?.code !== 'ENOENT') networkingError = e?.message ?? String(e);
     }

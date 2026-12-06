@@ -11,7 +11,7 @@ export interface Route {
   urls: string[];
 }
 
-/** A LAN share's host-relay forward (code-hub in a container); null when no relay is configured. */
+/** A LAN share's host-relay forward (code-hub in a container or WSL 2); null when no relay is configured. */
 export interface RelayInfo {
   state: 'up' | 'down' | 'failed';
   error: string | null;

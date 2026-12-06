@@ -6,7 +6,7 @@ import cp from 'node:child_process';
 import {
   allocatePort, isPortFree, probeWildcardHold, enumerateUrls, waitForPort, parseLanIPv4s, localIPv4s, bridgeOnlyLan,
   bridgeIPv4, _setEnvironmentProbe, _setLocalIPv4sProbe, _setNatAddressProbe, parseWslKernel, classifyEnvironment, natInterfaceIPv4,
-  bridgeAddressFor,
+  bridgeAddressFor, parseNetworkingMode,
 } from '../src/net.js';
 import { ALT_LOOPBACK, altLoopbackBindable } from './helpers.mjs';
 
@@ -303,19 +303,22 @@ test('parseWslKernel table', () => {
   assert.equal(parseWslKernel('5.15.153.1-microsoft-standard-WSL2\n'), 'wsl2');
   assert.equal(parseWslKernel('6.6.36.3-microsoft-standard-WSL2+'), 'wsl2');
   assert.equal(parseWslKernel('4.4.0-19041-Microsoft'), 'wsl1');
+  assert.equal(parseWslKernel('4.4.0-19041-Microsoft\n'), 'wsl1', 'osrelease ends in a newline');
   assert.equal(parseWslKernel('6.17.0-1033-oem'), null);
   assert.equal(parseWslKernel(''), null);
 });
 
-// Invariant: a container wins over a WSL kernel (Docker unchanged); NAT or no
-// wslinfo → wsl; mirrored, other modes, a wslinfo error and WSL 1 → host.
+// Invariant: a container wins over a WSL kernel (Docker unchanged); only a
+// positive NAT answer → wsl; mirrored, other modes, a missing or failing wslinfo
+// and WSL 1 → host (fail safe: mirrored mode makes the route a real LAN adapter).
 test('classifyEnvironment truth table', () => {
   const env = (o) => classifyEnvironment(o).env;
   assert.equal(env({ container: true, kernel: 'wsl2', networkingMode: 'nat' }), 'container');
   assert.equal(env({ container: true, kernel: null }), 'container');
   assert.equal(env({ container: false, kernel: null }), 'host');
   assert.equal(env({ container: false, kernel: 'wsl2', networkingMode: 'nat' }), 'wsl');
-  assert.equal(env({ container: false, kernel: 'wsl2', networkingMode: null }), 'wsl');
+  assert.equal(env({ container: false, kernel: 'wsl2', networkingMode: null }), 'host');
+  assert.match(classifyEnvironment({ container: false, kernel: 'wsl2', networkingMode: null }).reason, /wslinfo not found/);
   assert.equal(env({ container: false, kernel: 'wsl2', networkingMode: 'mirrored' }), 'host');
   assert.equal(env({ container: false, kernel: 'wsl2', networkingMode: 'bridged' }), 'host');
   assert.equal(env({ container: false, kernel: 'wsl2', networkingMode: 'none' }), 'host');
@@ -324,12 +327,18 @@ test('classifyEnvironment truth table', () => {
   assert.match(classifyEnvironment({ container: false, kernel: 'wsl2', networkingMode: 'mirrored' }).reason, /mirrored/);
 });
 
-// Invariant: the WSL address is the default-route interface's, never docker0's.
+// Invariant: wslinfo's output is trimmed and lowercased before it is compared.
+test('parseNetworkingMode', () => {
+  assert.equal(parseNetworkingMode('nat\n'), 'nat');
+  assert.equal(parseNetworkingMode('Mirrored\r\n'), 'mirrored');
+});
+
+// Invariant: the WSL address is the default-route interface's first non-internal IPv4, never docker0's.
 test('natInterfaceIPv4 picks the default-route interface', () => {
   const head = 'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n';
   const route = `${head}eth0\t00000000\t010011AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n`;
   const ni = (address, over = {}) => ({ address, family: 'IPv4', internal: false, ...over });
-  const ifaces = { docker0: [ni('172.17.0.1')], lo: [ni('127.0.0.1', { internal: true })], eth0: [ni('fe80::1', { family: 'IPv6' }), ni('172.24.50.2')] };
+  const ifaces = { docker0: [ni('172.17.0.1')], lo: [ni('127.0.0.1', { internal: true })], eth0: [ni('fe80::1', { family: 'IPv6' }), ni('169.254.0.9', { internal: true }), ni('172.24.50.2')] };
   assert.equal(natInterfaceIPv4(route, ifaces), '172.24.50.2');
   assert.equal(natInterfaceIPv4(head, ifaces), null, 'no default route');
   assert.equal(natInterfaceIPv4(route, { eth0: [ni('fe80::1', { family: 'IPv6' })] }), null, 'no IPv4 on the interface');

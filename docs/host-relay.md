@@ -31,13 +31,14 @@ Without a relay, a LAN share from such a container is flagged container-internal
 | Linux / macOS | `python3 relay/relay.py` |
 | Linux / macOS, with make | `make relay` (from the checkout root, or `make -C <checkout> relay` from anywhere) |
 | Windows | `py -3 relay\relay.py` |
+| Windows, code-hub in WSL 2 (NAT) | `py -3 \\wsl.localhost\<distro>\<projectsRoot>\…\relay\relay.py --wsl` (see "WSL 2") |
 
 `make relay` runs the same script in the foreground. Two variables pass through:
 
 - `ARGS` — appended verbatim to the script: `make relay ARGS="--advertise 192.168.1.10"`.
 - `PYTHON` — the interpreter: `make relay PYTHON=python3.11` (default: the `PYTHON ?=` line in the root `Makefile`).
 
-No flags are needed (the optional ones are under Configuration), and no environment variables are needed. Start the relay and code-hub in either order; they find each other.
+No flags are needed for Docker (the optional ones are under Configuration); for WSL 2 (NAT) pass `--wsl`. No environment variables are needed. Start the relay and code-hub in either order; they find each other.
 
 - Windows: if `python3` opens the Microsoft Store, that is the App Execution Alias stub — install Python from python.org and use `py`.
 - macOS: the first `python3` may prompt to install the Command Line Tools; accept, they provide 3.9.
@@ -73,7 +74,7 @@ Either side reads a rendezvous file only when it is a regular file of at most `m
 | Native Linux Docker | the `docker0` address, e.g. `172.17.0.1:7077` | that address as written, then the container's default gateway |
 | WSL 2 (NAT) | with `--wsl`: the Windows side of the WSL switch (the distro's default gateway), port `7077` | that address as written, then the VM's default gateway — never loopback |
 
-- No `--listen` and no `--add-host` needed in either case.
+- Docker needs no `--listen` and no `--add-host`; WSL 2 needs `--wsl`.
 - **Native Linux firewalls** (ufw, firewalld) may drop `docker0` → host port 7077; allow it.
 - **A host running both Docker Engine and Docker Desktop**: the default picks `docker0`; pass `--listen 127.0.0.1:7077` for containers under Desktop.
 
@@ -86,10 +87,10 @@ code-hub detects its environment once per process (`environment()` in `src/net.j
 | Docker / Podman container (including one under Docker Desktop's WSL 2 backend, or Docker Engine inside a WSL distro) | `container` (checked first) | as above |
 | WSL 2, NAT networking (the default) | `wsl` | the Docker path: code-hub dials the relay, the bridge fallback forwards on the VM's address, LAN shares go through the relay and are flagged internal |
 | WSL 2, mirrored networking | `host` | nothing changes: WSL already shares Windows' localhost and LAN addresses. Hyper-V firewall inbound rules for LAN shares are yours to set |
-| WSL 2, any other `wslinfo` mode, or `wslinfo` failing | `host` | fails safe: no fallback rather than ungated LAN exposure |
+| WSL 2, any other `wslinfo` mode, or `wslinfo` missing (needs WSL ≥ 2.0.4) or failing | `host` | fails safe: no fallback rather than ungated LAN exposure |
 | WSL 1 | `host` | it uses the Windows network stack directly: nothing to bridge |
 
-- **Detection**: the kernel's `/proc/sys/kernel/osrelease` tells WSL 1 (`…-Microsoft`) from WSL 2 (`…-microsoft-standard-WSL2`); for WSL 2, `wslinfo --networking-mode` must answer `nat`. A missing `wslinfo` is presumed NAT (releases without it predate mirrored mode).
+- **Detection**: the kernel's `/proc/sys/kernel/osrelease` tells WSL 1 (`…-Microsoft`) from WSL 2 (`…-microsoft-standard-WSL2`); for WSL 2, `wslinfo --networking-mode` must answer `nat`. **Only a positive `nat` counts**: a missing or failing `wslinfo` is `host`, so WSL 2 NAT detection needs **WSL ≥ 2.0.4 with `wslinfo` present** (mirrored mode shipped in 2.0.0 and its default-route interface is a real LAN adapter, where a forwarder would be ungated LAN exposure; distros without `/usr/bin/wslinfo`, such as NixOS or an Alpine minirootfs, stay `host`).
 - **Run the relay on Windows with `--wsl`**: `py -3 \\wsl.localhost\<distro>\<projectsRoot>\…\relay\relay.py --wsl`. WSL 2 can't reach Windows' `127.0.0.1`, so the relay reads the distro's default gateway (`wsl.exe [-d <distro>] -e cat /proc/net/route`) and listens there, on the Windows side of the WSL NAT switch, port `7077`. `--wsl <distro>` names the distro; without it, the distro comes from the store's `\\wsl.localhost\<distro>\…` (or `\\wsl$\<distro>\…`) path, else WSL's default distro.
 - **`--wsl` is opt-in** because a store on a `\\wsl.localhost` path is also the normal setup for Docker Desktop containers bind-mounting from a WSL distro, which keep the `127.0.0.1` + `host.docker.internal` default. Under `wsl`, a relay listening on loopback is reported unusable (`the relay listens on <ip>, which WSL 2 can't reach — restart it on Windows with --wsl`) and code-hub waits for `host.json` to change.
 - **Windows Firewall**: allow `python.exe` when prompted. The prompt appears for the WSL vEthernet interface (Windows classes it Public) and again for the LAN listeners.
@@ -188,7 +189,7 @@ WantedBy=multi-user.target
 - **The secret lives in the container's store**, readable by code-hub's user and anything running as it.
 - **A `docker0` `--listen` is reachable from a LAN neighbour that adds a route** to it (the weak host model); there the challenge-response is the gate.
 - **Loopback mirrors have no login**: any local process or user on the host can reach a mirrored app, like any local dev server.
-- **The no-relay bridge-address fallback has no login either**, and it is reachable by anything that can route to the container's bridge network — the host and its other containers. The exposure stays while a relay is up: a mirror only moves the Start URL, the forwarder stays bound. It covers every ready app except the always-on host code-conductor and an app while it has a LAN share. It works only on a native-Linux Docker host in practice. Turn it off in **Hub settings** where that matters.
+- **The no-relay bridge-address fallback has no login either**, and it is reachable by anything that can route to the container's bridge network — the host and its other containers. The exposure stays while a relay is up: a mirror only moves the Start URL, the forwarder stays bound. It covers every ready app except the always-on host code-conductor and an app while it has a LAN share. In a container it works only on a native-Linux Docker host in practice. Under WSL 2 (NAT) it is reachable from the Windows host and from other WSL 2 distros, which share the NAT network. Turn it off in **Hub settings** where that matters.
 - **The panel updates on Refresh**, not live.
 - **Untested in CI**: Docker Desktop's `host.docker.internal` → host loopback path on macOS/Windows, the `docker0` default and gateway fallback on a real native-Linux Docker host, a second real LAN device, and Ctrl-C on Windows.
 - **Python 3.9 compatibility is checked statically** (the tests parse the source for 3.7 syntax and scan for 3.10+ APIs); run the relay tests with `CODEHUB_PYTHON=python3.9` to check it for real.

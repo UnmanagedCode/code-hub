@@ -20,7 +20,7 @@ import { RELAY_PROTOCOL as P, protoMac, frameStream, relaySecret, dataDirIn } fr
 
 const send = (socket, frame) => { if (!socket.destroyed) socket.write(`${JSON.stringify(frame)}\n`); };
 
-export async function startFakeRelay({ root, impostor = false, impostorData = false, silent = false, autoStatus = true, dataDelayMs = 0, statusDelayMs = 0, mute = false, helloOver = (f) => f, welcomeOver = (f) => f, version = P.protocolVersion } = {}) {
+export async function startFakeRelay({ root, impostor = false, impostorData = false, silent = false, autoStatus = true, dataDelayMs = 0, statusDelayMs = 0, mute = false, helloOver = (f) => f, welcomeOver = (f) => f, version = P.protocolVersion, listenHost = '127.0.0.1', addresses = ['127.0.0.1'] } = {}) {
   const secret = await relaySecret(root);
   const fake = {
     accepted: [], // accept times
@@ -72,7 +72,7 @@ export async function startFakeRelay({ root, impostor = false, impostorData = fa
     const c = { socket, session: id, ports: [], received: [], closed: false };
     socket.on('close', () => { c.closed = true; });
     fake.controls.push(c);
-    send(socket, welcomeOver({ t: P.frames.welcome, mac: impostor ? 'f'.repeat(64) : proof, session: id, addresses: ['127.0.0.1'] }));
+    send(socket, welcomeOver({ t: P.frames.welcome, mac: impostor ? 'f'.repeat(64) : proof, session: id, addresses }));
     let answered = Promise.resolve();
     for (;;) {
       let f;
@@ -84,17 +84,17 @@ export async function startFakeRelay({ root, impostor = false, impostorData = fa
         c.ports.push(f.ports);
         const n = c.ports.length;
         const status = {
-          t: P.frames.status, addresses: ['127.0.0.1'],
+          t: P.frames.status, addresses,
           ports: f.ports.map((e) => ({ ...e, hostPort: 50000 + n, fallback: false })),
         };
         if (autoStatus) answered = answered.then(() => new Promise((r) => setTimeout(r, statusDelayMs))).then(() => send(socket, status));
       }
     }
   });
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  await new Promise((r) => server.listen(0, listenHost, r));
   fake.port = server.address().port;
   fake.hostFile = path.join(dataDirIn(root), P.rendezvous.dir, P.rendezvous.relayFile);
-  fake.publish = (over = {}) => fs.writeFile(fake.hostFile, JSON.stringify({ protocolVersion: P.protocolVersion, listen: `127.0.0.1:${fake.port}`, pid: process.pid, ...over }));
+  fake.publish = (over = {}) => fs.writeFile(fake.hostFile, JSON.stringify({ protocolVersion: P.protocolVersion, listen: `${listenHost}:${fake.port}`, pid: process.pid, ...over }));
   fake.control = () => fake.controls.at(-1);
   fake.send = (frame) => send(fake.control().socket, frame);
   fake.close = () => new Promise((r) => { for (const s of fake.sockets) s.destroy(); server.close(r); });

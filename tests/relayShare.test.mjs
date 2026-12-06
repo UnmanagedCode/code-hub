@@ -12,6 +12,7 @@ import * as hostRelay from '../src/hostRelay.js';
 import * as relayStore from '../src/relayStore.js';
 import { _setEnvironmentProbe, _setBridgeProbe } from '../src/net.js';
 import { storeRoot } from '../src/projects.js';
+import { startFakeRelay } from './fixtures/fake-relay.mjs';
 import {
   requirePython, startRelay, canConnect, waitFor, relaySecret, RELAY_PROTOCOL as P,
   mkRoot, rmRoot, dataDirIn, mkProject, fakeAppCmd, fakeCloudflaredBin, fakeTailscaleBin, ALT_LOOPBACK, altLoopbackBindable,
@@ -109,6 +110,31 @@ test('W1: zero-config — a TLS LAN share serves host URLs with the gate intact'
   const stateJson = await fs.readFile(path.join(storeRoot(), 'state.json'), 'utf8');
   for (const [where, text] of [['listing', listing], ['state.json', stateJson]]) assert.ok(!text.includes(secret), `the relay secret in the ${where}`);
 });
+
+// The first non-loopback, non-internal local IPv4: a relay listening there is
+// dialled as written (any 127.* is loopback to dialCandidates), in every environment.
+const nonLoopbackIPv4 = () => Object.values(os.networkInterfaces()).flat().find((ni) => ni?.family === 'IPv4' && !ni.internal && !ni.address.startsWith('127.'))?.address;
+
+// Invariant: a LAN share is relayed exactly the same way in a container and in
+// WSL 2 (NAT) — code-hub dials a relay listening on a reachable address, the
+// session comes up, and the share carries the relay's addresses and host port.
+for (const env of ['container', 'wsl']) {
+  test(`W1b: ${env} — a LAN share through an up relay carries the relay's addresses`, async (t) => {
+    const listenHost = nonLoopbackIPv4();
+    if (!listenHost) { t.skip('no non-loopback IPv4 address on this host'); return; }
+    const { root, base } = await boot(t, { env });
+    const relayAddress = '203.0.113.7';
+    const fake = await startFakeRelay({ root, listenHost, addresses: [relayAddress] });
+    t.after(() => fake.close());
+    await waitFor(() => hostRelay.status().state === 'up', { timeout: 4000 });
+    assert.equal(fake.controls.length, 1, 'the relay accepted the control connection');
+    await share(base, { tls: false });
+    await upWithHostUrl(base);
+    const tunnel = await tunnelOf(base);
+    assert.equal(tunnel.relay.state, 'up');
+    assert.equal(tunnel.url, `http://${relayAddress}:${tunnel.relay.port}`);
+  });
+}
 
 // Invariant (S1/S5): a relay that starts AFTER a TLS share was made still
 // carries it — the listing turns to the host URL within seconds, and the

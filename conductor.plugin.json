@@ -363,7 +363,7 @@
                       },
                       "containerInternal": {
                         "type": "boolean",
-                        "description": "A LAN share whose addresses are internal to code-hub's container or WSL 2 VM, so other LAN devices cannot reach them."
+                        "description": "True only while the host relay is not up and the LAN share's addresses are internal to code-hub's container or WSL 2 VM, so other LAN devices cannot reach them."
                       },
                       "auth": {
                         "type": "boolean"

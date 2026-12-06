@@ -17,7 +17,8 @@ import { environment, defaultGatewayIPv4 } from './net.js';
 // retrying (an error and a backoff timer) after a failed attempt or a lost
 // session — a relay file that couldn't be read included, since a read error may
 // pass — and waiting (an error, no timer) for a relay file whose content can't
-// be used, which is retried only once the file changes.
+// be used, or whose listen address this environment can't reach (a loopback
+// listen under WSL 2), which is retried only once the file changes.
 export const SCOPES = PROTOCOL.scopes;
 const FRAMES = PROTOCOL.frames;
 const SCOPE_VALUES = new Set(Object.values(SCOPES));
@@ -147,8 +148,8 @@ function scheduleRetry(why) {
   retryTimer.unref();
 }
 
-// Every call site is fire-and-forget: a throw inside the evaluation (an empty
-// dial-candidate list, a subscriber callback) must be logged, not left unhandled.
+// Every call site is fire-and-forget: an unexpected throw inside the evaluation
+// must be logged, not left as an unhandled rejection.
 function evaluate() {
   evaluateNow().catch((e) => console.error('[hostRelay] relay evaluation failed unexpectedly:', e));
 }

@@ -483,10 +483,12 @@ test('list_apps text covers a fixed-port LAN share that fell back', { skip: FIXE
 // Invariant: the listing — REST, MCP json and MCP text — reports the environment
 // code-hub runs in, as the net module decides it.
 test('the listing carries the environment on REST and MCP', async (t) => {
-  _setEnvironmentProbe(() => 'wsl');
   t.after(() => _setEnvironmentProbe(null));
   const { base } = await boot(t);
-  assert.equal((await (await fetch(`${base}/api/apps`)).json()).environment, 'wsl');
-  assert.equal((await listJson(base)).environment, 'wsl'); // validated against the manifest schema
-  assert.match((await prose(base, 'list_apps', {})).body.text.split('\n')[0], /environment wsl/);
+  for (const env of ['wsl', 'container']) {
+    _setEnvironmentProbe(() => env);
+    assert.equal((await (await fetch(`${base}/api/apps`)).json()).environment, env);
+    assert.equal((await listJson(base)).environment, env); // validated against the manifest schema
+    assert.match((await prose(base, 'list_apps', {})).body.text.split('\n')[0], new RegExp(`environment ${env}`));
+  }
 });
