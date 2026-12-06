@@ -3,7 +3,7 @@
 // no DOM access.
 
 import { funnelPortChoices } from './funnelPorts';
-import type { App, AppSettings, CredDraft, FunnelPort, ShareKind, SharePatch, ShareState, Tunnel } from './types';
+import type { App, AppSettings, CredDraft, FunnelPort, HubEnvironment, ShareKind, SharePatch, ShareState, Tunnel } from './types';
 
 // The panel draws from two sources: `s` = the UI's share state for the app (the
 // one-time share() response, in-memory only — wiped on a full UI refresh) and
@@ -105,15 +105,23 @@ export interface ReachNotice {
 }
 
 const CONTAINER_INTERNAL = "These addresses are internal to code-hub's container, so other devices on your LAN can't reach them — run the code-hub host relay, or share via cloudflared or tailscale.";
+const WSL_INTERNAL = "These addresses are internal to code-hub's WSL 2 VM, so other devices on your LAN can't reach them — run the code-hub host relay on Windows with --wsl, or share via cloudflared or tailscale.";
+
+// The "addresses are internal" sentence for the environment code-hub runs in.
+export function internalReachText(environment: HubEnvironment): string {
+  return environment === 'wsl' ? WSL_INTERNAL : CONTAINER_INTERNAL;
+}
 
 // Resolve how a LAN share is reachable from the host's LAN when code-hub runs
-// in a container, or null when there's nothing to say (no relay configured and
-// not a bridge-only container, or not a LAN share). `level` is 'warn' whenever
+// in a container or WSL 2, or null when there's nothing to say (no relay
+// configured and the addresses not internal to the container or VM, or not a
+// LAN share). `level` is 'warn' whenever
 // the shown addresses may not reach the LAN.
-export function resolveLanReachNotice(shared: Partial<Tunnel> | null | undefined): ReachNotice | null {
+export function resolveLanReachNotice(shared: Partial<Tunnel> | null | undefined, environment: HubEnvironment): ReachNotice | null {
   if (!shared || shared.kind !== 'lan') return null;
   const relay = shared.relay;
-  const container = shared.containerInternal ? ` ${CONTAINER_INTERNAL}` : '';
+  const internal = internalReachText(environment);
+  const container = shared.containerInternal ? ` ${internal}` : '';
   if (relay?.state === 'up') {
     const fallback = relay.portFallback ? ` Port ${relay.requestedPort} was busy on the host, so it is on port ${relay.port} there.` : '';
     return { level: 'note', text: `Exposed on the host's LAN through the code-hub relay.${fallback}` };
@@ -125,12 +133,12 @@ export function resolveLanReachNotice(shared: Partial<Tunnel> | null | undefined
     return { level: 'warn', text: `⚠ The host relay isn't connected${why}; code-hub keeps retrying.${container}` };
   }
   if (relay?.state === 'failed') return { level: 'warn', text: `⚠ Host exposure failed: ${relay.error}.${container}` };
-  if (shared.containerInternal) return { level: 'warn', text: `⚠ ${CONTAINER_INTERNAL}` };
+  if (shared.containerInternal) return { level: 'warn', text: `⚠ ${internal}` };
   return null;
 }
 
-// Whether a QR helps: not while the share's addresses are container-internal
-// and the relay isn't carrying it — a phone scanning it would reach nothing.
+// Whether a QR helps: not while the share's addresses are internal to the
+// container or WSL 2 VM and the relay isn't carrying it — a phone scanning it would reach nothing.
 // Open and Copy stay, for a browser on the same machine.
 export function qrUseful(shared: Partial<Tunnel> | null | undefined): boolean {
   return !(shared?.containerInternal && shared.relay?.state !== 'up');
@@ -294,7 +302,7 @@ export type SharePanelView =
 // flight, a failed share (over a live app.tunnel too, so the failure is seen),
 // the live share, an auto-share in flight, a failed auto-share, or nothing.
 // `editing` is whether the app's Edit form is open.
-export function sharePanelView(s: ShareState | undefined, app: Pick<App, 'tunnel' | 'port' | 'autoShareStatus' | 'autoShareError'>, editing: boolean): SharePanelView {
+export function sharePanelView(s: ShareState | undefined, app: Pick<App, 'tunnel' | 'port' | 'autoShareStatus' | 'autoShareError'>, editing: boolean, environment: HubEnvironment): SharePanelView {
   if (s && typeof s === 'object' && 'choosing' in s) return { view: 'choosing', funnel: !!s.funnel };
   if (s === 'loading') return { view: 'loading' };
   const shared = app.tunnel || (s && typeof s === 'object' && 'url' in s && s.url ? s : null);
@@ -314,7 +322,7 @@ export function sharePanelView(s: ShareState | undefined, app: Pick<App, 'tunnel
     qrSvg: qrUseful(shared) ? resolveQrSvg(s, shared) : null,
     credNote: resolveCredNote(shared),
     fixedPortNotice: resolveFixedPortNotice(app, shared),
-    reachNotice: resolveLanReachNotice(shared),
+    reachNotice: resolveLanReachNotice(shared, environment),
     extraUrls: shared.urls && shared.urls.length > 1 ? shared.urls.slice(1) : [],
     showCreds: editing || hasCreds,
     canEdit: kind === 'lan' || hasCreds,

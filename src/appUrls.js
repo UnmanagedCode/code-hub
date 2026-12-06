@@ -1,7 +1,8 @@
 // The URLs an app's route is served at, primary first. While the app is
-// mirrored onto the Docker host's loopback (loopbackMirror.js), the primary is
-// that mirror — the address a browser on the host can open; else, while the app
-// is reachable at the container's bridge address (bridgeForward.js), it is that
+// mirrored onto the Docker or Windows host's loopback (loopbackMirror.js), the
+// primary is that mirror — the address a browser on the host can open; else,
+// while the app is reachable at the container's bridge address or the WSL 2
+// VM's address (bridgeForward.js), it is that
 // address at the app's own port; otherwise it is `localhost` at the app's own
 // port. Each LAN IP follows at the app's own port, less the bridge address when
 // that is already the primary.

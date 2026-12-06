@@ -75,6 +75,7 @@ export function listApps(d) {
     `tailscale ${d.tailscaleAvailable ? 'available' : 'not available'}`,
     `Funnel ports: ${d.funnelPorts.map((f) => (f.holder ? `${f.port} held by '${f.holder}'` : `${f.port} free`)).join(', ')}`,
     `hubSettings bridgeFallback ${d.hubSettings.bridgeFallback ? 'on' : 'off'}`,
+    `environment ${d.environment}`,
   ].join(' · ');
   if (d.apps.length === 0) return `${header}\nNo apps found.`;
   return `${header}\n\n${d.apps.map(appBlock).join('\n\n')}`;

@@ -351,6 +351,128 @@ class DefaultListen(unittest.TestCase):
             self.assertIsNone(relay.docker0_ipv4())
 
 
+class WslDistro(unittest.TestCase):
+    # The distro is inferred from the store's \\wsl.localhost or \\wsl$ path.
+    def test_distro_from_unc_path(self):
+        self.assertEqual(relay.wsl_distro_of("\\\\wsl.localhost\\Ubuntu\\home\\u\\cc-projects"), "Ubuntu")
+        self.assertEqual(relay.wsl_distro_of("\\\\WSL$\\Debian\\home\\u"), "Debian")
+        self.assertIsNone(relay.wsl_distro_of("C:\\Users\\x"))
+        self.assertIsNone(relay.wsl_distro_of("/home/x"))
+        self.assertIsNone(relay.wsl_distro_of("\\\\fileserver\\share\\x"))
+
+
+class ParseDefaultGateway(unittest.TestCase):
+    # Parity with code-hub's parseDefaultRoute: the first default route's gateway, read little-endian.
+    HEAD = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
+
+    def test_fixtures(self):
+        h = self.HEAD
+        self.assertEqual(relay.parse_default_gateway(
+            h + "eth0\t00000000\t010011AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n"
+                "eth0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n"), "172.17.0.1")
+        self.assertIsNone(relay.parse_default_gateway(h + "eth0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n"))
+        self.assertIsNone(relay.parse_default_gateway(h + "eth0\t00000000\t0101A8C0\t0001\t0\t0\t0\t00000000\t0\t0\t0\n"), "no gateway flag")
+        self.assertEqual(relay.parse_default_gateway(h + "wlan0\t00000000\t0102A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n"), "192.168.2.1")
+        self.assertIsNone(relay.parse_default_gateway(""))
+
+
+class WslGateway(unittest.TestCase):
+    ROUTE = (ParseDefaultGateway.HEAD + "eth0\t00000000\t010011AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n").encode()
+
+    @staticmethod
+    def fake_run(stdout=b"", returncode=0, raises=None, seen=None):
+        def run(argv, **kwargs):
+            if seen is not None:
+                seen.append(argv)
+            if raises:
+                raise raises
+            return mock.Mock(returncode=returncode, stdout=stdout, stderr=b"boom")
+        return run
+
+    # The Windows side of the WSL switch is the distro's default gateway; -d is passed only for a named distro.
+    def test_gateway_and_argv(self):
+        seen = []
+        self.assertEqual(relay.wsl_gateway("Ubuntu", run=self.fake_run(self.ROUTE, seen=seen)), "172.17.0.1")
+        self.assertEqual(seen[0][:3], ["wsl.exe", "-d", "Ubuntu"])
+        seen.clear()
+        relay.wsl_gateway("", run=self.fake_run(self.ROUTE, seen=seen))
+        self.assertNotIn("-d", seen[0])
+        relay.wsl_gateway(None, run=self.fake_run(self.ROUTE, seen=seen))
+        self.assertNotIn("-d", seen[1])
+
+    # Every way the lookup can fail is a WslError, never a bare exception or a guess.
+    def test_failures(self):
+        for run in (self.fake_run(returncode=1), self.fake_run(raises=OSError("no wsl.exe")),
+                    self.fake_run(raises=relay.subprocess.TimeoutExpired("wsl.exe", 15)),
+                    self.fake_run(b"Iface\tDestination\tGateway\tFlags\n")):
+            with self.assertRaises(relay.WslError):
+                relay.wsl_gateway("Ubuntu", run=run)
+
+
+class ParseArgsWsl(unittest.TestCase):
+    # --wsl is opt-in: it excludes --listen, needs Windows, and no flag leaves the Docker default untouched.
+    def test_wsl_flag(self):
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            relay.parse_args(["--wsl", "--listen", "127.0.0.1:7077"], platform="win32")
+        self.assertEqual(relay.parse_args(["--wsl"], platform="win32").wsl, "")
+        self.assertEqual(relay.parse_args(["--wsl", "Ubuntu"], platform="win32").wsl, "Ubuntu")
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            relay.parse_args(["--wsl"], platform="linux")
+        args = relay.parse_args([], default_host=lambda: "172.17.0.1", platform="win32")
+        self.assertIsNone(args.wsl)
+        self.assertEqual(args.listen_host, "172.17.0.1")
+
+
+class MainWsl(unittest.TestCase):
+    """main() with --wsl: the store is found first, then the WSL switch address is
+    looked up, canonicalised and used as the control listen address."""
+
+    STORE = "\\\\wsl.localhost\\Ubuntu\\home\\u\\.code-conductor\\plugins\\data\\code-hub"
+
+    def run_main(self, argv, gateway="172.024.48.1", gateway_error=None):
+        served, distros = [], []
+
+        def fake_gateway(distro, run=None):
+            distros.append(distro)
+            if gateway_error:
+                raise gateway_error
+            return gateway
+
+        async def fake_serve(args, rdir, store):
+            served.append(args)
+
+        real_parse = relay.parse_args
+        # A padded spelling stands in for Python 3.9.0-3.9.4, which accept one.
+        with mock.patch.object(relay.ipaddress, "IPv4Address", lenient_ipv4), \
+                mock.patch.object(relay, "parse_args", lambda a: real_parse(a, platform="win32")), \
+                mock.patch.object(relay, "locate_store", return_value=self.STORE), \
+                mock.patch.object(relay, "wsl_gateway", fake_gateway), \
+                mock.patch.object(relay, "relay_dir", return_value="rdir"), \
+                mock.patch.object(relay, "serve", fake_serve), \
+                mock.patch.object(relay, "log"), \
+                mock.patch.object(relay, "default_route_ipv4", side_effect=OSError("no route")):
+            code = relay.main(argv)
+        return code, served, distros
+
+    # The canonicalised gateway becomes the listen address, at the default port.
+    def test_gateway_becomes_the_listen_address(self):
+        code, served, _ = self.run_main(["--wsl"])
+        self.assertEqual(code, 0)
+        self.assertEqual(served[0].listen_host, "172.24.48.1")
+        self.assertEqual(served[0].listen, "172.24.48.1:%d" % relay.DEFAULT_LISTEN_PORT)
+
+    # With no distro given, the one in the store's UNC path is used; an explicit one wins.
+    def test_distro_is_inferred_from_the_store_unless_given(self):
+        self.assertEqual(self.run_main(["--wsl"])[2], ["Ubuntu"])
+        self.assertEqual(self.run_main(["--wsl", "Debian"])[2], ["Debian"])
+
+    # A failed lookup exits with the relay's own prefix and the cause.
+    def test_wsl_error_exits_with_the_message(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.run_main(["--wsl"], gateway_error=relay.WslError("cannot read the WSL 2 default gateway of Ubuntu: boom"))
+        self.assertEqual(str(caught.exception.code), "code-hub-relay: cannot read the WSL 2 default gateway of Ubuntu: boom")
+
+
 class Mac(unittest.TestCase):
     """P-Mac (S5): the MAC is HMAC-SHA256 over label, role, both nonces, session
     and conn; the two labels differ, so a relay can't reflect the hub's MAC; the

@@ -195,41 +195,128 @@ export function localIPv4s({ lanFallback = false } = {}) {
   return [...ips];
 }
 
-// Whether code-hub runs inside a container: Docker's `/.dockerenv` or
-// Podman's `/run/.containerenv`. A heuristic (see bridgeOnlyLan).
-const realContainerProbe = () => existsSync('/.dockerenv') || existsSync('/run/.containerenv');
-let containerProbe = realContainerProbe;
-export function runningInContainer() { return containerProbe(); }
+// Kernel `osrelease` text → 'wsl1' | 'wsl2' | null. WSL 1 reports
+// `4.4.0-19041-Microsoft`; WSL 2 reports `<ver>-microsoft-standard-WSL2` (or a
+// custom kernel's own string). The kernel is the signal because WSL_DISTRO_NAME
+// and WSL_INTEROP are missing under systemd services.
+export function parseWslKernel(osrelease) {
+  const text = String(osrelease ?? '');
+  if (!/microsoft/i.test(text)) return null;
+  return /^\d+\.\d+\.\d+-\d+-Microsoft$/.test(text.trim()) ? 'wsl1' : 'wsl2';
+}
 
-// Test seam: replace the container check (`null` restores the real one).
-export function _setContainerProbe(fn) { containerProbe = fn ?? realContainerProbe; }
+// `wslinfo --networking-mode` output → the mode, lowercased and trimmed.
+export function parseNetworkingMode(stdout) {
+  return String(stdout ?? '').trim().toLowerCase();
+}
 
-// A heuristic: true when a LAN share's addresses look like a container's bridge
-// addresses only — in a container, and every one of `ips` inside 172.16.0.0/12
-// (Docker's default bridge pools) — so they are almost certainly unreachable
-// from the host's LAN. It misses other pools and can misfire on a host-network
-// container; see "Limitations" in docs/host-relay.md. An empty list claims
-// nothing.
-export function bridgeOnlyLan(ips, inContainer) {
-  if (!inContainer || !ips.length) return false;
+// Pure environment decision → { env, reason }. env is 'container' (Docker /
+// Podman), 'wsl' (WSL 2 with NAT networking — the VM's addresses never reach
+// the LAN, like a container's bridge) or 'host' (everything else, including
+// WSL 1 and mirrored WSL 2, which share Windows' addresses). A container wins
+// over a WSL kernel (Docker Desktop containers report one). Only a positive
+// `nat` answer from wslinfo gives 'wsl'; anything unclear — including a
+// missing wslinfo (WSL < 2.0.4, or a distro without /usr/bin) — fails safe to
+// 'host', because mirrored mode (WSL ≥ 2.0.0) makes the default-route
+// interface a real LAN adapter, where a forwarder would be ungated LAN
+// exposure. A misclassification then means "no fallback", never that.
+export function classifyEnvironment({ container, kernel, networkingMode = null, networkingError = null }) {
+  if (container) return { env: 'container', reason: 'container marker file present' };
+  if (!kernel) return { env: 'host', reason: 'not a WSL kernel' };
+  if (kernel === 'wsl1') return { env: 'host', reason: 'WSL 1 uses the Windows network stack directly: nothing to bridge' };
+  if (networkingError) return { env: 'host', reason: `wslinfo failed: ${networkingError}` };
+  if (networkingMode === null) return { env: 'host', reason: 'wslinfo not found: networking mode unknown (needs WSL ≥ 2.0.4)' };
+  if (networkingMode === 'nat') return { env: 'wsl', reason: 'WSL 2 with NAT networking' };
+  return { env: 'host', reason: `WSL 2 with ${networkingMode} networking: shares Windows' addresses` };
+}
+
+function realEnvironmentProbe() {
+  const container = existsSync('/.dockerenv') || existsSync('/run/.containerenv');
+  let kernel = null;
+  try { kernel = parseWslKernel(readFileSync('/proc/sys/kernel/osrelease', 'utf8')); } catch { /* not Linux */ }
+  let networkingMode = null;
+  let networkingError = null;
+  if (kernel === 'wsl2') {
+    try {
+      networkingMode = parseNetworkingMode(cp.execFileSync('wslinfo', ['--networking-mode'], { timeout: 2000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }));
+    } catch (e) {
+      if (e?.code !== 'ENOENT') networkingError = e?.message ?? String(e);
+    }
+  }
+  const { env, reason } = classifyEnvironment({ container, kernel, networkingMode, networkingError });
+  if (kernel) console.log(`[code-hub] environment: ${env} — ${reason}`);
+  return env;
+}
+
+let environmentProbe = null; // null = the real probe, memoized below
+let environmentCache = null;
+
+// 'container' | 'wsl' | 'host'. The real probe runs once per process.
+export function environment() {
+  if (environmentProbe) return environmentProbe();
+  environmentCache ??= realEnvironmentProbe();
+  return environmentCache;
+}
+
+// Test seam: replace the environment (`fn` returns 'container' | 'wsl' |
+// 'host'; `null` restores the real probe).
+export function _setEnvironmentProbe(fn) { environmentProbe = fn ?? null; }
+
+// A heuristic: true when a LAN share's addresses are internal to code-hub's
+// container or WSL 2 VM, so unreachable from the LAN. 'container': every one of
+// `ips` inside 172.16.0.0/12 (Docker's default bridge pools) — it misses other
+// pools and can misfire on a host-network container; see "Limitations" in
+// docs/host-relay.md. 'wsl': any address (a NAT VM's never reach the LAN,
+// whatever the subnet). 'host': never. An empty list claims nothing.
+export function bridgeOnlyLan(ips, env) {
+  if (!ips.length) return false;
+  if (env === 'wsl') return true;
+  if (env !== 'container') return false;
   return ips.every((ip) => {
     const [a, b] = ip.split('.').map(Number);
     return a === 172 && b >= 16 && b <= 31;
   });
 }
 
-// The container bridge address the no-relay fallback forwards apps on
-// (bridgeForward.js): the first local IPv4, when code-hub runs in a container
-// and its addresses look bridge-only (the bridgeOnlyLan heuristic) — else null.
-const realBridgeProbe = (ips) => bridgeOnlyLan(ips, runningInContainer());
-let bridgeProbe = realBridgeProbe;
-export function bridgeIPv4() {
-  const ips = localIPv4s();
-  return bridgeProbe(ips) ? (ips[0] ?? null) : null;
+// The address the no-relay fallback forwards apps on (bridgeForward.js), by
+// environment: a container's bridge address (first local IPv4, only when the
+// addresses look bridge-only); WSL 2 (NAT): the VM's own address, which the
+// Windows host can route to (`natAddress` is a thunk); a plain host: none.
+export function bridgeAddressFor(env, ips, natAddress) {
+  if (env === 'container') return bridgeOnlyLan(ips, env) ? (ips[0] ?? null) : null;
+  if (env === 'wsl') return natAddress();
+  return null;
 }
 
-// Test seam: replace the bridge-only decision bridgeIPv4() makes over the
-// local addresses (`null` restores the real one).
+// First non-internal IPv4 of the default-route interface (`interfaces` has the
+// os.networkInterfaces() shape), or null. Keeps docker0 / br-* interfaces of a
+// Docker Engine inside WSL from being picked.
+export function natInterfaceIPv4(routeText, interfaces) {
+  const route = parseDefaultRoute(routeText);
+  if (!route) return null;
+  const hit = (interfaces[route.iface] ?? []).find((ni) => ni.family === 'IPv4' && !ni.internal);
+  return hit?.address ?? null;
+}
+
+let natAddressProbe = () => {
+  try { return natInterfaceIPv4(readFileSync('/proc/net/route', 'utf8'), os.networkInterfaces()); } catch { return null; }
+};
+const realNatAddressProbe = natAddressProbe;
+
+// Test seam: replace the WSL VM address source (`null` restores the real one).
+export function _setNatAddressProbe(fn) { natAddressProbe = fn ?? realNatAddressProbe; }
+
+const realBridgeProbe = (ips) => bridgeAddressFor(environment(), ips, () => natAddressProbe());
+let bridgeProbe = realBridgeProbe;
+
+// The address the no-relay fallback forwards apps on in a container or WSL 2
+// (NAT), or null (see bridgeAddressFor).
+export function bridgeIPv4() {
+  return bridgeProbe(localIPv4s()) ?? null;
+}
+
+// Test seam: replace the decision bridgeIPv4() makes over the local addresses
+// (`fn` maps the addresses to an address or null; `null` restores the real one).
 export function _setBridgeProbe(fn) { bridgeProbe = fn ?? realBridgeProbe; }
 
 // Every URL that serves an app bound to `port`: the `localhost` loopback name
@@ -242,23 +329,24 @@ export function enumerateUrls(port, { lanFallback = false, scheme = 'http' } = {
   return urls;
 }
 
-// The default gateway in `/proc/net/route` text (Linux): the gateway of the
-// first default route, or null. Fields are hex in host byte order, so this
-// reads them as a little-endian host does.
-export function parseDefaultGateway(text) {
+// The first default route in `/proc/net/route` text (Linux): { iface, gateway }
+// or null. Fields are hex in host byte order, so this reads them as a
+// little-endian host does.
+export function parseDefaultRoute(text) {
   for (const line of text.split('\n').slice(1)) {
-    const [, dest, gateway, flags] = line.trim().split(/\s+/);
+    const [iface, dest, gateway, flags] = line.trim().split(/\s+/);
     if (dest !== '00000000' || !/^[0-9A-Fa-f]{8}$/.test(gateway ?? '') || !(parseInt(flags, 16) & 0x2)) continue;
     const n = parseInt(gateway, 16);
-    return [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, n >>> 24].join('.');
+    return { iface, gateway: [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, n >>> 24].join('.') };
   }
   return null;
 }
 
 // This machine's default gateway (from inside a bridge container: the Docker
-// host), or null where /proc/net/route can't be read.
+// host; from WSL 2 NAT: the Windows host), or null where /proc/net/route can't
+// be read.
 export function defaultGatewayIPv4() {
-  try { return parseDefaultGateway(readFileSync('/proc/net/route', 'utf8')); } catch { return null; }
+  try { return parseDefaultRoute(readFileSync('/proc/net/route', 'utf8'))?.gateway ?? null; } catch { return null; }
 }
 
 // Resolve once a TCP connection to localhost:port succeeds, or reject after

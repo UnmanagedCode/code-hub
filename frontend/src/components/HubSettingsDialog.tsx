@@ -72,9 +72,9 @@ export function HubSettingsDialog() {
                 <Label htmlFor={`${ids}-bridge`} className="font-normal">Bridge-address fallback</Label>
               </div>
               <p id={`${ids}-bridge-desc`} className="ml-6 text-xs text-muted-foreground">
-                When code-hub runs in a bridge-networked container and no host relay is connected, open each running
-                app at the container's bridge address through a plain forwarder — no TLS, no login. Turned off, apps
-                show their localhost URL.
+                When code-hub runs in a bridge-networked container or in WSL 2 with NAT networking, and no host relay
+                is connected, open each running app at the container's bridge address or the WSL VM's address through
+                a plain forwarder — no TLS, no login. Turned off, apps show their localhost URL.
               </p>
             </div>
             {error && (

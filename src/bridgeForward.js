@@ -1,8 +1,9 @@
 import net from 'node:net';
 
 // The no-relay fallback: each app's port, forwarded from the container's bridge
-// address (`host`, see net.bridgeIPv4) to the app on 127.0.0.1, so a browser on
-// a native-Linux Docker host can open the app with no host relay running. A
+// address or the WSL 2 VM's NAT address (`host`, see net.bridgeIPv4) to the app
+// on 127.0.0.1, so a browser on a native-Linux Docker host or the Windows host
+// of a WSL 2 VM can open the app with no host relay running. A
 // plain in-process TCP forwarder — no TLS and no login, the same trust as the
 // app's own port — bound on that one address only, never 0.0.0.0. The set is
 // derived from appManager's store on every change (see syncExposures there);

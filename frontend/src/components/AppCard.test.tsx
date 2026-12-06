@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppCard } from './AppCard';
@@ -6,7 +6,7 @@ import { FEEDBACK_MS } from './CopyButton';
 import { HubProvider } from '@/hub';
 import { EXPANDED_CARDS_KEY } from '@/lib/cardExpansion';
 import { PASSWORD_MASK } from '@/lib/shareState';
-import type { App, RelayInfo, Tunnel } from '@/lib/types';
+import type { App, HubEnvironment, RelayInfo, Tunnel } from '@/lib/types';
 import { app, listing, stubFetch } from '@/test/fixtures';
 
 const EVIL_HTML = '<img src=x onerror="alert(1)">';
@@ -14,9 +14,9 @@ const EVIL_SCRIPT = '<script>alert(1)</script>';
 const QR = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1" onload="alert(1)"><path d="M0 0h1v1H0z"/></svg>';
 
 /** `expanded` seeds the stored expansion (card ids) before the first render. */
-function renderCard(a: App, worktrees: App[] = [], expanded: string[] = []) {
+function renderCard(a: App, worktrees: App[] = [], expanded: string[] = [], environment: HubEnvironment = 'host') {
   if (expanded.length) localStorage.setItem(EXPANDED_CARDS_KEY, JSON.stringify(expanded));
-  stubFetch({ 'GET api/apps': listing([a, ...worktrees]) });
+  stubFetch({ 'GET api/apps': listing([a, ...worktrees], { environment }) });
   return render(<HubProvider><AppCard app={a} worktrees={worktrees} /></HubProvider>);
 }
 
@@ -285,6 +285,14 @@ describe('call sites', () => {
     expect(screen.getByRole('alert').textContent).toMatch(/internal to code-hub's container/);
     expect(screen.queryByRole('button', { name: 'Enlarge QR code' })).toBeNull();
     expect(screen.getByRole('link', { name: /open/i })).toBeTruthy();
+  });
+
+  // Invariant: sharePanelView's call site passes the listing's environment, so a WSL 2 share is told about the WSL VM.
+  it('a WSL-internal LAN share: a warning naming WSL, and no QR', async () => {
+    renderCard(lan({ containerInternal: true, relay: null }), [], ['web'], 'wsl');
+    // The environment arrives with the listing, after the first render.
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/WSL/));
+    expect(screen.queryByRole('button', { name: 'Enlarge QR code' })).toBeNull();
   });
 
   // Invariant: a relay-backed share shows the relay note (not an alert) and keeps its QR.

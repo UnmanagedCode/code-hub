@@ -32,6 +32,7 @@ export const listing = (apps: App[], over: Partial<AppsResponse> = {}): AppsResp
   tailscaleAvailable: false,
   funnelPorts: [443, 8443, 10000].map((port) => ({ port, holder: null })),
   hubSettings: { bridgeFallback: true },
+  environment: 'host',
   apps,
   ...over,
 });

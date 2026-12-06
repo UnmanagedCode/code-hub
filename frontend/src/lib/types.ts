@@ -11,7 +11,7 @@ export interface Route {
   urls: string[];
 }
 
-/** A LAN share's host-relay forward (code-hub in a container); null when no relay is configured. */
+/** A LAN share's host-relay forward (code-hub in a container or WSL 2); null when no relay is configured. */
 export interface RelayInfo {
   state: 'up' | 'down' | 'failed';
   error: string | null;
@@ -33,7 +33,7 @@ export interface Tunnel {
   fixedPortFallback?: boolean;
   fixedPortHolder?: 'app' | 'other' | 'unknown' | null;
   relay?: RelayInfo | null;
-  /** The share's addresses are internal to code-hub's container (LAN only). */
+  /** The share's addresses are internal to code-hub's container or WSL 2 VM (LAN only). */
   containerInternal?: boolean;
   auth?: boolean;
   tls?: boolean;
@@ -94,7 +94,7 @@ export interface App {
 
 /** Hub-wide settings (`PUT api/hub-settings`). */
 export interface HubSettings {
-  /** Open each running app at the container's bridge address when no host relay mirrors it. */
+  /** Open each running app at the container's bridge address (or the WSL 2 VM's address) when no host relay mirrors it. */
   bridgeFallback: boolean;
 }
 
@@ -104,12 +104,16 @@ export interface FunnelPort {
   holder: string | null;
 }
 
+/** Where code-hub runs: a container, a WSL 2 VM with NAT networking, or a plain host. */
+export type HubEnvironment = 'container' | 'wsl' | 'host';
+
 export interface AppsResponse {
   cloudflaredAvailable: boolean;
   tailscaleAvailable: boolean;
   /** Every Funnel port, in the server's order. */
   funnelPorts: FunnelPort[];
   hubSettings: HubSettings;
+  environment: HubEnvironment;
   apps: App[];
 }
 

@@ -10,7 +10,7 @@ import * as runner from './runner.js';
 import * as appLog from './appLog.js';
 import * as tunnel from './tunnel.js';
 import * as tailscale from './tailscale.js';
-import { allocatePort, isPortFree, probeWildcardHold, enumerateUrls, localIPv4s, runningInContainer, bridgeOnlyLan, bridgeIPv4 } from './net.js';
+import { allocatePort, isPortFree, probeWildcardHold, enumerateUrls, localIPv4s, environment, bridgeOnlyLan, bridgeIPv4 } from './net.js';
 import * as hostRelay from './hostRelay.js';
 import * as loopbackMirror from './loopbackMirror.js';
 import * as bridgeForward from './bridgeForward.js';
@@ -534,7 +534,7 @@ export async function list() {
   if (mutated) await persist();
 
   entries.sort((a, b) => a.id.localeCompare(b.id));
-  return { cloudflaredAvailable: await tunnel.available(), tailscaleAvailable: await tailscale.available(), funnelPorts: occupancy.ports, hubSettings: hubSettings.get(), apps: entries };
+  return { cloudflaredAvailable: await tunnel.available(), tailscaleAvailable: await tailscale.available(), funnelPorts: occupancy.ports, hubSettings: hubSettings.get(), environment: environment(), apps: entries };
 }
 
 async function findDiscovered(id) {
@@ -797,12 +797,13 @@ async function shareRecord(id, op, { mode, auth, tls, funnelPort }) {
     const useTls = tls; // validateShareOptions defaults it to on; the UI/API `tls` flag overrides
     const scheme = useTls ? 'https' : 'http';
     const lanIps = localIPv4s({ lanFallback: true }); // one list for the cert SAN and the bind hosts
-    // In a container, the share is also exposed on the host's LAN address
+    // In a container or WSL 2 (NAT), the share is also exposed on the host's LAN address
     // through the host relay (see hostRelay.js), whenever a relay session is
     // up — now or later. A relay problem is reported on the share and never
     // fails it: the share goes on as an ordinary LAN share.
-    const relayed = runningInContainer();
-    const bridgeOnly = bridgeOnlyLan(lanIps, relayed);
+    const env = environment();
+    const relayed = env !== 'host';
+    const bridgeOnly = bridgeOnlyLan(lanIps, env);
     let handle = null;
     let onRelayChange = () => {}; // set once the share commits
     let proxy = null;

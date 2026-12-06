@@ -1,7 +1,7 @@
 """code-hub host relay.
 
-Runs on the Docker HOST and exposes a containerised code-hub's ports on the
-host: each LAN share on the host's LAN address, and every running app on the
+Runs on the Docker HOST (or, with --wsl, on the Windows host of a WSL 2
+distro) and exposes a containerised (or WSL 2) code-hub's ports on the host: each LAN share on the host's LAN address, and every running app on the
 host's 127.0.0.1. code-hub dials OUT to this relay and holds one authenticated
 control session carrying the full set of ports to expose; the relay binds a
 host listener per port and, for each client, asks code-hub over that session to
@@ -30,8 +30,9 @@ import signal
 import socket
 import stat
 import struct
+import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 if sys.version_info < (3, 9):
     sys.exit("code-hub relay needs Python 3.9 or newer")
@@ -197,6 +198,60 @@ def resolve_addresses(advertise, listen_host, probe=default_route_ipv4):
     if problem:
         return [], problem
     return [ip], None
+
+
+class WslError(Exception):
+    pass
+
+
+def parse_default_gateway(text):
+    """The gateway of the first default route in /proc/net/route text, or None.
+
+    Fields are hex in host byte order, read here as a little-endian host does.
+    """
+    for line in text.split("\n")[1:]:
+        fields = line.split()
+        if len(fields) < 4:
+            continue
+        dest, gateway, flags = fields[1], fields[2], fields[3]
+        if dest != "00000000" or not re.fullmatch(r"[0-9A-Fa-f]{8}", gateway):
+            continue
+        try:
+            if not int(flags, 16) & 0x2:
+                continue
+        except ValueError:
+            continue
+        n = int(gateway, 16)
+        return ".".join(str(b) for b in (n & 255, (n >> 8) & 255, (n >> 16) & 255, n >> 24))
+    return None
+
+
+_WSL_UNC = re.compile(r"^\\\\wsl(?:\.localhost|\$)\\([^\\]+)$", re.IGNORECASE)
+
+
+def wsl_distro_of(store):
+    """The WSL distro a store path on \\\\wsl.localhost\\<distro> (or \\\\wsl$\\<distro>) lives in, else None."""
+    m = _WSL_UNC.match(PureWindowsPath(str(store)).drive)
+    return m.group(1) if m else None
+
+
+def wsl_gateway(distro, run=subprocess.run):
+    """The default gateway of a WSL 2 distro: the Windows side of its NAT switch."""
+    name = distro or "the default distro"
+    argv = ["wsl.exe"] + (["-d", distro] if distro else []) + ["-e", "cat", "/proc/net/route"]
+    try:
+        result = run(argv, capture_output=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise WslError("cannot read the WSL 2 default gateway of %s: %s" % (name, e))
+    if result.returncode != 0:
+        err = (result.stderr or b"").decode("utf-16-le" if b"\x00" in (result.stderr or b"") else "utf-8", "replace").strip()
+        raise WslError("cannot read the WSL 2 default gateway of %s: wsl.exe exited %d%s"
+                       % (name, result.returncode, (": " + err) if err else ""))
+    gateway = parse_default_gateway((result.stdout or b"").decode("utf-8", "replace"))
+    if gateway is None:
+        raise WslError("cannot read the WSL 2 default gateway of %s: no default route found "
+                       "— is the distro using NAT networking? mirrored networking needs no relay" % name)
+    return gateway
 
 
 def canonical_ip(ip):
@@ -938,14 +993,19 @@ class Relay:
         await inc.listener.splice(inc.reader, inc.writer, reader, writer)
 
 
-def parse_args(argv, default_host=default_listen_host):
+def parse_args(argv, default_host=default_listen_host, platform=sys.platform):
     parser = argparse.ArgumentParser(
         prog="relay.py",
-        description="Expose a containerised code-hub's LAN shares on this host's LAN address, "
-                    "and its running apps on this host's loopback.")
-    parser.add_argument("--listen", metavar="IP:PORT",
-                        help="control listener code-hub dials (default: the docker0 address, else 127.0.0.1, port %d)"
-                        % DEFAULT_LISTEN_PORT)
+        description="Expose a containerised (or WSL 2) code-hub's LAN shares on this host's LAN address, "
+                    "and its running apps on this host's loopback. Runs on the Docker host, "
+                    "or the Windows host of a WSL 2 distro.")
+    where = parser.add_mutually_exclusive_group()
+    where.add_argument("--listen", metavar="IP:PORT",
+                       help="control listener code-hub dials (default: the docker0 address, else 127.0.0.1, port %d)"
+                       % DEFAULT_LISTEN_PORT)
+    where.add_argument("--wsl", nargs="?", const="", metavar="DISTRO",
+                       help="listen on the Windows side of DISTRO's WSL 2 NAT network "
+                            "(default distro: the one the store is in, else WSL's default)")
     parser.add_argument("--advertise", metavar="IP[,IP...]",
                         help="host LAN address(es) to expose shares on (default: the default-route IPv4)")
     parser.add_argument("--projects-root", metavar="DIR",
@@ -953,18 +1013,24 @@ def parse_args(argv, default_host=default_listen_host):
     parser.add_argument("--accept-wait-ms", type=int, default=DEFAULT_ACCEPT_WAIT_MS, metavar="N",
                         help="how long a host client waits for code-hub to claim it (default %(default)s)")
     args = parser.parse_args(argv)
-    if args.listen is None:
-        args.listen = "%s:%d" % (default_host(), DEFAULT_LISTEN_PORT)
-    try:
-        args.listen_host, args.listen_port = parse_ip_port(args.listen)
-    except ValueError as e:
-        parser.error("--listen: %s" % e)
+    if args.wsl is not None and platform != "win32":
+        parser.error("--wsl runs on the Windows host of a WSL 2 distro")
+    if args.wsl is not None:
+        # main() fills in the WSL switch address once it has found the store.
+        args.listen_host, args.listen_port = None, DEFAULT_LISTEN_PORT
+    else:
+        if args.listen is None:
+            args.listen = "%s:%d" % (default_host(), DEFAULT_LISTEN_PORT)
+        try:
+            args.listen_host, args.listen_port = parse_ip_port(args.listen)
+        except ValueError as e:
+            parser.error("--listen: %s" % e)
     # Every address is canonicalised ONCE, here, and only the canonical string
     # is used from then on — by the guard and by every bind. Python 3.9.0-3.9.4
     # read a leading-zero octet as decimal while the C library's bind reads it
     # as octal, so checking one spelling and binding another could put the
     # control port on an address the guard never saw.
-    if args.listen_host not in WILDCARD_HOSTS:
+    if args.listen_host is not None and args.listen_host not in WILDCARD_HOSTS:
         try:
             args.listen_host = str(ipaddress.IPv4Address(args.listen_host))
         except ValueError:
@@ -1031,8 +1097,30 @@ async def serve(args, rdir, store):
     await server.wait_closed()
 
 
+def locate_store(args):
+    """code-hub's store dir, or exit with where it looked."""
+    store, searched = find_store(__file__, args.projects_root)
+    if store is None:
+        if args.projects_root is not None:
+            sys.exit("code-hub-relay: no %s directory in %s — start code-hub under code-conductor with that projects root "
+                     "(or with CONDUCTOR_PLUGIN_DATA_DIR=%s/%s) so it creates one"
+                     % (STORE_REL, searched[0], searched[0], STORE_REL))
+        sys.exit("code-hub-relay: no %s found in any parent of %s (searched: %s) — start code-hub under code-conductor "
+                 "(or with CONDUCTOR_PLUGIN_DATA_DIR=<projectsRoot>/%s) so it creates it, or pass --projects-root <dir>"
+                 % (STORE_REL, Path(__file__).resolve().parent, ", ".join(searched), STORE_REL))
+    return store
+
+
 def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    store = None
+    if args.wsl is not None:
+        store = locate_store(args)
+        try:
+            args.listen_host = canonical_ip(wsl_gateway(args.wsl or wsl_distro_of(store)))
+        except WslError as e:
+            sys.exit("code-hub-relay: %s" % e)
+        args.listen = "%s:%d" % (args.listen_host, args.listen_port)
     problem = control_listen_problem(args.listen_host, [])
     if problem:
         sys.exit("code-hub-relay: " + problem)
@@ -1060,15 +1148,8 @@ def main(argv=None):
     problem = control_listen_problem(args.listen_host, addresses, route)
     if problem:
         sys.exit("code-hub-relay: " + problem)
-    store, searched = find_store(__file__, args.projects_root)
     if store is None:
-        if args.projects_root is not None:
-            sys.exit("code-hub-relay: no %s directory in %s — start code-hub under code-conductor with that projects root "
-                     "(or with CONDUCTOR_PLUGIN_DATA_DIR=%s/%s) so it creates one"
-                     % (STORE_REL, searched[0], searched[0], STORE_REL))
-        sys.exit("code-hub-relay: no %s found in any parent of %s (searched: %s) — start code-hub under code-conductor "
-                 "(or with CONDUCTOR_PLUGIN_DATA_DIR=<projectsRoot>/%s) so it creates it, or pass --projects-root <dir>"
-                 % (STORE_REL, Path(__file__).resolve().parent, ", ".join(searched), STORE_REL))
+        store = locate_store(args)
     try:
         rdir = relay_dir(store)
         asyncio.run(serve(args, rdir, store))

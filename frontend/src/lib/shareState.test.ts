@@ -245,11 +245,11 @@ const appWith = (tunnel: Tunnel | null, port?: number, auto: Pick<App, 'autoShar
 // Invariant: the picker beats everything, then a share in flight, then a failed share — even over a
 // live app.tunnel, so the failure is seen — then nothing, and only then the live share.
 test('sharePanelView: choosing > loading > error (over a live tunnel) > none > active', () => {
-  expect(sharePanelView({ choosing: true }, appWith(LIVE), false)).toStrictEqual({ view: 'choosing', funnel: false });
-  expect(sharePanelView('loading', appWith(LIVE), false)).toStrictEqual({ view: 'loading' });
-  expect(sharePanelView({ error: 'boom' }, appWith(LIVE), false)).toStrictEqual({ view: 'error', error: 'boom' });
-  expect(sharePanelView(undefined, appWith(null), false)).toStrictEqual({ view: 'none' });
-  expect(sharePanelView(undefined, appWith(LIVE), false).view).toBe('active');
+  expect(sharePanelView({ choosing: true }, appWith(LIVE), false, 'container')).toStrictEqual({ view: 'choosing', funnel: false });
+  expect(sharePanelView('loading', appWith(LIVE), false, 'container')).toStrictEqual({ view: 'loading' });
+  expect(sharePanelView({ error: 'boom' }, appWith(LIVE), false, 'container')).toStrictEqual({ view: 'error', error: 'boom' });
+  expect(sharePanelView(undefined, appWith(null), false, 'container')).toStrictEqual({ view: 'none' });
+  expect(sharePanelView(undefined, appWith(LIVE), false, 'container').view).toBe('active');
 });
 
 // Invariant: the panel shows an auto-share in flight or its failure only while nothing better applies — a live
@@ -257,24 +257,24 @@ test('sharePanelView: choosing > loading > error (over a live tunnel) > none > a
 test('sharePanelView: autoPending and autoFailed precedence', () => {
   const pending = { autoShareStatus: 'pending' as const, autoShareError: null };
   const failed = { autoShareStatus: 'failed' as const, autoShareError: 'funnel held' };
-  expect(sharePanelView(undefined, appWith(null, undefined, pending), false)).toStrictEqual({ view: 'autoPending' });
-  expect(sharePanelView(undefined, appWith(null, undefined, failed), false)).toStrictEqual({ view: 'autoFailed', error: 'funnel held' });
-  expect(sharePanelView(undefined, appWith(LIVE, undefined, failed), false).view).toBe('active');
-  expect(sharePanelView({ error: 'boom' }, appWith(null, undefined, pending), false)).toStrictEqual({ view: 'error', error: 'boom' });
-  expect(sharePanelView('loading', appWith(null, undefined, failed), false)).toStrictEqual({ view: 'loading' });
-  expect(sharePanelView({ choosing: true }, appWith(null, undefined, pending), false)).toStrictEqual({ view: 'choosing', funnel: false });
+  expect(sharePanelView(undefined, appWith(null, undefined, pending), false, 'container')).toStrictEqual({ view: 'autoPending' });
+  expect(sharePanelView(undefined, appWith(null, undefined, failed), false, 'container')).toStrictEqual({ view: 'autoFailed', error: 'funnel held' });
+  expect(sharePanelView(undefined, appWith(LIVE, undefined, failed), false, 'container').view).toBe('active');
+  expect(sharePanelView({ error: 'boom' }, appWith(null, undefined, pending), false, 'container')).toStrictEqual({ view: 'error', error: 'boom' });
+  expect(sharePanelView('loading', appWith(null, undefined, failed), false, 'container')).toStrictEqual({ view: 'loading' });
+  expect(sharePanelView({ choosing: true }, appWith(null, undefined, pending), false, 'container')).toStrictEqual({ view: 'choosing', funnel: false });
 });
 
 // Invariant: the share response alone (no app.tunnel yet) is enough to show the live share, and its
 // one-time authUrl/qrSvg win over the listing's.
 test('sharePanelView: the share response stands in for app.tunnel, and its authUrl/qrSvg win', () => {
   const s: ShareState = { ...LIVE, authUrl: 'https://x.trycloudflare.com/?__hubauth=S', qrSvg: '<svg>s</svg>' };
-  const v = sharePanelView(s, appWith(null), false);
+  const v = sharePanelView(s, appWith(null), false, 'container');
   if (v.view !== 'active') throw new Error(v.view);
   expect(v.shared).toBe(s);
   expect(v.openUrl).toBe('https://x.trycloudflare.com/?__hubauth=S');
   expect(v.qrSvg).toBe('<svg>s</svg>');
-  const over = sharePanelView(s, appWith(LIVE), false);
+  const over = sharePanelView(s, appWith(LIVE), false, 'container');
   if (over.view !== 'active') throw new Error(over.view);
   expect(over.shared).toBe(LIVE);
   expect(over.openUrl).toBe('https://x.trycloudflare.com/?__hubauth=S');
@@ -285,19 +285,19 @@ test('sharePanelView: the share response stands in for app.tunnel, and its authU
 // with creds; the creds area shows while editing, or when the share has creds to show.
 test('sharePanelView: canEdit for LAN even with auth off; showCreds follows creds or an open form', () => {
   const lanOff: Tunnel = { kind: 'lan', url: 'http://192.0.2.1:5001', auth: false, username: 'hub', password: 'pw' };
-  const off = sharePanelView(undefined, appWith(lanOff), false);
+  const off = sharePanelView(undefined, appWith(lanOff), false, 'container');
   if (off.view !== 'active') throw new Error(off.view);
   expect(off.canEdit).toBe(true);
   expect(off.showCreds).toBe(false);
-  const editing = sharePanelView(undefined, appWith(lanOff), true);
+  const editing = sharePanelView(undefined, appWith(lanOff), true, 'container');
   if (editing.view !== 'active') throw new Error(editing.view);
   expect(editing.showCreds).toBe(true);
 
-  const live = sharePanelView(undefined, appWith(LIVE), false);
+  const live = sharePanelView(undefined, appWith(LIVE), false, 'container');
   if (live.view !== 'active') throw new Error(live.view);
   expect(live.canEdit).toBe(true);
   expect(live.showCreds).toBe(true);
-  const noCreds = sharePanelView(undefined, appWith({ ...LIVE, password: null }), false);
+  const noCreds = sharePanelView(undefined, appWith({ ...LIVE, password: null }), false, 'container');
   if (noCreds.view !== 'active') throw new Error(noCreds.view);
   expect(noCreds.canEdit).toBe(false);
   expect(noCreds.showCreds).toBe(false);
@@ -306,13 +306,13 @@ test('sharePanelView: canEdit for LAN even with auth off; showCreds follows cred
 // Invariant: the further LAN URLs are the ones past the first; the fixed-port notice reads the app's port.
 test('sharePanelView: extraUrls and the fixed-port notice', () => {
   const lan: Tunnel = { kind: 'lan', url: 'https://192.0.2.1:5001', urls: ['https://192.0.2.1:5001', 'https://198.51.100.2:5001'], auth: true, fixedPortFallback: true, fixedPortHolder: 'other', proxyPort: 5001 };
-  const v = sharePanelView(undefined, appWith(lan, 3000), false);
+  const v = sharePanelView(undefined, appWith(lan, 3000), false, 'container');
   if (v.view !== 'active') throw new Error(v.view);
   expect(v.kind).toBe('lan');
   expect(v.extraUrls).toStrictEqual(['https://198.51.100.2:5001']);
   expect(v.fixedPortNotice?.level).toBe('note');
   expect(v.fixedPortNotice?.text).toMatch(/3000/);
-  const single = sharePanelView(undefined, appWith({ ...lan, urls: [lan.url] }), false);
+  const single = sharePanelView(undefined, appWith({ ...lan, urls: [lan.url] }), false, 'container');
   if (single.view !== 'active') throw new Error(single.view);
   expect(single.extraUrls).toStrictEqual([]);
 });
@@ -361,47 +361,52 @@ const lanShare = (over: Partial<Tunnel> = {}): Tunnel => ({ kind: 'lan', url: 'h
 // relay's host.json to change or for the port to be bound — the failure reason (plus the container sentence when the
 // addresses are container-internal), the container warning with no relay, and nothing otherwise.
 test('resolveLanReachNotice: one row per relay state', () => {
-  const up = resolveLanReachNotice(lanShare({ relay: relay() }));
+  const up = resolveLanReachNotice(lanShare({ relay: relay() }), 'container');
   expect(up?.level).toBe('note');
   expect(up?.text).toMatch(/host's LAN through the code-hub relay/);
   expect(up?.text).not.toMatch(/busy/);
-  const fallback = resolveLanReachNotice(lanShare({ relay: relay({ requestedPort: 8080, port: 41000, portFallback: true }) }));
+  const fallback = resolveLanReachNotice(lanShare({ relay: relay({ requestedPort: 8080, port: 41000, portFallback: true }) }), 'container');
   expect(fallback?.level).toBe('note');
   expect(fallback?.text).toMatch(/Port 8080 was busy on the host, so it is on port 41000/);
 
-  const down = resolveLanReachNotice(lanShare({ relay: relay({ state: 'down', error: 'connect ECONNREFUSED 10.0.0.1:7077' }) }));
+  const down = resolveLanReachNotice(lanShare({ relay: relay({ state: 'down', error: 'connect ECONNREFUSED 10.0.0.1:7077' }) }), 'container');
   expect(down?.level).toBe('warn');
   expect(down?.text).toMatch(/host relay isn't connected \(connect ECONNREFUSED 10\.0\.0\.1:7077\); code-hub keeps retrying/);
-  const downNoReason = resolveLanReachNotice(lanShare({ relay: relay({ state: 'down', error: null }) }));
+  const downNoReason = resolveLanReachNotice(lanShare({ relay: relay({ state: 'down', error: null }) }), 'container');
   expect(downNoReason?.text).toMatch(/host relay isn't connected; code-hub keeps retrying/);
   expect(downNoReason?.text).not.toMatch(/\(/);
 
   // Only a retrying state promises a retry: an unusable host.json waits for the
   // file to change, and a connected relay that hasn't bound the port yet says so.
-  const waitingFile = resolveLanReachNotice(lanShare({ relay: relay({ state: 'down', error: 'the relay on the host speaks protocol 1', recovery: 'relay-file' }) }));
+  const waitingFile = resolveLanReachNotice(lanShare({ relay: relay({ state: 'down', error: 'the relay on the host speaks protocol 1', recovery: 'relay-file' }) }), 'container');
   expect(waitingFile?.level).toBe('warn');
   expect(waitingFile?.text).toMatch(/host relay can't be used \(the relay on the host speaks protocol 1\); code-hub waits for the relay's host\.json to change/);
   expect(waitingFile?.text).not.toMatch(/retrying/);
-  const binding = resolveLanReachNotice(lanShare({ relay: relay({ state: 'down', error: 'waiting for the relay to bind the port', recovery: 'binding' }) }));
+  const binding = resolveLanReachNotice(lanShare({ relay: relay({ state: 'down', error: 'waiting for the relay to bind the port', recovery: 'binding' }) }), 'container');
   expect(binding?.text).toMatch(/hasn't confirmed this share's port yet/);
   expect(binding?.text).not.toMatch(/retrying|isn't connected/);
-  const retrying = resolveLanReachNotice(lanShare({ relay: relay({ state: 'down', error: 'connect ECONNREFUSED', recovery: 'retrying' }) }));
+  const retrying = resolveLanReachNotice(lanShare({ relay: relay({ state: 'down', error: 'connect ECONNREFUSED', recovery: 'retrying' }) }), 'container');
   expect(retrying?.text).toMatch(/isn't connected \(connect ECONNREFUSED\); code-hub keeps retrying/);
 
-  const failed = resolveLanReachNotice(lanShare({ relay: relay({ state: 'failed', error: 'connect ECONNREFUSED' }) }));
+  const failed = resolveLanReachNotice(lanShare({ relay: relay({ state: 'failed', error: 'connect ECONNREFUSED' }) }), 'container');
   expect(failed?.level).toBe('warn');
   expect(failed?.text).toMatch(/Host exposure failed: connect ECONNREFUSED/);
   expect(failed?.text).not.toMatch(/internal to code-hub's container/);
-  const failedInContainer = resolveLanReachNotice(lanShare({ relay: relay({ state: 'failed', error: 'x' }), containerInternal: true }));
+  const failedInContainer = resolveLanReachNotice(lanShare({ relay: relay({ state: 'failed', error: 'x' }), containerInternal: true }), 'container');
   expect(failedInContainer?.text).toMatch(/Host exposure failed: x.*internal to code-hub's container/);
 
-  const bare = resolveLanReachNotice(lanShare({ relay: null, containerInternal: true }));
+  const bare = resolveLanReachNotice(lanShare({ relay: null, containerInternal: true }), 'container');
   expect(bare?.level).toBe('warn');
   expect(bare?.text).toMatch(/internal to code-hub's container.*host relay.*cloudflared or tailscale/);
 
-  expect(resolveLanReachNotice(lanShare({ relay: null, containerInternal: false }))).toBe(null);
-  expect(resolveLanReachNotice({ kind: 'tunnel', url: 'https://x', relay: relay({ state: 'failed', error: 'x' }), containerInternal: true })).toBe(null);
-  expect(resolveLanReachNotice(null)).toBe(null);
+  // The wording follows the environment: a WSL 2 VM is not "container".
+  const wsl = resolveLanReachNotice(lanShare({ relay: null, containerInternal: true }), 'wsl');
+  expect(wsl?.text).toMatch(/WSL/);
+  expect(wsl?.text).not.toMatch(/container/);
+
+  expect(resolveLanReachNotice(lanShare({ relay: null, containerInternal: false }), 'container')).toBe(null);
+  expect(resolveLanReachNotice({ kind: 'tunnel', url: 'https://x', relay: relay({ state: 'failed', error: 'x' }), containerInternal: true }, 'container')).toBe(null);
+  expect(resolveLanReachNotice(null, 'container')).toBe(null);
 });
 
 // Invariant: the QR is useless only while the addresses are container-internal and the relay isn't carrying them.
@@ -416,13 +421,13 @@ test('qrUseful: false only for a container-internal share without a relay that i
 
 // Invariant: the panel drops the QR (but keeps the Open link) when it isn't useful, and carries the reach notice.
 test('sharePanelView: nulls qrSvg for a container-internal share and carries the reach notice', () => {
-  const internal = sharePanelView(undefined, appWith(lanShare({ containerInternal: true, relay: null })), false);
+  const internal = sharePanelView(undefined, appWith(lanShare({ containerInternal: true, relay: null })), false, 'container');
   expect(internal.view).toBe('active');
   if (internal.view !== 'active') return;
   expect(internal.qrSvg).toBe(null);
   expect(internal.openUrl).toBe('https://192.168.1.20:7100');
   expect(internal.reachNotice?.level).toBe('warn');
-  const relayed = sharePanelView(undefined, appWith(lanShare({ containerInternal: false, relay: relay() })), false);
+  const relayed = sharePanelView(undefined, appWith(lanShare({ containerInternal: false, relay: relay() })), false, 'container');
   if (relayed.view !== 'active') throw new Error('not active');
   expect(relayed.qrSvg).toBe('<svg>qr</svg>');
   expect(relayed.reachNotice?.level).toBe('note');
@@ -443,6 +448,6 @@ test('shareChooserModes: tailscale is disabled only when every Funnel port is he
 
 // Invariant: the picker state carries whether its Funnel port row is open.
 test('sharePanelView: choosing reports whether the Funnel port row is open', () => {
-  expect(sharePanelView({ choosing: true, funnel: true }, appWith(null), false)).toStrictEqual({ view: 'choosing', funnel: true });
-  expect(sharePanelView({ choosing: true }, appWith(null), false)).toStrictEqual({ view: 'choosing', funnel: false });
+  expect(sharePanelView({ choosing: true, funnel: true }, appWith(null), false, 'container')).toStrictEqual({ view: 'choosing', funnel: true });
+  expect(sharePanelView({ choosing: true }, appWith(null), false, 'container')).toStrictEqual({ view: 'choosing', funnel: false });
 });

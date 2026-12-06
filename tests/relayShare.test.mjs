@@ -10,8 +10,9 @@ import { createServer } from '../server.js';
 import * as appManager from '../src/appManager.js';
 import * as hostRelay from '../src/hostRelay.js';
 import * as relayStore from '../src/relayStore.js';
-import { _setContainerProbe, _setBridgeProbe } from '../src/net.js';
+import { _setEnvironmentProbe, _setBridgeProbe } from '../src/net.js';
 import { storeRoot } from '../src/projects.js';
+import { startFakeRelay } from './fixtures/fake-relay.mjs';
 import {
   requirePython, startRelay, canConnect, waitFor, relaySecret, RELAY_PROTOCOL as P,
   mkRoot, rmRoot, dataDirIn, mkProject, fakeAppCmd, fakeCloudflaredBin, fakeTailscaleBin, ALT_LOOPBACK, altLoopbackBindable,
@@ -24,12 +25,12 @@ const BRIDGE_ONLY = { eth0: [{ family: 'IPv4', address: '172.17.0.5', internal: 
 
 // A code-hub in a container with running fake apps `ids`, served over HTTP,
 // its relay client started like server.js does: { root, base }.
-async function boot(t, { ids = ['app'], interfaces } = {}) {
+async function boot(t, { ids = ['app'], interfaces, env = 'container' } = {}) {
   process.env.CODEHUB_CLOUDFLARED_BIN = fakeCloudflaredBin;
   process.env.CODEHUB_TAILSCALE_BIN = fakeTailscaleBin;
   if (interfaces) t.mock.method(os, 'networkInterfaces', () => interfaces);
-  _setContainerProbe(() => true);
-  _setBridgeProbe(() => false);
+  _setEnvironmentProbe(() => env);
+  _setBridgeProbe(() => null);
   hostRelay._setLoopbackDialHost('127.0.0.1');
   relayStore._setHostPollMs(50);
   const root = await mkRoot();
@@ -41,7 +42,7 @@ async function boot(t, { ids = ['app'], interfaces } = {}) {
   t.after(async () => {
     for (const id of ids) await appManager.stop(id).catch(() => {});
     hostRelay.stop();
-    _setContainerProbe(null);
+    _setEnvironmentProbe(null);
     _setBridgeProbe(null);
     hostRelay._setLoopbackDialHost(null);
     server.close();
@@ -110,6 +111,31 @@ test('W1: zero-config — a TLS LAN share serves host URLs with the gate intact'
   for (const [where, text] of [['listing', listing], ['state.json', stateJson]]) assert.ok(!text.includes(secret), `the relay secret in the ${where}`);
 });
 
+// The first non-loopback, non-internal local IPv4: a relay listening there is
+// dialled as written (any 127.* is loopback to dialCandidates), in every environment.
+const nonLoopbackIPv4 = () => Object.values(os.networkInterfaces()).flat().find((ni) => ni?.family === 'IPv4' && !ni.internal && !ni.address.startsWith('127.'))?.address;
+
+// Invariant: a LAN share is relayed exactly the same way in a container and in
+// WSL 2 (NAT) — code-hub dials a relay listening on a reachable address, the
+// session comes up, and the share carries the relay's addresses and host port.
+for (const env of ['container', 'wsl']) {
+  test(`W1b: ${env} — a LAN share through an up relay carries the relay's addresses`, async (t) => {
+    const listenHost = nonLoopbackIPv4();
+    if (!listenHost) { t.skip('no non-loopback IPv4 address on this host'); return; }
+    const { root, base } = await boot(t, { env });
+    const relayAddress = '203.0.113.7';
+    const fake = await startFakeRelay({ root, listenHost, addresses: [relayAddress] });
+    t.after(() => fake.close());
+    await waitFor(() => hostRelay.status().state === 'up', { timeout: 4000 });
+    assert.equal(fake.controls.length, 1, 'the relay accepted the control connection');
+    await share(base, { tls: false });
+    await upWithHostUrl(base);
+    const tunnel = await tunnelOf(base);
+    assert.equal(tunnel.relay.state, 'up');
+    assert.equal(tunnel.url, `http://${relayAddress}:${tunnel.relay.port}`);
+  });
+}
+
 // Invariant (S1/S5): a relay that starts AFTER a TLS share was made still
 // carries it — the listing turns to the host URL within seconds, and the
 // certificate is re-issued to cover the newly advertised address.
@@ -176,8 +202,8 @@ async function bootAt(t, root) {
   process.env.CODEHUB_TAILSCALE_BIN = fakeTailscaleBin;
   process.env.PROJECTS_ROOT = root;
   process.env.CONDUCTOR_PLUGIN_DATA_DIR = dataDirIn(root);
-  _setContainerProbe(() => true);
-  _setBridgeProbe(() => false);
+  _setEnvironmentProbe(() => 'container');
+  _setBridgeProbe(() => null);
   hostRelay._setLoopbackDialHost('127.0.0.1');
   relayStore._setHostPollMs(50);
   await mkProject(root, 'app', { start: fakeAppCmd() });
@@ -188,7 +214,7 @@ async function bootAt(t, root) {
   t.after(async () => {
     await appManager.stop('app').catch(() => {});
     hostRelay.stop();
-    _setContainerProbe(null);
+    _setEnvironmentProbe(null);
     _setBridgeProbe(null);
     hostRelay._setLoopbackDialHost(null);
     server.close();
@@ -270,6 +296,20 @@ test('W7: a clean relay exit reports no relay and container-internal', async (t)
   assert.equal(hostRelay.status().state, 'absent');
 });
 
+// Invariant: a WSL 2 (NAT) LAN share is flagged internal whatever its subnet
+// (here 192.168.x, outside a container's 172.16.0.0/12), and goes on as an
+// ordinary LAN share while no relay is there — the container rule would not
+// have flagged it.
+test('W7b: in WSL 2 a LAN share on a 192.168 address is container-internal without a relay', async (t) => {
+  const NAT = { eth0: [{ family: 'IPv4', address: '192.168.50.2', internal: false }] };
+  const { base } = await boot(t, { interfaces: NAT, env: 'wsl' });
+  await share(base, { tls: false });
+  const tunnel = await tunnelOf(base);
+  assert.equal(tunnel.containerInternal, true);
+  assert.equal(tunnel.url, `http://192.168.50.2:${tunnel.proxyPort}`);
+  assert.equal(hostRelay.status().state, 'absent');
+});
+
 const closedLog = (relay, proxyPort) => new RegExp(`closed ${P.scopes.lan} port ${proxyPort} \\(host port (\\d+)\\)`).exec(relay.output().stderr);
 
 // Invariant (S5): every way a share ends — unshare, stop, and a share
@@ -314,7 +354,7 @@ test('W8: unshare, stop and an abandoned share each withdraw the host port', { s
 test('W9: outside a container code-hub never dials, even with a valid relay file', async (t) => {
   if (!requirePython(t)) return;
   const { root, base } = await boot(t);
-  _setContainerProbe(() => false);
+  _setEnvironmentProbe(() => 'host');
   await hostRelay.init();
   const relay = await relayFor(t, { projectsRoot: root });
   await new Promise((r) => setTimeout(r, 600));
