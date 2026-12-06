@@ -9,7 +9,9 @@
   },
   "frontend": {
     "path": "/",
-    "navLabel": "Code Hub"
+    "navLabel": "Hub",
+    "category": "Runtime & systems",
+    "icon": "rocket"
   },
   "mcp": {
     "endpoint": "/api/mcp",
