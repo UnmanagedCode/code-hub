@@ -10,7 +10,7 @@ import { createServer } from '../server.js';
 import * as appManager from '../src/appManager.js';
 import * as appSettings from '../src/appSettings.js';
 import * as bridgeForward from '../src/bridgeForward.js';
-import { _setContainerProbe, _setLocalIPv4sProbe, _setBridgeProbe } from '../src/net.js';
+import { _setEnvironmentProbe, _setLocalIPv4sProbe, _setBridgeProbe } from '../src/net.js';
 import { storeRoot, unregisterInMemory } from '../src/projects.js';
 import {
   mkRoot, rmRoot, mkProject, fakeAppCmd, fakeCloudflaredBin, fakeTailscaleBin, waitFor,
@@ -36,9 +36,9 @@ async function boot(t, { projects = { app: { start: fakeAppCmd() } }, container 
   }
   process.env.CODEHUB_CLOUDFLARED_BIN = fakeCloudflaredBin;
   process.env.CODEHUB_TAILSCALE_BIN = fakeTailscaleBin;
-  _setContainerProbe(() => container);
+  _setEnvironmentProbe(() => (container ? 'container' : 'host'));
   _setLocalIPv4sProbe(() => [BRIDGE]);
-  if (container) _setBridgeProbe(() => true);
+  if (container) _setBridgeProbe((ips) => ips[0] ?? null);
   const root = await mkRoot({ bridgeFallback: true });
   for (const [id, manifest] of Object.entries(projects)) await mkProject(root, id, manifest);
   await beforeInit?.(root);
@@ -48,7 +48,7 @@ async function boot(t, { projects = { app: { start: fakeAppCmd() } }, container 
   t.after(async () => {
     for (const id of Object.keys(projects)) await appManager.stop(id).catch(() => {});
     bridgeForward.reset();
-    _setContainerProbe(null);
+    _setEnvironmentProbe(null);
     _setLocalIPv4sProbe(null);
     _setBridgeProbe(null);
     server.close();

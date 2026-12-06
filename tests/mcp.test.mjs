@@ -9,7 +9,7 @@ import { OUTPUT_CAP, CRASH_TAIL_CHARS } from '../src/runner.js';
 import { appSettingsFile } from '../src/appSettings.js';
 import { unregisterInMemory } from '../src/projects.js';
 import { callTool } from './mcpClient.mjs';
-import { localIPv4s } from '../src/net.js';
+import { localIPv4s, _setEnvironmentProbe } from '../src/net.js';
 import { assertTextCovers, assertListText, blockOf } from './textCover.mjs';
 import {
   mkRoot, rmRoot, mkProject, mkWorktree, waitFor, fakeAppCmd, fakeCloudflaredBin, fakeTailscaleBin,
@@ -478,4 +478,15 @@ test('list_apps text covers a fixed-port LAN share that fell back', { skip: FIXE
   assert.equal(tunnel.fixedPortFallback, true);
   assert.equal(tunnel.fixedPortHolder, 'app');
   assertListText(list, (await prose(base, 'list_apps', {})).body.text);
+});
+
+// Invariant: the listing — REST, MCP json and MCP text — reports the environment
+// code-hub runs in, as the net module decides it.
+test('the listing carries the environment on REST and MCP', async (t) => {
+  _setEnvironmentProbe(() => 'wsl');
+  t.after(() => _setEnvironmentProbe(null));
+  const { base } = await boot(t);
+  assert.equal((await (await fetch(`${base}/api/apps`)).json()).environment, 'wsl');
+  assert.equal((await listJson(base)).environment, 'wsl'); // validated against the manifest schema
+  assert.match((await prose(base, 'list_apps', {})).body.text.split('\n')[0], /environment wsl/);
 });

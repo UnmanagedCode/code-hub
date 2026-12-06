@@ -2,10 +2,10 @@ import net from 'node:net';
 import { PROTOCOL } from './relayProtocol.js';
 import * as relayStore from './relayStore.js';
 import { openControl, openData, createLimiter, checkShape, isStr, isInt, isBool, isArr, ID_RE } from './relaySession.js';
-import { runningInContainer, defaultGatewayIPv4 } from './net.js';
+import { environment, defaultGatewayIPv4 } from './net.js';
 
-// The host relay manager. When code-hub runs in a container, it dials OUT to
-// relay/relay.py on the Docker host — found through the rendezvous files (see
+// The host relay manager. When code-hub runs in a container or a WSL 2 (NAT)
+// VM, it dials OUT to relay/relay.py on the Docker host or the Windows host — found through the rendezvous files (see
 // relayStore.js) — and keeps one authenticated control session to it. Every
 // exposure (a LAN share's proxy port, a running app's port) is a (port, scope)
 // pair; the session always carries the full set, and the relay binds a host
@@ -13,7 +13,7 @@ import { runningInContainer, defaultGatewayIPv4 } from './net.js';
 // arrives as an `incoming` frame and is claimed with one fresh data
 // connection, piped to the exposure's target here — the relay never learns it.
 //
-// State machine: off → (init in a container) absent ⇄ connecting → up, with
+// State machine: off → (init in a container or WSL 2) absent ⇄ connecting → up, with
 // retrying (an error and a backoff timer) after a failed attempt or a lost
 // session — a relay file that couldn't be read included, since a read error may
 // pass — and waiting (an error, no timer) for a relay file whose content can't
@@ -63,10 +63,11 @@ const pairKey = (port, scope) => `${port}/${scope}`;
 export function _handshakesInFlight() { return limiter.inFlight; }
 
 // Where to dial a relay that listens on `listenHost`: a loopback listener is
-// reached through the Docker Desktop host name; any other address as written,
-// then the container's default gateway.
+// reached through the Docker Desktop host name (`loopbackHost`; null — WSL 2,
+// which can't reach Windows' loopback — leaves nothing to dial); any other
+// address as written, then the default gateway.
 export function dialCandidates(listenHost, gateway, loopbackHost = loopbackDialHost) {
-  if (net.isIPv4(listenHost) && listenHost.startsWith('127.')) return [loopbackHost];
+  if (net.isIPv4(listenHost) && listenHost.startsWith('127.')) return loopbackHost ? [loopbackHost] : [];
   return [...new Set([listenHost, gateway].filter(Boolean))];
 }
 
@@ -79,7 +80,7 @@ export async function init() {
     console.error(`[hostRelay] ${e.message} — the host relay stays off`);
     return;
   }
-  if (myGen !== gen || !runningInContainer()) return;
+  if (myGen !== gen || environment() === 'host') return;
   state = 'absent';
   stopWatch = relayStore.watchHost(onHostChange);
   evaluate();
@@ -168,11 +169,17 @@ async function evaluateNow() {
     setState('connecting', error);
     let secret;
     try { secret = await relayStore.ensureSecret(); } catch (e) { if (myGen === gen) scheduleRetry(e.message); return; }
+    const loopbackHost = environment() === 'wsl' ? null : loopbackDialHost;
+    const candidates = dialCandidates(host.listenHost, defaultGatewayIPv4(), loopbackHost);
+    if (!candidates.length) {
+      setState('waiting', `the relay listens on ${host.listenHost}, which WSL 2 can't reach — restart it on Windows with --wsl`);
+      return;
+    }
     const token = {};
     let opened = null;
     let dial = null;
     let lastError = null;
-    for (const candidate of dialCandidates(host.listenHost, defaultGatewayIPv4())) {
+    for (const candidate of candidates) {
       try {
         opened = await openControl({
           host: candidate, port: host.listenPort, secret, limiter,

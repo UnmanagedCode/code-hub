@@ -89,13 +89,14 @@ export function assertTextCovers(kind, value, text, label = kind) {
   walk(value, '', undefined);
 }
 
-// The listing header: availability, each Funnel port with its holder, hub settings.
+// The listing header: availability, each Funnel port with its holder, hub settings, environment.
 export function assertListHeader(list, text) {
   const head = text.split('\n')[0];
   assert.ok(head.includes(`cloudflared ${list.cloudflaredAvailable ? 'available' : 'not available'}`), head);
   assert.ok(head.includes(`tailscale ${list.tailscaleAvailable ? 'available' : 'not available'}`), head);
   for (const f of list.funnelPorts) assert.ok(head.includes(f.holder ? `${f.port} held by '${f.holder}'` : `${f.port} free`), head);
   assert.ok(head.includes(`bridgeFallback ${list.hubSettings.bridgeFallback ? 'on' : 'off'}`), head);
+  assert.ok(head.includes(`environment ${list.environment}`), head);
 }
 
 export const blockOf = (text, id) => text.split('\n\n').find((b) => b.startsWith(`${id} (`));

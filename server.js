@@ -43,7 +43,7 @@ export async function start({ port = Number(process.env.PORT) || 7000, host = pr
   // before anything below reads or writes the store (refusals abort boot).
   await migrateLegacyStore();
   await appManager.init(); // reconcile persisted running-apps against live pids
-  await hostRelay.init(); // in a container: find and dial the host relay, in the background
+  await hostRelay.init(); // in a container or WSL 2 (NAT): find and dial the host relay, in the background
   const server = createServer();
   await listenWithRetry(server, port, host);
   const addr = server.address();

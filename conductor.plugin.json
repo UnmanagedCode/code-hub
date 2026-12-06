@@ -19,7 +19,7 @@
     "tools": [
       {
         "name": "list_apps",
-        "description": "Every discoverable app (main checkouts and worktrees) with its status, port, URLs, git state, share, stored settings and, for a crashed app, its retained output and log path; plus cloudflared/tailscale availability, Funnel port occupancy and hub settings.",
+        "description": "Every discoverable app (main checkouts and worktrees) with its status, port, URLs, git state, share, stored settings and, for a crashed app, its retained output and log path; plus cloudflared/tailscale availability, Funnel port occupancy, hub settings and the environment code-hub runs in (container, wsl or host).",
         "inputSchema": {
           "type": "object",
           "properties": {}
@@ -32,6 +32,7 @@
             "tailscaleAvailable",
             "funnelPorts",
             "hubSettings",
+            "environment",
             "apps"
           ],
           "properties": {
@@ -74,6 +75,15 @@
                   "type": "boolean"
                 }
               }
+            },
+            "environment": {
+              "type": "string",
+              "enum": [
+                "container",
+                "wsl",
+                "host"
+              ],
+              "description": "Where code-hub runs: a container, a WSL 2 VM with NAT networking, or a plain host. The first two use the host relay and the bridge-address fallback."
             },
             "apps": {
               "type": "array",
@@ -352,7 +362,8 @@
                         "description": "Host-relay forward of a LAN share, as reported by the relay; null when none."
                       },
                       "containerInternal": {
-                        "type": "boolean"
+                        "type": "boolean",
+                        "description": "A LAN share whose addresses are internal to code-hub's container or WSL 2 VM, so other LAN devices cannot reach them."
                       },
                       "auth": {
                         "type": "boolean"

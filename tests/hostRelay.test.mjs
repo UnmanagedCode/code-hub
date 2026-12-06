@@ -6,7 +6,7 @@ import { promises as fs } from 'node:fs';
 import * as hostRelay from '../src/hostRelay.js';
 import * as relayStore from '../src/relayStore.js';
 import { _setTimings } from '../src/relaySession.js';
-import { _setContainerProbe, _setBridgeProbe, parseDefaultGateway } from '../src/net.js';
+import { _setEnvironmentProbe, _setBridgeProbe, parseDefaultRoute } from '../src/net.js';
 import { RELAY_PROTOCOL as P, mkRoot, rmRoot, waitFor, relaySecret, dataDirIn } from './helpers.mjs';
 import { startFakeRelay } from './fixtures/fake-relay.mjs';
 
@@ -21,14 +21,14 @@ const { scopes: SCOPES } = P;
 async function setup(t, { timings } = {}) {
   const root = await mkRoot();
   await relayStore.ensureSecret();
-  _setContainerProbe(() => true);
-  _setBridgeProbe(() => false);
+  _setEnvironmentProbe(() => 'container');
+  _setBridgeProbe(() => null);
   hostRelay._setLoopbackDialHost('127.0.0.1');
   relayStore._setHostPollMs(50);
   if (timings) _setTimings(timings);
   t.after(async () => {
     hostRelay.stop();
-    _setContainerProbe(null);
+    _setEnvironmentProbe(null);
     _setBridgeProbe(null);
     hostRelay._setLoopbackDialHost(null);
     _setTimings(null);
@@ -559,17 +559,46 @@ test('H8: dialCandidates', () => {
   assert.deepEqual(hostRelay.dialCandidates('172.17.0.1', '172.18.0.1', 'h'), ['172.17.0.1', '172.18.0.1']);
   assert.deepEqual(hostRelay.dialCandidates('172.17.0.1', '172.17.0.1', 'h'), ['172.17.0.1']);
   assert.deepEqual(hostRelay.dialCandidates('192.168.1.5', null, 'h'), ['192.168.1.5']);
+  // WSL 2 passes no loopback name: it can't reach Windows' loopback, so nothing is dialled for one.
+  assert.deepEqual(hostRelay.dialCandidates('127.0.0.1', '172.24.48.1', null), []);
+  assert.deepEqual(hostRelay.dialCandidates('172.24.48.1', '172.24.48.1', null), ['172.24.48.1']);
+});
+
+// Invariant: WSL 2 (NAT) takes the relay path like a container; a plain host never does.
+test('H8b: init() starts the relay path in WSL 2 and not on a plain host', async (t) => {
+  await setup(t);
+  _setEnvironmentProbe(() => 'wsl');
+  await hostRelay.init();
+  assert.equal(hostRelay.status().state, 'absent');
+  _setEnvironmentProbe(() => 'host');
+  await hostRelay.init();
+  assert.equal(hostRelay.status().state, 'off');
+});
+
+// Invariant: WSL never dials loopback or host.docker.internal; a loopback relay
+// is reported unusable, and code-hub waits for host.json to change instead of retrying.
+test('H8c: in WSL 2 a relay listening on loopback is never dialled', async (t) => {
+  const root = await setup(t);
+  const fake = await fakeFor(t, root);
+  _setEnvironmentProbe(() => 'wsl');
+  await hostRelay.init();
+  await waitFor(() => hostRelay.status().state === 'waiting');
+  assert.match(hostRelay.status().error, /--wsl/);
+  await sleep(200); // several poll periods: a retrying code-hub would have dialled by now
+  assert.equal(hostRelay.status().state, 'waiting');
+  assert.equal(fake.controls.length, 0, 'the relay accepted no connection');
 });
 
 // Invariant (S6): the default gateway is the first default route's gateway in
 // /proc/net/route, read little-endian; no default route gives null.
-test('H9: parseDefaultGateway', () => {
+test('H9: parseDefaultRoute', () => {
   const head = 'Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n';
-  assert.equal(parseDefaultGateway(`${head}eth0\t00000000\t010011AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\neth0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n`), '172.17.0.1');
-  assert.equal(parseDefaultGateway(`${head}eth0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n`), null);
-  assert.equal(parseDefaultGateway(`${head}eth0\t00000000\t0101A8C0\t0001\t0\t0\t0\t00000000\t0\t0\t0\n`), null, 'no RTF_GATEWAY flag');
-  assert.equal(parseDefaultGateway(`${head}wlan0\t00000000\t0102A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n`), '192.168.2.1');
-  assert.equal(parseDefaultGateway(''), null);
+  assert.equal(parseDefaultRoute(`${head}eth0\t00000000\t010011AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\neth0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n`)?.gateway ?? null, '172.17.0.1');
+  assert.equal(parseDefaultRoute(`${head}eth0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n`)?.gateway ?? null, null);
+  assert.equal(parseDefaultRoute(`${head}eth0\t00000000\t0101A8C0\t0001\t0\t0\t0\t00000000\t0\t0\t0\n`)?.gateway ?? null, null, 'no RTF_GATEWAY flag');
+  assert.equal(parseDefaultRoute(`${head}wlan0\t00000000\t0102A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n`)?.gateway ?? null, '192.168.2.1');
+  assert.equal(parseDefaultRoute('')?.gateway ?? null, null);
+  assert.equal(parseDefaultRoute(`${head}eth0\t00000000\t010011AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n`)?.iface, 'eth0');
 });
 
 // Invariant (S10): an incoming for a pair code-hub no longer exposes opens no

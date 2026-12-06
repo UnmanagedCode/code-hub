@@ -351,6 +351,78 @@ class DefaultListen(unittest.TestCase):
             self.assertIsNone(relay.docker0_ipv4())
 
 
+class WslDistro(unittest.TestCase):
+    # The distro is inferred from the store's \\wsl.localhost or \\wsl$ path.
+    def test_distro_from_unc_path(self):
+        self.assertEqual(relay.wsl_distro_of("\\\\wsl.localhost\\Ubuntu\\home\\u\\cc-projects"), "Ubuntu")
+        self.assertEqual(relay.wsl_distro_of("\\\\WSL$\\Debian\\home\\u"), "Debian")
+        self.assertIsNone(relay.wsl_distro_of("C:\\Users\\x"))
+        self.assertIsNone(relay.wsl_distro_of("/home/x"))
+        self.assertIsNone(relay.wsl_distro_of("\\\\fileserver\\share\\x"))
+
+
+class ParseDefaultGateway(unittest.TestCase):
+    # Parity with code-hub's parseDefaultRoute: the first default route's gateway, read little-endian.
+    HEAD = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
+
+    def test_fixtures(self):
+        h = self.HEAD
+        self.assertEqual(relay.parse_default_gateway(
+            h + "eth0\t00000000\t010011AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n"
+                "eth0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n"), "172.17.0.1")
+        self.assertIsNone(relay.parse_default_gateway(h + "eth0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n"))
+        self.assertIsNone(relay.parse_default_gateway(h + "eth0\t00000000\t0101A8C0\t0001\t0\t0\t0\t00000000\t0\t0\t0\n"), "no gateway flag")
+        self.assertEqual(relay.parse_default_gateway(h + "wlan0\t00000000\t0102A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n"), "192.168.2.1")
+        self.assertIsNone(relay.parse_default_gateway(""))
+
+
+class WslGateway(unittest.TestCase):
+    ROUTE = (ParseDefaultGateway.HEAD + "eth0\t00000000\t010011AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n").encode()
+
+    @staticmethod
+    def fake_run(stdout=b"", returncode=0, raises=None, seen=None):
+        def run(argv, **kwargs):
+            if seen is not None:
+                seen.append(argv)
+            if raises:
+                raise raises
+            return mock.Mock(returncode=returncode, stdout=stdout, stderr=b"boom")
+        return run
+
+    # The Windows side of the WSL switch is the distro's default gateway; -d is passed only for a named distro.
+    def test_gateway_and_argv(self):
+        seen = []
+        self.assertEqual(relay.wsl_gateway("Ubuntu", run=self.fake_run(self.ROUTE, seen=seen)), "172.17.0.1")
+        self.assertEqual(seen[0][:3], ["wsl.exe", "-d", "Ubuntu"])
+        seen.clear()
+        relay.wsl_gateway("", run=self.fake_run(self.ROUTE, seen=seen))
+        self.assertNotIn("-d", seen[0])
+        relay.wsl_gateway(None, run=self.fake_run(self.ROUTE, seen=seen))
+        self.assertNotIn("-d", seen[1])
+
+    # Every way the lookup can fail is a WslError, never a bare exception or a guess.
+    def test_failures(self):
+        for run in (self.fake_run(returncode=1), self.fake_run(raises=OSError("no wsl.exe")),
+                    self.fake_run(raises=relay.subprocess.TimeoutExpired("wsl.exe", 15)),
+                    self.fake_run(b"Iface\tDestination\tGateway\tFlags\n")):
+            with self.assertRaises(relay.WslError):
+                relay.wsl_gateway("Ubuntu", run=run)
+
+
+class ParseArgsWsl(unittest.TestCase):
+    # --wsl is opt-in: it excludes --listen, needs Windows, and no flag leaves the Docker default untouched.
+    def test_wsl_flag(self):
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            relay.parse_args(["--wsl", "--listen", "127.0.0.1:7077"], platform="win32")
+        self.assertEqual(relay.parse_args(["--wsl"], platform="win32").wsl, "")
+        self.assertEqual(relay.parse_args(["--wsl", "Ubuntu"], platform="win32").wsl, "Ubuntu")
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            relay.parse_args(["--wsl"], platform="linux")
+        args = relay.parse_args([], default_host=lambda: "172.17.0.1", platform="win32")
+        self.assertIsNone(args.wsl)
+        self.assertEqual(args.listen_host, "172.17.0.1")
+
+
 class Mac(unittest.TestCase):
     """P-Mac (S5): the MAC is HMAC-SHA256 over label, role, both nonces, session
     and conn; the two labels differ, so a relay can't reflect the hub's MAC; the

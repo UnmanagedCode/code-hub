@@ -7,9 +7,9 @@ import net from 'node:net';
 import * as hostRelay from '../../src/hostRelay.js';
 import { _setHostPollMs } from '../../src/relayStore.js';
 import { _setTimings } from '../../src/relaySession.js';
-import { _setContainerProbe } from '../../src/net.js';
+import { _setEnvironmentProbe } from '../../src/net.js';
 
-_setContainerProbe(() => true);
+_setEnvironmentProbe(() => 'container');
 hostRelay._setLoopbackDialHost('127.0.0.1');
 _setHostPollMs(50);
 if (process.env.RELAY_CLIENT_TIMINGS) _setTimings(JSON.parse(process.env.RELAY_CLIENT_TIMINGS));

@@ -1,4 +1,4 @@
-# Host relay for code-hub in Docker: see docs/host-relay.md.
+# Host relay for code-hub in Docker or WSL 2: see docs/host-relay.md.
 PYTHON ?= python3
 ARGS ?=
 

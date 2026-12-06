@@ -85,7 +85,7 @@ export function AppCard({ app, worktrees = [], subcard = false }: { app: App; wo
   const meta = metaItems(app, Date.now());
   const actionError = hub.actionError[app.id];
   const startNotice = autoStartNotice(app);
-  const shareView = sharePanelView(hub.share[app.id], app, !!hub.credEdit[app.id]);
+  const shareView = sharePanelView(hub.share[app.id], app, !!hub.credEdit[app.id], hub.data?.environment ?? 'host');
   const sections = cardSections({
     expanded: hub.expandedCards.has(app.id),
     hasRoutes: !!routeRows(app),

@@ -5,7 +5,8 @@ import os from 'node:os';
 import cp from 'node:child_process';
 import {
   allocatePort, isPortFree, probeWildcardHold, enumerateUrls, waitForPort, parseLanIPv4s, localIPv4s, bridgeOnlyLan,
-  bridgeIPv4, _setContainerProbe, _setLocalIPv4sProbe,
+  bridgeIPv4, _setEnvironmentProbe, _setLocalIPv4sProbe, _setNatAddressProbe, parseWslKernel, classifyEnvironment, natInterfaceIPv4,
+  bridgeAddressFor,
 } from '../src/net.js';
 import { ALT_LOOPBACK, altLoopbackBindable } from './helpers.mjs';
 
@@ -276,33 +277,88 @@ test('probeWildcardHold: the default alias is unaffected by the specific-address
   assert.equal(await probeWildcardHold(port), 'held');
 });
 
-// Invariant: a share is flagged container-internal exactly when code-hub is in a
-// container and every LAN address is in 172.16.0.0/12; an empty list claims nothing.
+// Invariant: a share is flagged internal exactly when code-hub is in a container
+// and every LAN address is in 172.16.0.0/12, or in WSL 2 (NAT) with any LAN
+// address; an empty list claims nothing, a plain host never.
 test('bridgeOnlyLan truth table', () => {
   const cases = [
-    [['172.17.0.2'], true, true],
-    [['172.16.0.1', '172.31.255.254'], true, true],
-    [['172.17.0.2'], false, false],
-    [['172.17.0.2', '192.168.1.20'], true, false],
-    [['172.15.0.1'], true, false],
-    [['172.32.0.1'], true, false],
-    [['192.168.1.20'], true, false],
-    [[], true, false],
+    [['172.17.0.2'], 'container', true],
+    [['172.16.0.1', '172.31.255.254'], 'container', true],
+    [['172.17.0.2'], 'host', false],
+    [['172.17.0.2', '192.168.1.20'], 'container', false],
+    [['172.15.0.1'], 'container', false],
+    [['172.32.0.1'], 'container', false],
+    [['192.168.1.20'], 'container', false],
+    [[], 'container', false],
+    [['192.168.50.2'], 'wsl', true],
+    [['172.24.50.2', '10.0.0.4'], 'wsl', true],
+    [[], 'wsl', false],
+    [['192.168.50.2'], 'host', false],
   ];
-  for (const [ips, inContainer, want] of cases) assert.equal(bridgeOnlyLan(ips, inContainer), want, `${ips} in container: ${inContainer}`);
+  for (const [ips, env, want] of cases) assert.equal(bridgeOnlyLan(ips, env), want, `${ips} in ${env}`);
 });
 
-// Invariant (bridge fallback): bridgeIPv4() is exactly the existing container +
-// bridge-only check over the local addresses — the first address when it holds,
-// null otherwise — with no further detection of its own.
-test('bridgeIPv4: the first local address only in a container whose addresses are all bridge-pool', (t) => {
+// Invariant: WSL 1 and 2 are told apart from the kernel string alone.
+test('parseWslKernel table', () => {
+  assert.equal(parseWslKernel('5.15.153.1-microsoft-standard-WSL2\n'), 'wsl2');
+  assert.equal(parseWslKernel('6.6.36.3-microsoft-standard-WSL2+'), 'wsl2');
+  assert.equal(parseWslKernel('4.4.0-19041-Microsoft'), 'wsl1');
+  assert.equal(parseWslKernel('6.17.0-1033-oem'), null);
+  assert.equal(parseWslKernel(''), null);
+});
+
+// Invariant: a container wins over a WSL kernel (Docker unchanged); NAT or no
+// wslinfo → wsl; mirrored, other modes, a wslinfo error and WSL 1 → host.
+test('classifyEnvironment truth table', () => {
+  const env = (o) => classifyEnvironment(o).env;
+  assert.equal(env({ container: true, kernel: 'wsl2', networkingMode: 'nat' }), 'container');
+  assert.equal(env({ container: true, kernel: null }), 'container');
+  assert.equal(env({ container: false, kernel: null }), 'host');
+  assert.equal(env({ container: false, kernel: 'wsl2', networkingMode: 'nat' }), 'wsl');
+  assert.equal(env({ container: false, kernel: 'wsl2', networkingMode: null }), 'wsl');
+  assert.equal(env({ container: false, kernel: 'wsl2', networkingMode: 'mirrored' }), 'host');
+  assert.equal(env({ container: false, kernel: 'wsl2', networkingMode: 'bridged' }), 'host');
+  assert.equal(env({ container: false, kernel: 'wsl2', networkingMode: 'none' }), 'host');
+  assert.equal(env({ container: false, kernel: 'wsl2', networkingError: 'boom' }), 'host');
+  assert.equal(env({ container: false, kernel: 'wsl1' }), 'host');
+  assert.match(classifyEnvironment({ container: false, kernel: 'wsl2', networkingMode: 'mirrored' }).reason, /mirrored/);
+});
+
+// Invariant: the WSL address is the default-route interface's, never docker0's.
+test('natInterfaceIPv4 picks the default-route interface', () => {
+  const head = 'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n';
+  const route = `${head}eth0\t00000000\t010011AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n`;
+  const ni = (address, over = {}) => ({ address, family: 'IPv4', internal: false, ...over });
+  const ifaces = { docker0: [ni('172.17.0.1')], lo: [ni('127.0.0.1', { internal: true })], eth0: [ni('fe80::1', { family: 'IPv6' }), ni('172.24.50.2')] };
+  assert.equal(natInterfaceIPv4(route, ifaces), '172.24.50.2');
+  assert.equal(natInterfaceIPv4(head, ifaces), null, 'no default route');
+  assert.equal(natInterfaceIPv4(route, { eth0: [ni('fe80::1', { family: 'IPv6' })] }), null, 'no IPv4 on the interface');
+  assert.equal(natInterfaceIPv4(route, { docker0: [ni('172.17.0.1')] }), null, 'the interface is absent');
+});
+
+// Invariant: default exposure per environment — container: bridge-only ips[0];
+// wsl: the NAT address whatever its subnet; host: none.
+test('bridgeAddressFor table', () => {
+  const nat = () => '192.168.50.2';
+  assert.equal(bridgeAddressFor('container', ['172.17.0.2'], nat), '172.17.0.2');
+  assert.equal(bridgeAddressFor('container', ['192.168.1.5'], nat), null);
+  assert.equal(bridgeAddressFor('container', [], nat), null);
+  assert.equal(bridgeAddressFor('wsl', ['192.168.50.2'], nat), '192.168.50.2');
+  assert.equal(bridgeAddressFor('wsl', [], () => null), null);
+  assert.equal(bridgeAddressFor('host', ['172.17.0.2'], nat), null);
+});
+
+// Invariant: the real bridge probe consults the environment — the first local
+// address in a container whose addresses are all bridge-pool, the NAT address in
+// WSL 2, nothing on a plain host.
+test('bridgeIPv4 follows the environment', (t) => {
   let ips = [];
   _setLocalIPv4sProbe(() => ips);
-  t.after(() => { _setLocalIPv4sProbe(null); _setContainerProbe(null); });
-  _setContainerProbe(() => false);
+  t.after(() => { _setLocalIPv4sProbe(null); _setEnvironmentProbe(null); _setNatAddressProbe(null); });
+  _setEnvironmentProbe(() => 'host');
   ips = ['172.17.0.2'];
   assert.equal(bridgeIPv4(), null, 'not in a container');
-  _setContainerProbe(() => true);
+  _setEnvironmentProbe(() => 'container');
   assert.equal(bridgeIPv4(), '172.17.0.2');
   ips = ['172.17.0.2', '172.18.0.3'];
   assert.equal(bridgeIPv4(), '172.17.0.2', 'the first of several bridge addresses');
@@ -310,6 +366,9 @@ test('bridgeIPv4: the first local address only in a container whose addresses ar
   assert.equal(bridgeIPv4(), null, 'a non-bridge address');
   ips = ['172.17.0.2', '192.168.1.5'];
   assert.equal(bridgeIPv4(), null, 'mixed');
-  ips = [];
-  assert.equal(bridgeIPv4(), null, 'no address');
+  _setEnvironmentProbe(() => 'wsl');
+  _setNatAddressProbe(() => '172.24.50.2');
+  assert.equal(bridgeIPv4(), '172.24.50.2', 'WSL 2: the NAT address');
+  _setEnvironmentProbe(() => 'host');
+  assert.equal(bridgeIPv4(), null, 'plain host');
 });

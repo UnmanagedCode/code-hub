@@ -1,6 +1,6 @@
-# Host relay (code-hub in Docker)
+# Host relay (code-hub in Docker or WSL 2)
 
-A small Python program you run on the **Docker host** when code-hub runs in a **bridge-networked container**. With no configuration, it:
+A small Python program you run on the **Docker host** when code-hub runs in a **bridge-networked container**, or on the **Windows host** when code-hub runs in a **WSL 2 distro with NAT networking** (see "WSL 2" below). With no configuration (Docker), it:
 
 - exposes every **LAN share** on the host's real LAN address, so other devices on your network can reach it — TLS and the share's login gate stay end to end inside code-hub;
 - mirrors every **running app** onto the host's `127.0.0.1`, so a browser on the host opens it directly — and the app's Start URL points there.
@@ -9,14 +9,14 @@ Wire protocol and file formats: `docs/protocol.md` → "Host relay protocol". In
 
 ## When you need it
 
-In a bridge-networked container:
+In a bridge-networked container (WSL 2 in NAT mode behaves the same way, with the VM's address in place of the bridge address):
 
 - code-hub sees only the container's bridge address (e.g. `172.17.0.2`), so that is what a LAN share's URL and QR carry — no other device can reach it.
 - Ports chosen at share or start time are published by no `docker run -p` mapping, so not even the host can open an app.
 
-Without a relay, a LAN share from such a container is flagged container-internal: the share panel warns and hides the QR (see `docs/features.md`). cloudflared and Tailscale Funnel shares don't need the relay. A code-hub that is **not** in a container never dials a relay.
+Without a relay, a LAN share from such a container is flagged container-internal: the share panel warns and hides the QR (see `docs/features.md`). cloudflared and Tailscale Funnel shares don't need the relay. A code-hub that is **not** in a container or a WSL 2 NAT VM never dials a relay.
 
-**Without a relay: the bridge-address fallback.** Out of the box, code-hub forwards each ready app from the container's bridge address at the app's own port (a plain in-process forwarder: no TLS, no login) and makes that the Start URL, `http://<bridge ip>:<port>`. A browser on the Docker host can open it **only where the host routes to the bridge network — in practice a native-Linux Docker host**; Docker Desktop (macOS, Windows) and remote Docker hosts can't reach it, so run the relay there. While the relay mirrors an app, the mirror's URL wins; the forwarder stays up underneath. A LAN share of the app closes its forwarder until it ends. Turn the fallback off in the toolbar's **Hub settings** (`PUT /api/hub-settings`, `docs/protocol.md` → "Hub settings"); details in `docs/protocol.md` → "Bridge-address fallback".
+**Without a relay: the bridge-address fallback.** Out of the box, code-hub forwards each ready app from the container's bridge address (in WSL 2 NAT: the VM's own address, the IPv4 of the default-route interface, in any subnet) at the app's own port (a plain in-process forwarder: no TLS, no login) and makes that the Start URL, `http://<bridge ip>:<port>`. A browser on the Docker host can open it **only where the host routes to the bridge network — in practice a native-Linux Docker host** (a Windows browser can always route to a WSL 2 NAT VM's address); Docker Desktop (macOS, Windows) and remote Docker hosts can't reach it, so run the relay there. While the relay mirrors an app, the mirror's URL wins; the forwarder stays up underneath. A LAN share of the app closes its forwarder until it ends. Turn the fallback off in the toolbar's **Hub settings** (`PUT /api/hub-settings`, `docs/protocol.md` → "Hub settings"); details in `docs/protocol.md` → "Bridge-address fallback".
 
 ## Requirements
 
@@ -71,10 +71,31 @@ Either side reads a rendezvous file only when it is a regular file of at most `m
 |---|---|---|
 | Docker Desktop (macOS / Windows / Linux) | `127.0.0.1:7077` (no `docker0` on the host) | `host.docker.internal:7077` — Desktop forwards it to the host's loopback |
 | Native Linux Docker | the `docker0` address, e.g. `172.17.0.1:7077` | that address as written, then the container's default gateway |
+| WSL 2 (NAT) | with `--wsl`: the Windows side of the WSL switch (the distro's default gateway), port `7077` | that address as written, then the VM's default gateway — never loopback |
 
 - No `--listen` and no `--add-host` needed in either case.
 - **Native Linux firewalls** (ufw, firewalld) may drop `docker0` → host port 7077; allow it.
 - **A host running both Docker Engine and Docker Desktop**: the default picks `docker0`; pass `--listen 127.0.0.1:7077` for containers under Desktop.
+
+## WSL 2
+
+code-hub detects its environment once per process (`environment()` in `src/net.js`) and logs `[code-hub] environment: <env> — <reason>` when the kernel is WSL.
+
+| Setup | Detected as | Behaviour |
+|---|---|---|
+| Docker / Podman container (including one under Docker Desktop's WSL 2 backend, or Docker Engine inside a WSL distro) | `container` (checked first) | as above |
+| WSL 2, NAT networking (the default) | `wsl` | the Docker path: code-hub dials the relay, the bridge fallback forwards on the VM's address, LAN shares go through the relay and are flagged internal |
+| WSL 2, mirrored networking | `host` | nothing changes: WSL already shares Windows' localhost and LAN addresses. Hyper-V firewall inbound rules for LAN shares are yours to set |
+| WSL 2, any other `wslinfo` mode, or `wslinfo` failing | `host` | fails safe: no fallback rather than ungated LAN exposure |
+| WSL 1 | `host` | it uses the Windows network stack directly: nothing to bridge |
+
+- **Detection**: the kernel's `/proc/sys/kernel/osrelease` tells WSL 1 (`…-Microsoft`) from WSL 2 (`…-microsoft-standard-WSL2`); for WSL 2, `wslinfo --networking-mode` must answer `nat`. A missing `wslinfo` is presumed NAT (releases without it predate mirrored mode).
+- **Run the relay on Windows with `--wsl`**: `py -3 \\wsl.localhost\<distro>\<projectsRoot>\…\relay\relay.py --wsl`. WSL 2 can't reach Windows' `127.0.0.1`, so the relay reads the distro's default gateway (`wsl.exe [-d <distro>] -e cat /proc/net/route`) and listens there, on the Windows side of the WSL NAT switch, port `7077`. `--wsl <distro>` names the distro; without it, the distro comes from the store's `\\wsl.localhost\<distro>\…` (or `\\wsl$\<distro>\…`) path, else WSL's default distro.
+- **`--wsl` is opt-in** because a store on a `\\wsl.localhost` path is also the normal setup for Docker Desktop containers bind-mounting from a WSL distro, which keep the `127.0.0.1` + `host.docker.internal` default. Under `wsl`, a relay listening on loopback is reported unusable (`the relay listens on <ip>, which WSL 2 can't reach — restart it on Windows with --wsl`) and code-hub waits for `host.json` to change.
+- **Windows Firewall**: allow `python.exe` when prompted. The prompt appears for the WSL vEthernet interface (Windows classes it Public) and again for the LAN listeners.
+- **Restart the relay after `wsl --shutdown` or a reboot**: the switch address changes.
+- WSL's own localhost forwarding often holds an app's port on Windows already, so loopback mirrors commonly use a fallback port.
+- The Windows side reads and writes the rendezvous files over `\\wsl.localhost` as the distro's default user, so code-hub must run as that user.
 
 ## What gets exposed
 
@@ -109,6 +130,7 @@ Pass `--advertise <ip>[,<ip>…]` when:
 | Name | Default | Meaning |
 |---|---|---|
 | `--listen <ip:port>` | the `docker0` address if the host has one, else `127.0.0.1`; port `7077` | Control listener code-hub dials (`:0` = any free port; `host.json` carries the real one). Refused when a wildcard, or a non-loopback address that is advertised or is the default-route address. |
+| `--wsl [DISTRO]` | off | Listen on the Windows side of DISTRO's WSL 2 NAT network (default distro: the one the store is in, else WSL's default). Windows only; excludes `--listen`. |
 | `--advertise <ip,…>` | the default-route probe | Host LAN address(es) the `lan` scope binds and share URLs carry. |
 | `--projects-root <dir>` | the nearest parent of the script's directory holding `.code-conductor/plugins/data/code-hub` | Where code-hub's store is. |
 | `--accept-wait-ms <n>` | `10000` | How long a host client waits for code-hub to claim it. |
@@ -156,7 +178,7 @@ WantedBy=multi-user.target
 - **TLS end to end** for LAN shares: the relay never imports `ssl`; LAN devices talk TLS straight to code-hub's per-share self-signed cert, whose SAN includes the advertised host address (re-issued in place when the relay advertises one the share didn't know).
 - **Control listener off the LAN.** `--listen` is refused when it is a wildcard, or a non-loopback address equal to an advertised address or to the host's default-route address (probed even when `--advertise` is given). Every address is canonicalised once at startup, and that canonical form is both what is checked and what is bound; the check runs before any listening socket is bound. A loopback `--listen` is always allowed.
 - **What the secret grants**: holding a session — listening on the advertised addresses and on `127.0.0.1` at ports from `port.min` to `port.max`, and carrying whatever the holder pipes into them — never reaching into the LAN.
-- **Out of scope**: anything that can reach the control listener — a process on the host; for a native-Linux `docker0` listen, containers on a bridge network (default or user-defined); on Docker Desktop, every container, through `host.docker.internal` — can hold every pre-auth slot and so delay code-hub's handshakes by up to `handshakeTimeoutMs` per slot: a denial of service from co-located containers or processes, not a bypass of the challenge-response.
+- **Out of scope**: anything that can reach the control listener — a process on the host; for a `--wsl` listen, anything in any WSL 2 distro; for a native-Linux `docker0` listen, containers on a bridge network (default or user-defined); on Docker Desktop, every container, through `host.docker.internal` — can hold every pre-auth slot and so delay code-hub's handshakes by up to `handshakeTimeoutMs` per slot: a denial of service from co-located containers or processes, not a bypass of the challenge-response.
 
 ## Limitations
 
@@ -171,5 +193,5 @@ WantedBy=multi-user.target
 - **Untested in CI**: Docker Desktop's `host.docker.internal` → host loopback path on macOS/Windows, the `docker0` default and gateway fallback on a real native-Linux Docker host, a second real LAN device, and Ctrl-C on Windows.
 - **Python 3.9 compatibility is checked statically** (the tests parse the source for 3.7 syntax and scan for 3.10+ APIs); run the relay tests with `CODEHUB_PYTHON=python3.9` to check it for real.
 - **Windows**: the `0600`/`0700` modes don't apply on NTFS — the user-profile ACL protects the files. The relay binds with `SO_EXCLUSIVEADDRUSE`, so it can't take a port another process holds non-exclusively.
-- **Container detection is a heuristic** (`/.dockerenv` or `/run/.containerenv`); the container-internal flag also needs every LAN IPv4 in `172.16.0.0/12`, so it misses Docker's `192.168.0.0/16` pools and Podman pasta, and can misfire on a host-network container on an all-`172.16.0.0/12` LAN.
+- **Container and WSL detection are heuristics** (`/.dockerenv` or `/run/.containerenv`; the WSL kernel string and `wslinfo`). WSL 1 and mirrored WSL 2 get no relay or fallback; mirrored mode needs Hyper-V firewall inbound rules for LAN shares. CI does not test WSL. For containers,  the container-internal flag also needs every LAN IPv4 in `172.16.0.0/12` (in WSL 2 NAT every LAN address counts), so it misses Docker's `192.168.0.0/16` pools and Podman pasta, and can misfire on a host-network container on an all-`172.16.0.0/12` LAN.
 - **IPv4 only.**

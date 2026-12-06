@@ -14,13 +14,13 @@
 //                       to a closed peer emits an unhandled stream 'error')
 // Stdin commands are read only when FAKE_HUB_STDIN_COMMANDS is set.
 import readline from 'node:readline';
-import { _setContainerProbe, _setLocalIPv4sProbe, _setBridgeProbe } from '../../src/net.js';
+import { _setEnvironmentProbe, _setLocalIPv4sProbe, _setBridgeProbe } from '../../src/net.js';
 
 const ip = process.env.FAKE_HUB_BRIDGE_IP;
 if (ip) {
-  _setContainerProbe(() => true);
+  _setEnvironmentProbe(() => 'container');
   _setLocalIPv4sProbe(() => [ip]);
-  _setBridgeProbe(() => true);
+  _setBridgeProbe((ips) => ips[0] ?? null);
 }
 
 if (process.env.FAKE_HUB_STDIN_COMMANDS) {
