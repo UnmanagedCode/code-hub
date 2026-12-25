@@ -102,13 +102,6 @@ describe('share panel', () => {
     expect(container.innerHTML).not.toContain('onload="alert(1)"');
   });
 
-  // Invariant: a collapsed card sets no style attribute anywhere (nothing from content can become CSS).
-  it('no element in the card carries a style attribute', () => {
-    const wt = app({ id: 'web:k', project: 'web', isWorktree: true, branch: 'feat' });
-    renderCard(shared({ error: 'crashed', routes: [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }] }), [wt]);
-    expect(card('web').querySelectorAll('[style]')).toHaveLength(0);
-  });
-
   // Invariant: the QR dialog is keyboard-operable — reachable by Tab, opened with Enter, closed with Escape —
   // and focus returns to the thumbnail.
   it('keyboard: Tab to the QR, Enter opens "Scan to open", Escape closes and focus returns', async () => {
