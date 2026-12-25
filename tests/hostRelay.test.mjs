@@ -159,7 +159,7 @@ test('H4: backoff gaps grow, and a relay-file change cuts the wait short', async
   await publish(1);
   const { handle } = exposeFor(t, 40004, SCOPES.lan);
   await hostRelay.init();
-  await waitFor(() => times.length >= 4, { timeout: 8000 });
+  await waitFor(() => times.length >= 4 && hostRelay.status().state === 'retrying', { timeout: 8000 });
   const gaps = times.slice(1).map((x, i) => x - times[i]);
   assert.ok(gaps[0] < gaps[1] && gaps[1] < gaps[2], `gaps ${gaps}`);
   assert.equal(hostRelay.status().state, 'retrying');
@@ -631,7 +631,7 @@ test('H11: a re-exposed pair reports only the host port bound for it, never a st
   for (const statusDelayMs of [0, 150]) {
     const fake = await fakeFor(t, root, { statusDelayMs });
     await hostRelay.init();
-    await waitFor(() => hostRelay.status().state === 'up');
+    await waitFor(() => hostRelay.status().state === 'up' && fake.control()?.ports.length === 1);
     const before = fake.controls.at(-1).ports.length;
     const first = hostRelay.expose(40031, SCOPES.loopback, { host: '127.0.0.1', port: 40031 });
     if (!statusDelayMs) await waitFor(() => first.hostPort() !== null);
