@@ -167,7 +167,7 @@ test('a crashed app: json has the full output, text a labelled tail', async (t) 
   await crashed(base);
 
   const app = appOf(await listJson(base), 'crashy');
-  assert.equal(app.error, 'start command exited (code=1, signal=null)');
+  assert.equal(app.error, 'exited with code 1');
   assert.ok(app.output.includes('HEAD-MARK') && app.output.includes('TAIL-MARK'));
   assert.equal(app.outputTruncated, false);
   assert.equal(app.output, await fs.readFile(app.logFile, 'utf8'));
@@ -193,7 +193,7 @@ test('a crash after ready: json, text and REST name the reason', async (t) => {
   process.kill(appManager._record('dies').pid, 'SIGTERM');
   await waitFor(async () => appOf(await listJson(base), 'dies').status === 'crashed');
 
-  const reason = 'start command exited (code=0, signal=null)';
+  const reason = 'exited with code 0';
   const app = appOf(await listJson(base), 'dies');
   assert.equal(app.error, reason);
   assert.equal(app.output, await fs.readFile(app.logFile, 'utf8'));
@@ -266,7 +266,7 @@ test('GET /api/apps keeps its crash error string and gains no MCP-only keys', as
   quiet(t);
   await crashed(base);
   const rest = (await (await fetch(`${base}/api/apps`)).json()).apps.find((a) => a.id === 'crashy');
-  assert.ok(rest.error.startsWith('start command exited (code=1, signal=null)\n'));
+  assert.ok(rest.error.startsWith('exited with code 1\n'));
   assert.ok(rest.error.includes('TAIL-MARK'));
   for (const k of ['output', 'logFile', 'outputTruncated']) assert.ok(!(k in rest), k);
 });

@@ -127,7 +127,7 @@ function spawnChild(app, port) {
   c.settled = new Promise((resolve) => { c.resolveSettled = resolve; });
 
   proc.on('exit', (code, signal) => {
-    const reason = `start command exited (code=${code}, signal=${signal})`;
+    const reason = signal ? `stopped by ${signal}` : `exited with code ${code}`;
     // Exit before readiness = crash; after = the app stopped on its own.
     if (watching(c)) {
       pump(c); // drain the log first so the tail (and raceSettle's EADDRINUSE check) sees the app's last output
