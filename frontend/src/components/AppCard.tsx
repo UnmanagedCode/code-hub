@@ -32,7 +32,7 @@ const WORD: Record<StatusTone, string> = {
 function Meta({ item }: { item: MetaItem }) {
   switch (item.kind) {
     case 'branch':
-      return <Badge variant="info" className="max-w-full shrink rounded-md font-mono whitespace-normal"><GitBranchIcon aria-hidden />{item.text}</Badge>;
+      return <Badge variant="info" className="max-w-full shrink rounded-md font-mono whitespace-normal [&>svg]:shrink-0"><GitBranchIcon aria-hidden />{item.text}</Badge>;
     case 'alwaysOn':
       return <Badge variant="secondary">{item.text}</Badge>;
     case 'outdated':
