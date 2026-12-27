@@ -143,10 +143,14 @@ test('a login made while the app is down is kept', async (t) => {
 
 // Invariant: the app's error statuses, the 502 and the 503 of an app that goes down mid-request all carry the login cookie.
 test('whatever answers a request past the gate carries the login', async (t) => {
-  const app = http.createServer((req, res) => { res.writeHead(404); res.end(); });
+  let cut = false; // whether the app drops the connection instead of answering
+  const app = http.createServer((req, res) => {
+    if (cut) return req.socket.destroy();
+    res.writeHead(404);
+    res.end();
+  });
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
-  const close = () => new Promise((r) => { app.close(r); app.closeAllConnections(); });
-  t.after(close);
+  t.after(() => { app.close(); app.closeAllConnections(); });
   const { port } = app.address();
   let targets = [];
   const s = await share(t, () => (targets.length > 1 ? targets.shift() : targets[0]));
@@ -156,7 +160,7 @@ test('whatever answers a request past the gate carries the login', async (t) => 
     return [res.status, res.set.length];
   };
   assert.deepEqual(await answer(port), [404, 1]);
-  await close();
+  cut = true;
   assert.deepEqual(await answer(port), [502, 1]);
   assert.deepEqual(await answer(port, null), [503, 1]);
 });
