@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { EXPANDED_CARDS_KEY } from '@/lib/cardExpansion';
 import type { App as AppT, Tunnel } from '@/lib/types';
-import { app, fakeGrid, json, link, listing, stubFetch, type FakeGrid } from '@/test/fixtures';
+import { app, fakeGrid, json, link, listing, passHold, stubFetch, type FakeGrid } from '@/test/fixtures';
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); Reflect.deleteProperty(document, 'visibilityState'); });
 
@@ -201,12 +201,14 @@ describe('actions', () => {
     });
     render(<App />);
     const card = await screen.findByRole('article', { name: 'web' });
+    passHold();
     await user.click(within(card).getByRole('button', { name: 'Start' }));
     expect((await within(card).findByRole('alert')).textContent).toContain('port 3000 is busy');
     expect(alertSpy).not.toHaveBeenCalled();
     expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/web/start', body: undefined }]);
 
     routes['POST api/apps/web/start'] = { id: 'web', status: 'starting' };
+    passHold();
     await user.click(within(card).getByRole('button', { name: 'Start' }));
     await waitFor(() => expect(within(card).queryByRole('alert')).toBeNull());
   });
@@ -217,6 +219,7 @@ describe('actions', () => {
     stubFetch({ 'GET api/apps': listing([app({ id: 'web' })]), 'POST api/apps/web/start': () => json({ error: 'nope' }, 400) });
     render(<App />);
     const card = await screen.findByRole('article', { name: 'web' });
+    passHold();
     await user.click(within(card).getByRole('button', { name: 'Start' }));
     await user.click(await within(card).findByRole('button', { name: 'Dismiss error' }));
     expect(within(card).queryByRole('alert')).toBeNull();
@@ -456,8 +459,8 @@ function held<T>(reply: T) {
 }
 
 describe('Stop', () => {
-  // Invariant: a second tap where Start was can never stop or restart the app: the first control of Start's group is
-  // Start (disabled) until the app is up, then Open.
+  // Invariant: a second tap where Start was can never stop or restart the app: the first control of its group is
+  // the main button in every phase.
   it('a second click where Start was sends no stop or restart in any phase', async () => {
     const user = userEvent.setup();
     let release!: () => void;
@@ -473,17 +476,18 @@ describe('Stop', () => {
     const first = () => within(card).getByRole('button', { name: 'Settings' }).parentElement!.firstElementChild as HTMLElement;
     const after = held(listing([app({ id: 'web', status: 'starting' })]));
     routes['GET api/apps'] = after.reply;
-    await user.click(first());
-    await user.click(first()); // the start is in flight
+    const press = async () => { passHold(); await user.click(first()); };
+    await press();
+    await press(); // the start is in flight
     after.release();
-    await within(card).findByText('starting');
-    await user.click(first()); // starting
+    await within(card).findByText(/^starting/);
+    await press(); // starting
     routes['GET api/apps'] = listing([running()]);
     release();
     await within(card).findByText('running');
     expect(first().textContent).toBe('Open');
     first().addEventListener('click', (e) => e.preventDefault()); // happy-dom would really fetch the app
-    await user.click(first()); // up
+    await press(); // up
     expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/web/start', body: undefined }]);
   });
 
@@ -867,8 +871,9 @@ describe('transitions and automation', () => {
     render(<App />);
     const card = await screen.findByRole('article', { name: 'web' });
     routes['GET api/apps'] = listing([app({ id: 'web', status: 'starting' })]);
+    passHold();
     await user.click(within(card).getByRole('button', { name: 'Start' }));
-    await within(card).findByText('starting');
+    await within(card).findByText(/^starting/);
     const settles = () => calls.filter((c) => c.url === 'api/apps/web/settled?until=started').length;
     await waitFor(() => expect(settles()).toBe(1));
     routes['GET api/apps'] = listing([running()]);
@@ -891,6 +896,32 @@ describe('transitions and automation', () => {
     start.release();
     expect(await within(card).findByRole('link', { name: 'Open' })).toBeTruthy();
     expect(within(card).getByText('Sharing automatically…')).toBeTruthy();
+  });
+
+  // Invariant: a starting card counts the seconds from the age the server gives.
+  it('a starting card shows how long ago the start was asked for', async () => {
+    stubFetch({ 'GET api/apps': listing([app({ id: 'web', status: 'starting', startingForMs: 4200 })]) });
+    render(<App />);
+    expect(within(await screen.findByRole('article', { name: 'web' })).getByText('starting, 4 s')).toBeTruthy();
+  });
+
+  // Invariant: a change of state is announced, once, in the page's polite live region; the first listing is not.
+  it('announces a start and its outcome', async () => {
+    const user = userEvent.setup();
+    const { routes } = stubFetch({ 'GET api/apps': listing([app({ id: 'web' })]) });
+    const { container } = render(<App />);
+    await screen.findByRole('article', { name: 'web' });
+    const region = () => [...container.querySelectorAll('[aria-live=polite]')].map((el) => el.textContent).join('');
+    expect(region()).not.toContain('web');
+    const reload = async (over: Partial<AppT>) => {
+      routes['GET api/apps'] = listing([app({ id: 'web', ...over })]);
+      await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    };
+    await reload({ status: 'starting', startingForMs: 0 });
+    await waitFor(() => expect(region()).toContain('web is starting'));
+    await reload({ status: 'crashed', error: 'exited (code=1)\nthe log' });
+    await waitFor(() => expect(region()).toContain('exited (code=1)'));
+    expect(region()).not.toContain('the log');
   });
 
   // Invariant: the card shows an auto-share in flight as a status, and its failure as an alert with the reason.

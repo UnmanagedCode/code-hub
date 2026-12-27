@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Announcer } from '@/components/Announcer';
 import { AppList } from '@/components/AppList';
 import { Header } from '@/components/Header';
 import { Toolbar } from '@/components/Toolbar';
@@ -22,6 +23,7 @@ export function App() {
           <AppList sort={sort} />
         </div>
         <Footer />
+        <Announcer />
       </main>
     </HubProvider>
   );

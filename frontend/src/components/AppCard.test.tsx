@@ -42,7 +42,7 @@ describe('content renders as text', () => {
   });
 
   // Invariant: a URL from data that is not absolute http(s) is shown as text and never becomes a link,
-  // and the Open button that would carry it is not rendered.
+  // and no Open link carries it.
   it('javascript: and data: route and share URLs render as text, not links', () => {
     const js = 'javascript:alert(1)';
     const data = 'data:text/html,<script>alert(2)</script>';
@@ -181,26 +181,23 @@ function expectOnlyRealButtons(scope: Element) {
 }
 
 describe('refused URLs', () => {
-  // Invariant: a route whose URL is refused gets no Open control (controls row included) and shows only as text.
-  it('the controls row renders no Open control for a refused route URL', () => {
+  // Invariant: a route whose URL is refused can't be opened from the controls row, and its URL doesn't show there.
+  it('the controls row offers no link for a refused route URL', () => {
     renderCard(app({ id: 'x', status: 'running', routes: [{ name: 'Main', path: '/', urls: ['javascript:alert(1)'] }] }));
     const c = card('x');
-    expect(within(c).queryByText(/^Open/)).toBeNull();
-    expect(within(c).queryByRole('button', { name: /open/i })).toBeNull();
-    expect(within(c).queryByRole('link', { name: /open/i })).toBeNull();
+    expect((within(c).getByRole('button', { name: /open/i }) as HTMLButtonElement).disabled).toBe(true);
     expect(c.querySelectorAll('a')).toHaveLength(0);
     expect(within(c).queryByText('javascript:alert(1)')).toBeNull();
     expectOnlyRealButtons(c);
   });
 
-  // Invariant: expanded, the refused URL is listed as plain text once, still with no Open control.
-  it('an expanded card shows a refused route URL as text with no Open control', () => {
+  // Invariant: expanded, the refused URL is listed as plain text once, still with nothing to open.
+  it('an expanded card shows a refused route URL as text with no link', () => {
     renderCard(app({ id: 'x', status: 'running', routes: [{ name: 'Main', path: '/', urls: ['javascript:alert(1)'] }] }), [], ['x']);
     const c = card('x');
     const routes = within(c).getByRole('list', { name: 'Routes' });
     expect(within(routes).getAllByText('javascript:alert(1)')).toHaveLength(1);
-    expect(within(c).queryByText(/^Open/)).toBeNull();
-    expect(within(c).queryByRole('link', { name: /open/i })).toBeNull();
+    expect(c.querySelectorAll('a')).toHaveLength(0);
     expectOnlyRealButtons(c);
   });
 
@@ -375,12 +372,12 @@ describe('unconfirmed and control groups', () => {
     expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
   });
 
-  // Invariant: in every status Stop and Restart sit apart from the group Start is in (the one Settings stays in).
-  it.each(['stopped', 'starting', 'ready', 'running', 'unconfirmed', 'crashed'] as const)('%s: Stop and Restart are never in Start\'s group', (status) => {
+  // Invariant: in every status Stop and Restart sit apart from the group the main button leads (the one Settings stays in).
+  it.each(['stopped', 'starting', 'ready', 'running', 'unconfirmed', 'crashed'] as const)('%s: Stop and Restart are never in the main button\'s group', (status) => {
     renderCard(app({ id: 'web', status, routes }));
     const group = screen.getByRole('button', { name: 'Settings' }).parentElement!;
-    const start = screen.queryByRole('button', { name: 'Start' });
-    if (start) expect(group.firstElementChild).toBe(start);
+    const main = { stopped: 'Start', crashed: 'Start', starting: 'Starting' }[status as string];
+    expect(group.firstElementChild).toBe(main ? screen.getByRole('button', { name: main }) : screen.getByRole('link', { name: 'Open' }));
     expect(within(group).queryByRole('button', { name: 'Stop' })).toBeNull();
     expect(within(group).queryByRole('button', { name: 'Restart' })).toBeNull();
     const up = status !== 'stopped' && status !== 'crashed';
@@ -565,12 +562,14 @@ describe('collapsible card', () => {
   });
 
   // Invariant: with several routes each gets its own named Open in the controls row, collapsed.
-  it('several routes: one named Open per route while collapsed', () => {
+  it('several routes: one Open per route, each named, while collapsed', () => {
     renderCard(app({ id: 'web', status: 'running', routes: [
       { name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] },
       { name: 'Editor', path: '/editor.html', urls: ['http://127.0.0.1:5000/editor.html'] },
     ] }));
-    expect(screen.getByRole('link', { name: 'Open Main' }).getAttribute('href')).toBe('http://127.0.0.1:5000/');
+    const main = screen.getByRole('link', { name: 'Open Main' });
+    expect(main.getAttribute('href')).toBe('http://127.0.0.1:5000/');
+    expect(main.textContent).toBe('Open');
     expect(screen.getByRole('link', { name: 'Open Editor' }).getAttribute('href')).toBe('http://127.0.0.1:5000/editor.html');
   });
 

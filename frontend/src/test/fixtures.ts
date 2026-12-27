@@ -1,5 +1,6 @@
 // App builders and a fetch stub for the component tests.
 import { vi } from 'vitest';
+import { HOLD_MS } from '@/lib/hold';
 import type { App, AppsResponse, ShareLink } from '@/lib/types';
 
 export const app = (over: Partial<App> = {}): App => ({
@@ -69,6 +70,14 @@ export function stubFetch(routes: Record<string, Reply>) {
   });
   vi.stubGlobal('fetch', fn);
   return { fn, calls, routes };
+}
+
+const realNow = performance.now.bind(performance);
+let skipped = 0;
+/** Moves the clock of events past the main button's hold, without waiting for it. */
+export function passHold() {
+  skipped += HOLD_MS;
+  performance.now = () => realNow() + skipped;
 }
 
 const GRID_AT = { left: 30, top: 60 };
