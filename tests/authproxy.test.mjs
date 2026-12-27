@@ -552,17 +552,96 @@ test('a pinned port already held rejects with EADDRINUSE and leaves nothing list
   await new Promise((r) => probe.close(r));
 });
 
-// Raw HTTP request line, so the request-target reaches the proxy un-normalised.
-function rawHttp(port, path, cookie = null) {
+// Raw HTTP request over a socket, so the request-target reaches the proxy
+// un-normalised. Resolves { status, location, raw } once the proxy closes.
+function rawRequest(port, target, headers = []) {
   return new Promise((resolve, reject) => {
     const sock = net.connect(port, '127.0.0.1', () => {
-      sock.write(`GET ${path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n${cookie ? `Cookie: ${cookie}\r\n` : ''}\r\n`);
+      sock.write([`GET ${target} HTTP/1.1`, 'Host: x', 'Connection: close', ...headers, '', ''].join('\r\n'));
     });
-    let buf = '';
-    sock.on('data', (d) => (buf += d));
-    sock.on('end', () => resolve(buf.split('\r\n')[0]));
+    let raw = '';
+    sock.on('data', (d) => (raw += d));
+    sock.on('end', () => resolve({
+      status: Number(raw.split(' ')[1]),
+      location: /^location: (.*)\r$/im.exec(raw)?.[1] ?? null,
+      raw,
+    }));
     sock.on('error', reject);
+    sock.setTimeout(2000, () => sock.destroy(new Error(`no response to ${target}`)));
   });
+}
+
+// Targets `new URL(target, base)` rejects.
+const UNPARSEABLE = ['//', '//?a', '//['];
+
+test('a request-target that is not a valid URL reference is gated like any other', async (t) => {
+  const up = await upstream();
+  const proxy = await startAuthProxy(up.port);
+  t.after(() => { proxy.close(); up.server.close(); });
+
+  for (const target of UNPARSEABLE) {
+    assert.equal((await rawRequest(proxy.port, target)).status, 401, target);
+    assert.match((await rawUpgrade(proxy.port, null, 'PING', null, target)).statusLine, /401/, target);
+    const authed = [`Authorization: ${basic(proxy.username, proxy.password)}`];
+    assert.equal((await rawRequest(proxy.port, target, authed)).status, 200, target);
+  }
+  assert.equal((await rawRequest(proxy.port, `//?__hubauth=${proxy.token}`)).location, '/');
+});
+
+test('auth:false forwards a request-target that is not a valid URL reference', async (t) => {
+  const up = await upstream();
+  const proxy = await startAuthProxy(up.port, { auth: false });
+  t.after(() => { proxy.close(); up.server.close(); });
+
+  for (const target of UNPARSEABLE) {
+    assert.equal((await rawRequest(proxy.port, target)).status, 200, target);
+    assert.match((await rawUpgrade(proxy.port, null, 'PING', null, target)).statusLine, /101/, target);
+  }
+});
+
+test('the redirect after sign-in never leaves the share', async (t) => {
+  const up = await upstream();
+  const proxy = await startAuthProxy(up.port);
+  t.after(() => { proxy.close(); up.server.close(); });
+
+  const paths = [
+    '//evil.com', '///evil.com', '/\\evil.com', '/\\/evil.com', '/.//evil.com', '/..//evil.com',
+    '/%2e//evil.com', '/.\\/evil.com', '/a/..//evil.com', 'http://evil.com//evil.com',
+  ];
+  for (const path of paths) {
+    const { status, location } = await rawRequest(proxy.port, `${path}?a=1&__hubauth=${proxy.token}&b=2`);
+    assert.equal(status, 302, path);
+    const landed = new URL(location, 'http://share.test/start');
+    assert.equal(landed.host, 'share.test', `${path} -> ${location}`);
+    assert.equal(landed.search, '?a=1&b=2', path);
+  }
+});
+
+test('a Trailer request header is forwarded without throwing', async (t) => {
+  const up = await upstream();
+  const open = await startAuthProxy(up.port, { auth: false });
+  const gated = await startAuthProxy(up.port);
+  t.after(() => { open.close(); gated.close(); up.server.close(); });
+
+  assert.equal((await rawRequest(open.port, '/', ['Trailer: x'])).status, 200);
+  const authed = [`Authorization: ${basic(gated.username, gated.password)}`, 'Trailer: x'];
+  assert.equal((await rawRequest(gated.port, '/', authed)).status, 200);
+});
+
+test('an app response announcing a Trailer without chunked encoding is relayed', async (t) => {
+  const app = net.createServer((s) => s.once('data', () => s.end('HTTP/1.1 200 OK\r\nTrailer: x\r\nContent-Length: 2\r\n\r\nok')));
+  await new Promise((r) => app.listen(0, '127.0.0.1', r));
+  const proxy = await startAuthProxy(app.address().port, { auth: false });
+  t.after(() => { proxy.close(); app.close(); });
+
+  const res = await rawRequest(proxy.port, '/');
+  assert.equal(res.status, 200);
+  assert.match(res.raw, /\r\n\r\nok$/);
+});
+
+// Status line only.
+async function rawHttp(port, path) {
+  return (await rawRequest(port, path)).raw.split('\r\n')[0];
 }
 
 test('auth:false strips a wrong or empty __hubauth token from an upgrade', async (t) => {
