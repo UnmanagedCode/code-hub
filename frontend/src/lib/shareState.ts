@@ -271,8 +271,8 @@ export function pausedNotice(app: Pick<App, 'status'>, shared: Pick<Tunnel, 'pau
 }
 
 export type SharePanelView =
-  /** The share of an app that is down: its link is kept, and only Unshare is offered. `canStart`: Start would bring it back. */
-  | { view: 'paused'; url: string; canStart: boolean }
+  /** The share of an app that is down: its link is kept, and only Unshare is offered. `startResumes`: whether to say that Start brings it back. */
+  | { view: 'paused'; url: string; startResumes: boolean }
   /** The mode picker; `funnel` when its Funnel port row is open. */
   | { view: 'choosing'; funnel: boolean }
   | { view: 'loading' }
@@ -298,12 +298,17 @@ export type SharePanelView =
       canEdit: boolean;
     };
 
+// Whether a down app's LAN share holds the port the app starts on, or crashed on:
+// the share may then be what keeps it from starting.
+const shareOnFixedPort = (app: Pick<App, 'port' | 'settings' | 'manifestPort'>, tunnel: Tunnel): boolean =>
+  tunnel.kind === 'lan' && tunnel.proxyPort != null && [app.settings.port ?? app.manifestPort, app.port].includes(tunnel.proxyPort);
+
 // What the share panel shows, in precedence order: the paused share of an app
 // that is down, the mode picker, a share in flight, a failed share (over a live app.tunnel too, so the failure is seen),
 // the live share, an auto-share in flight, a failed auto-share, or nothing.
 // `editing` is whether the app's Edit form is open.
-export function sharePanelView(s: ShareState | undefined, app: Pick<App, 'status' | 'manifestError' | 'sourceMissing' | 'tunnel' | 'port' | 'autoShareStatus' | 'autoShareError'>, editing: boolean, environment: HubEnvironment): SharePanelView {
-  if (app.tunnel && app.status !== 'starting' && !isUp(app.status)) return { view: 'paused', url: app.tunnel.url, canStart: canStart(app) };
+export function sharePanelView(s: ShareState | undefined, app: Pick<App, 'status' | 'manifestError' | 'sourceMissing' | 'tunnel' | 'port' | 'settings' | 'manifestPort' | 'autoShareStatus' | 'autoShareError'>, editing: boolean, environment: HubEnvironment): SharePanelView {
+  if (app.tunnel && app.status !== 'starting' && !isUp(app.status)) return { view: 'paused', url: app.tunnel.url, startResumes: canStart(app) && !shareOnFixedPort(app, app.tunnel) };
   if (s && typeof s === 'object' && 'choosing' in s) return { view: 'choosing', funnel: !!s.funnel };
   if (s === 'loading') return { view: 'loading' };
   const shared = app.tunnel || (s && typeof s === 'object' && 'url' in s && s.url ? s : null);

@@ -428,14 +428,15 @@ const shareBases = (t) => (t.urls?.length ? t.urls : [t.url]);
 // The app's own kept LAN share holds its fixed port on the LAN addresses, which
 // leaves loopback for the app.
 const ownShareOnPort = (rec, fixedPort) => rec?.tunnel?.kind === 'lan' && rec.tunnel.proxyPort === fixedPort;
-const OWN_SHARE_NOTE = "Its own LAN share is on that port, so an app that binds every interface can't start until it is unshared: Unshare frees the port";
+// Only a possibility: an EADDRINUSE in the output can be about another port.
+const ownShareNote = (port) => `If the app could not bind port ${port}, its own LAN share may be what holds it: Unshare frees it`;
 const hitBusyPort = (rt) => rt?.status === 'crashed' && /EADDRINUSE/.test(rt.output);
 
 // What a dead app's run left to show: its `reason`, and `error`, the reason with
 // the output tail.
 function crashText(rec, rt) {
   if (!hitBusyPort(rt) || !ownShareOnPort(rec, rec?.fixedPort)) return { reason: rt.reason, error: rt.error };
-  const reason = `${rt.reason}, port ${rec.fixedPort} is already in use. ${OWN_SHARE_NOTE}`;
+  const reason = `${rt.reason}. ${ownShareNote(rec.fixedPort)}`;
   return { reason, error: reason + rt.error.slice(rt.reason.length) };
 }
 
@@ -614,7 +615,9 @@ async function withLifecycle(id, verb) {
   } catch (e) {
     const left = store.apps[id];
     if (left?.tunnel && !state.pidAlive(left.pid)) {
-      e.message += '. Its share is paused: starting the app resumes the same link, Unshare or Stop ends it';
+      // No promise about Start while the share may be what keeps the app from starting.
+      const mayBlock = e.code === 'PORT_IN_USE' && ownShareOnPort(left, e.details.port);
+      e.message += `. Its share is paused: ${mayBlock ? '' : 'starting the app resumes the same link, '}Unshare or Stop ends it`;
     }
     throw e;
   }
@@ -709,7 +712,7 @@ async function launch(id, op) {
     // A child that fails later than this stays listed as crashed (see crashText).
     if (hitBusyPort(runner.runtime(id))) {
       runner.stop({ id, pgid: proc.pgid });
-      throw portBusy({ note: ownShareOnPort(old, fixedPort) && OWN_SHARE_NOTE });
+      throw portBusy({ note: ownShareOnPort(old, fixedPort) && ownShareNote(fixedPort) });
     }
   }
   // The run re-reads its config once ready, and reports a failed read on the card.

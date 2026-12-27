@@ -184,7 +184,7 @@ test('mergeSharePatch carries passwordIsDefault', () => {
 
 const LIVE: Tunnel = { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'pw', links: [link('https://x.trycloudflare.com', { openUrl: 'https://x.trycloudflare.com/?__hubauth=T', qrSvg: '<svg>live</svg>' })] };
 const appWith = (tunnel: Tunnel | null, port?: number, auto: Pick<App, 'autoShareStatus' | 'autoShareError'> = { autoShareStatus: null, autoShareError: null }, status: AppStatus = 'running') =>
-  ({ status, tunnel, port, manifestError: null, sourceMissing: false, ...auto });
+  ({ status, tunnel, port, manifestError: null, sourceMissing: false, manifestPort: null as number | null, settings: app().settings, ...auto });
 
 // Invariant: the share of an app that is down is the paused view, over every other state of the panel; an app that is
 // starting or up keeps the normal panel, and a down app without a share has no paused view.
@@ -192,7 +192,7 @@ test('sharePanelView: paused comes first, for a down app with a share only', () 
   const at = (status: AppStatus, tunnel: Tunnel | null = LIVE) => appWith(tunnel, undefined, undefined, status);
   const states: (ShareState | undefined)[] = [undefined, { choosing: true }, 'loading', { error: 'boom' }, LIVE];
   for (const status of ['stopped', 'crashed'] as const) {
-    for (const s of states) expect(sharePanelView(s, at(status), false, 'host')).toStrictEqual({ view: 'paused', url: LIVE.url, canStart: true });
+    for (const s of states) expect(sharePanelView(s, at(status), false, 'host')).toStrictEqual({ view: 'paused', url: LIVE.url, startResumes: true });
     expect(sharePanelView(undefined, at(status, null), false, 'host').view).toBe('none');
   }
   for (const status of ['starting', 'ready', 'running', 'unconfirmed'] as const) {
@@ -200,12 +200,22 @@ test('sharePanelView: paused comes first, for a down app with a share only', () 
   }
 });
 
-// Invariant: a paused share of an app that can't be started says so, as its disabled Start does.
-test('sharePanelView: paused carries whether Start is possible', () => {
+// Invariant: a paused share promises nothing about Start when the app can't be started, or when its own LAN share is on
+// the port it starts on or crashed on and so may be what stops it.
+test('sharePanelView: paused carries whether to promise that Start brings the link back', () => {
   const down = appWith(LIVE, undefined, undefined, 'stopped');
   for (const over of [{ sourceMissing: true }, { manifestError: 'bad json' }]) {
-    expect(sharePanelView(undefined, { ...down, ...over }, false, 'host')).toMatchObject({ view: 'paused', canStart: false });
+    expect(sharePanelView(undefined, { ...down, ...over }, false, 'host')).toMatchObject({ view: 'paused', startResumes: false });
   }
+  const stored = { ...down.settings, port: 3000 };
+  const promised = (tunnel: Tunnel, over: object) => sharePanelView(undefined, { ...down, tunnel, ...over }, false, 'host');
+  const lan: Tunnel = { ...LIVE, kind: 'lan', proxyPort: 3000 };
+  for (const over of [{ manifestPort: 3000 }, { settings: stored, manifestPort: 4000 }, { status: 'crashed', port: 3000 }]) {
+    expect(promised(lan, over)).toMatchObject({ view: 'paused', startResumes: false });
+    expect(promised({ ...lan, proxyPort: 3001 }, over)).toMatchObject({ startResumes: true });
+    expect(promised({ ...lan, kind: 'tunnel' }, over)).toMatchObject({ startResumes: true });
+  }
+  expect(promised(lan, { settings: { ...stored, port: 4000 }, manifestPort: 3000 })).toMatchObject({ startResumes: true });
 });
 
 // Invariant: the panel says why a paused share forwards nothing, differently while starting, and nothing for a live one.

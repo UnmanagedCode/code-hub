@@ -129,7 +129,7 @@ export function SharePanel({ app, view: v }: { app: App; view: SharePanelView })
       <section className="flex flex-col gap-2 rounded-md border bg-muted/30 p-3" aria-label="Share">
         <span className="font-mono text-sm break-all">{v.url}</span>
         <p className="text-xs text-muted-foreground">
-          Not running, so visitors see a 'not running' page.{v.canStart && ' Start brings the same link back.'}
+          Not running, so visitors see a 'not running' page.{v.startResumes && ' Start brings the same link back.'}
         </p>
         <div><UnshareButton app={app} /></div>
       </section>

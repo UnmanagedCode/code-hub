@@ -316,6 +316,13 @@ describe('a paused share', () => {
     expect(within(share).getByRole('button', { name: 'Unshare' })).toBeTruthy();
   });
 
+  // Invariant: a LAN share on the app's fixed port may be what stops it, so no promise about Start, which stays enabled.
+  it('a LAN share on the fixed port promises nothing about Start', () => {
+    renderCard(app({ id: 'web', status: 'stopped', manifestPort: 3000, tunnel: { ...tunnel, kind: 'lan', proxyPort: 3000 } }));
+    expect(screen.getByRole('region', { name: 'Share' }).textContent).not.toMatch(/\bStart\b/);
+    expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
   // Invariant: a starting app keeps the normal panel, with the reason its link forwards nothing yet.
   it('a starting card keeps the panel and says why the link is not live', () => {
     renderCard(app({ id: 'web', status: 'starting', tunnel }), [], ['web']);
