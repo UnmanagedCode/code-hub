@@ -5,6 +5,7 @@ import { AppCard } from './AppCard';
 import { FEEDBACK_MS } from './CopyButton';
 import { HubProvider } from '@/hub';
 import { EXPANDED_CARDS_KEY } from '@/lib/cardExpansion';
+import { parseDirectLink } from '@/lib/directLink';
 import { PASSWORD_MASK, pausedNotice } from '@/lib/shareState';
 import type { App, HubEnvironment, RelayInfo, Tunnel } from '@/lib/types';
 import { app, link, listing, stubFetch } from '@/test/fixtures';
@@ -21,6 +22,8 @@ function renderCard(a: App, worktrees: App[] = [], expanded: string[] = [], envi
 }
 
 const card = (name: string) => screen.getByRole('article', { name });
+/** The links that lead away from code-hub: all but the direct links. */
+const otherLinks = (el: Element) => [...el.querySelectorAll('a')].filter((a) => !a.href.startsWith(`${location.origin}/?open=`));
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -51,8 +54,7 @@ describe('content renders as text', () => {
       routes: [{ name: 'Main', path: '/', urls: [js, data] }],
       tunnel: { kind: 'lan', url: js, urls: [js, data], auth: false, links: [link(js, { urls: [js, data], openUrl: data })] },
     }), [], ['x']);
-    for (const a of container.querySelectorAll('a')) expect(a.getAttribute('href')).toMatch(/^https?:/);
-    expect(container.querySelectorAll('a')).toHaveLength(0);
+    expect(otherLinks(container)).toHaveLength(0);
     expect(screen.getAllByText(js).length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText(data).length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByRole('link', { name: /open/i })).toBeNull();
@@ -81,8 +83,35 @@ describe('route URLs', () => {
     renderCard(app({ id: 'web', status: 'ready', routes: [{ name: 'Main', path: '/', urls: ['http://172.17.0.2:5000/', 'http://10.0.0.5:5000/'] }] }), [], ['web']);
     const routes = screen.getByRole('list', { name: 'Routes' });
     expect(screen.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe('http://172.17.0.2:5000/');
-    const hrefs = within(routes).getAllByRole('link').map((a) => a.getAttribute('href'));
+    const hrefs = otherLinks(routes).map((a) => a.getAttribute('href'));
     expect(hrefs).toEqual(['http://172.17.0.2:5000/', 'http://10.0.0.5:5000/']);
+  });
+});
+
+describe('direct links', () => {
+  // Invariant: each route of an expanded card has its own direct link, in a new tab, and a Copy for the same address.
+  it('one per route, with a Copy', async () => {
+    const user = userEvent.setup();
+    const routes = [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }, { name: 'Editor', path: '/edit?a=1&b=x y', urls: ['http://127.0.0.1:5000/edit?a=1&b=x%20y'] }];
+    renderCard(app({ id: 'web:feat', name: 'web', isWorktree: true, branch: 'feat', status: 'running', routes }), [], ['web:feat']);
+    for (const r of routes) {
+      const a = screen.getByRole('link', { name: `Direct link to ${r.name}` }) as HTMLAnchorElement;
+      expect(parseDirectLink(new URL(a.href).search)).toStrictEqual({ app: 'web:feat', route: r.path });
+      expect(a.target).toBe('_blank');
+      await user.click(screen.getByRole('button', { name: `Copy direct link to ${r.name}` }));
+      expect(await navigator.clipboard.readText()).toBe(a.href);
+    }
+  });
+  // Invariant: a direct link leads to the hub the page is on, under any mount.
+  it('under a mount: the hub\'s own address', () => {
+    history.replaceState(null, '', '/plugins/code-hub/');
+    try {
+      renderCard(app({ id: 'web', status: 'running', routes: [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }] }), [], ['web']);
+      const url = new URL((screen.getByRole('link', { name: 'Direct link' }) as HTMLAnchorElement).href);
+      expect(url.origin + url.pathname).toBe(`${location.origin}/plugins/code-hub/`);
+    } finally {
+      history.replaceState(null, '', '/');
+    }
   });
 });
 
@@ -197,7 +226,7 @@ describe('refused URLs', () => {
     const c = card('x');
     const routes = within(c).getByRole('list', { name: 'Routes' });
     expect(within(routes).getAllByText('javascript:alert(1)')).toHaveLength(1);
-    expect(c.querySelectorAll('a')).toHaveLength(0);
+    expect(otherLinks(c)).toHaveLength(0);
     expectOnlyRealButtons(c);
   });
 
