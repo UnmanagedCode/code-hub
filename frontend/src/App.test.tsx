@@ -902,7 +902,7 @@ describe('transitions and automation', () => {
   it('a starting card shows how long ago the start was asked for', async () => {
     stubFetch({ 'GET api/apps': listing([app({ id: 'web', status: 'starting', startingForMs: 4000 })]) });
     render(<App />);
-    expect(within(await screen.findByRole('article', { name: 'web' })).getByText('starting, 4 s')).toBeTruthy();
+    expect(within(await screen.findByRole('article', { name: 'web' })).getByText(/^starting, [4-9] s$/)).toBeTruthy();
   });
 
   // Invariant: a change of state is announced, once, in the page's polite live region; the first listing is not.

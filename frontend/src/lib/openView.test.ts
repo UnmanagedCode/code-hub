@@ -58,6 +58,10 @@ describe('after a start', () => {
   it('asked for: starting', () => {
     expect(view(web(), { busy: 'start', past: after([{}, 'start']) })).toStrictEqual({ kind: 'starting' });
   });
+  // Invariant: a start just asked for uses up the arrival, even while the listing still says stopped.
+  it('asked for, still listed as stopped: not started again', () => {
+    expect(view(web(), { mayStart: true, past: after([{}, 'start'], [{}]) })).toMatchObject({ kind: 'stopped', start: false });
+  });
   // Invariant: a start that crashed, one never listed as starting included, shows its reason and log.
   it('crashed: did not start, with the log', () => {
     const failed = { kind: 'failed', reason: 'exited (code=1)', log: 'line 1' };

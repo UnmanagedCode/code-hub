@@ -81,6 +81,30 @@ it('a starting app: one wait on its start, one reload, then nothing', async () =
   expect(calls).toHaveLength(4);
 });
 
+// Invariant: every start is waited for, a later one of the same app like the first.
+it('a second start of an app is waited for again', async () => {
+  let release = () => {};
+  const { routes, calls } = stubFetch({
+    'GET api/apps/web/settled?until=started': () => new Promise<Response>((r) => { release = () => r(json({ settled: true })); }),
+  });
+  const list = (status: 'starting' | 'running') => { routes['GET api/apps'] = listing([app({ id: 'web', status })]); };
+  list('starting');
+  const { result } = renderHook(() => useApps());
+  await flush();
+  list('running');
+  release();
+  await flush();
+  expect(result.current.data?.apps[0].status).toBe('running');
+  expect(waits(calls, 'web')).toHaveLength(1);
+  list('starting');
+  await act(async () => { await result.current.refresh(); });
+  expect(waits(calls, 'web')).toHaveLength(2);
+  list('running');
+  release();
+  await flush();
+  expect(result.current.data?.apps[0].status).toBe('running');
+});
+
 // Invariant: once the start is over the app is listed as up at once, and its auto-share is waited for separately.
 it('a start with an auto-share: up on readiness, then a wait on the whole transition', async () => {
   const [start, share] = [gated(), gated()];
