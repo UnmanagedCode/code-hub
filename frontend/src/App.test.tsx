@@ -861,6 +861,14 @@ describe('pinned cards', () => {
   const saved = () => waitFor(() => expect(status()).toBe(''));
   /** Lets the drag's frame loop run, for asserting that nothing changes. */
   const frames = (n = 4) => act(async () => { for (let i = 0; i < n; i++) await new Promise((r) => requestAnimationFrame(r)); });
+  /** Makes every frame a long one by its own clock, so that how far the page scrolls in a frame does not depend on the machine. */
+  const steadyFrames = () => {
+    const real = window.requestAnimationFrame.bind(window);
+    let now = performance.now();
+    vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => real(() => frame(now += 100)));
+  };
+  /** Frame by frame, each with its render. */
+  const eachFrame = async (n: number, check = () => {}) => { for (let i = 0; i < n; i++) { await frames(1); check(); } };
 
   // One pointer, pressed in the middle of a grip; it then goes to a distance from there.
   let from = { x: 0, y: 0 };
@@ -1020,6 +1028,78 @@ describe('pinned cards', () => {
     }
   });
 
+  // Invariant: the same for a grid that has grown during the drag: it keeps the height it grew to. With the page
+  // scrolled to its new end, going back to the shorter order moves neither the page nor, with the pointer still, the place.
+  it('a grid that grew during the drag keeps its height when the order goes back', async () => {
+    steadyFrames();
+    // Next to each other a and b share a row; with c first they take one each.
+    const heights: Record<string, number> = { a: 400, b: 400, c: 100, d: 100 };
+    const page = lay({ columns: 2, cardHeight: (id) => heights[id], viewport: 500, below: 0 });
+    await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    page.scrollTo(1000);
+    const shortEnd = page.scrolled();
+    press('c');
+    dragBy('c', 0, -400);
+    await shows('c', 'a', 'b');
+    page.scrollTo(1000);
+    const end = page.scrolled();
+    expect(end).toBeGreaterThan(shortEnd);
+    await shows('a', 'b', 'c');
+    const under = spot('c');
+    await eachFrame(5, () => {
+      expect(order()).toStrictEqual(['a', 'b', 'c']);
+      expect(page.scrolled()).toBe(end);
+      expect(spot('c')).toStrictEqual(under);
+    });
+  });
+
+  // Invariant: a held card that reaches below the grid makes the grid taller, for the rest of the drag: with the page
+  // scrolled to its new end, neither a reorder nor pulling the card back up moves the page.
+  it('a held card that reaches below the grid keeps the page as long', async () => {
+    steadyFrames();
+    const heights: Record<string, number> = { a: 200, b: 200, c: 20, d: 20 };
+    const page = lay({ columns: 2, cardHeight: (id) => heights[id], viewport: 300, below: 120 });
+    await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    page.scrollTo(1000);
+    const shortEnd = page.scrolled();
+    const start = spot('a');
+    press('a');
+    dragBy('a', 0, 100);
+    await eachFrame(2);
+    expect(order()).toStrictEqual(['a', 'b', 'c']);
+    page.scrollTo(1000);
+    const end = page.scrolled();
+    expect(end).toBeGreaterThan(shortEnd);
+    // The pointer stays clear of the edges, where the page would scroll by itself.
+    for (const [dx, dy, ...want] of [[0, 30, 'a', 'b', 'c'], [150, 30, 'b', 'a', 'c'], [150, -40, 'b', 'a', 'c']] as const) {
+      dragBy('a', dx, dy);
+      await shows(...want);
+      await eachFrame(3, () => {
+        expect(order()).toStrictEqual(want);
+        expect(page.scrolled()).toBe(end);
+        expect(spot('a')).toStrictEqual({ x: start.x + dx, y: start.y + dy });
+      });
+    }
+  });
+
+  // Invariant: the grid is marked with `data-moving`, by which the page turns its scroll anchoring off, from the start of
+  // a move by pointer or keyboard until its drop is saved or it is cancelled.
+  it.each([
+    ['a drag', 'the drop', () => press('a'), () => release('a', 0, 240)],
+    ['a drag', 'Escape', () => press('a'), () => { fireEvent.keyDown(window, { key: 'Escape' }); }],
+    ['a keyboard move', 'the drop', () => { fireEvent.click(grip('a'), { detail: 0 }); }, () => { fireEvent.keyDown(grip('a'), { key: 'ArrowDown' }); fireEvent.click(grip('a'), { detail: 0 }); }],
+    ['a keyboard move', 'Escape', () => { fireEvent.click(grip('a'), { detail: 0 }); }, () => { fireEvent.keyDown(window, { key: 'Escape' }); }],
+  ])('the grid is marked during %s, until %s', async (_, _end, start, end) => {
+    lay();
+    await mount({ 'GET api/apps': moves('a', 'b', 'c'), [MOVE('a')]: { pins: [] } });
+    const marked = () => cardOf('a').parentElement!.hasAttribute('data-moving');
+    expect(marked()).toBe(false);
+    start();
+    expect(marked()).toBe(true);
+    end();
+    await waitFor(() => expect(marked()).toBe(false));
+  });
+
   // Invariant: a press that does not really move, wherever the grip is on screen, scrolls nothing, reorders nothing and
   // sends nothing.
   it.each([
@@ -1044,46 +1124,52 @@ describe('pinned cards', () => {
     expect(writes(calls)).toStrictEqual([]);
   });
 
-  // Invariant: from a press inside an edge zone, only a move toward that edge scrolls: away from it or sideways does
-  // not. Once the pointer has left the zone, coming back to the edge scrolls too.
+  // Invariant: from a press inside an edge zone, only a move toward that edge scrolls, and that way: away from it or
+  // sideways does not. Once the pointer has left the zone, coming back to the edge scrolls too.
   it.each([
-    ['20 px away from it', [-20], false],
-    ['20 px away and most of the way back', [-20, -4], false],
-    ['toward it', [14], true],
-    ['out of the zone and back', [-100, 0], true],
-  ] as const)('a press near the bottom edge that moves %s', async (_, path, scrolls) => {
-    // Card a is so tall that its grip is 22 px from the bottom.
+    ['bottom', '20 px away from it', [-20], 0],
+    ['bottom', '20 px away and most of the way back', [-20, -4], 0],
+    ['bottom', 'toward it', [14], 1],
+    ['bottom', 'out of the zone and back', [-60, 0], 1],
+    ['top', '20 px away from it', [20], 0],
+    ['top', '20 px away and most of the way back', [20, 4], 0],
+    ['top', 'toward it', [-14], -1],
+    ['top', 'out of the zone and back', [60, 0], -1],
+  ] as const)('a press near the %s edge that moves %s', async (edge, _, path, way) => {
+    steadyFrames();
+    // Card a is so tall that its grip is 22 px from the bottom, or from the top once the page is scrolled.
     const page = lay({ viewport: 300, cardHeight: (id) => (id === 'a' ? 240 : HEIGHTS[id]) });
     await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    if (edge === 'top') page.scrollTo(256);
+    const before = page.scrolled();
     press('a');
-    expect(from.y).toBe(278);
+    expect(from.y).toBe(edge === 'top' ? 22 : 278);
     for (const dy of path) {
       dragBy('a', 30, dy);
       await frames();
     }
-    expect(page.scrolled() > 0).toBe(scrolls);
+    expect(Math.sign(page.scrolled() - before)).toBe(way);
   });
 
   // Invariant: held at an edge, the page scrolls until the card shows whole at its last or first place, and rests there.
   it('edge scrolling ends with the whole card in view at both ends', async () => {
+    steadyFrames();
     const page = lay({ viewport: 260 });
     await mount({ 'GET api/apps': moves('a', 'b', 'c') });
     press('a');
-    const inView = () => { const { top, bottom } = cardOf('a').getBoundingClientRect(); return top >= 0 && bottom <= 260; };
     for (const [y, last] of [[258, ['b', 'c', 'a']], [2, ['a', 'b', 'c']]] as const) {
       const before = page.scrolled();
       dragBy('a', 0, y - from.y);
-      await shows(...last);
-      let rest = NaN;
-      await waitFor(async () => {
-        const was = rest;
-        await frames(2);
-        rest = page.scrolled();
-        expect(rest).toBe(was);
-      });
+      await eachFrame(20);
+      const rest = page.scrolled();
       expect(rest).not.toBe(before);
-      expect(inView()).toBe(true);
-      expect(order()).toStrictEqual(last);
+      await eachFrame(3, () => {
+        expect(page.scrolled()).toBe(rest);
+        expect(order()).toStrictEqual(last);
+        const { top, bottom } = cardOf('a').getBoundingClientRect();
+        expect(top).toBeGreaterThanOrEqual(0);
+        expect(bottom).toBeLessThanOrEqual(260);
+      });
     }
   });
 
