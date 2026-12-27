@@ -10,9 +10,10 @@ export const SETTLE_WAIT_MS = 90_000;
 
 // id → { gen, autoShareStatus, autoShareError, autoStartError }
 const states = new Map();
-// id → the latest tracked transition: { finished, started }. `finished` resolves
-// once it is over and removed from this map, `started` once the start itself is
-// over, its auto-share perhaps still running.
+// id → the latest tracked transition: { finished, started, over, resume }.
+// `finished` resolves once it is over and out of this map, `started` once the
+// start itself is over, its auto-share perhaps still running. `resume`: the
+// transition it was tracked over, which goes on if this one is refused.
 const transitions = new Map();
 // A process-wide counter, not per id: forget() drops an id's entry, and a
 // per-id count restarting from zero would let a stopped start's run pass the
@@ -87,11 +88,19 @@ const settledEitherWay = (promise) => promise.then(() => {}, () => {});
 
 // Follow `promise` as `id`'s transition until it settles (either way). `started`
 // settles when the start itself is over, for a transition that goes on after it.
+// A rejection means it was refused: unless forget() ran since, the app's process
+// was not touched, and the transition before it is `id`'s again.
 export function track(id, promise, started = promise) {
-  const t = { started: settledEitherWay(started) };
-  t.finished = settledEitherWay(promise).then(() => {
-    if (transitions.get(id) === t) transitions.delete(id);
-  });
+  const t = { over: false, resume: transitions.get(id) ?? null };
+  const end = (next) => {
+    t.over = true;
+    if (transitions.get(id) !== t) return;
+    if (next && !next.over) transitions.set(id, next);
+    else transitions.delete(id);
+  };
+  t.finished = promise.then(() => end(null), () => end(t.resume));
+  // The same promise when it can be: a waiter must find the map up to date.
+  t.started = started === promise ? t.finished : settledEitherWay(started);
   transitions.set(id, t);
 }
 
@@ -132,6 +141,8 @@ export function clearShareOutcome(id) {
 // The app was stopped, or its process ended for a restart: drop everything, superseding any run in flight.
 export function forget(id) {
   states.delete(id);
+  const t = transitions.get(id);
+  if (t) t.resume = null;
 }
 
 export function view(id) {

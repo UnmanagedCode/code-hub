@@ -130,6 +130,48 @@ test('awaitSettled: untracked → at once; tracked → on resolution; re-tracked
   assert.deepEqual(await autoRun.awaitSettled('stuck', { capMs: 5 }), { id: 'stuck', settled: false });
 });
 
+// Invariant: a transition refused over one still under way leaves that one to be waited for, by waits opened before,
+// during and after it; not once the app was stopped meanwhile, nor when the older one ended meanwhile.
+test('a refused transition hands back to the one it was tracked over', async () => {
+  const tick = () => new Promise((r) => setImmediate(r));
+  for (const until of [undefined, 'started']) {
+    const answered = [];
+    const wait = (id, name) => autoRun.awaitSettled(id, { until }).then((r) => { assert.equal(r.settled, true); answered.push(name); });
+
+    const [old, refused] = [deferred(), deferred()];
+    autoRun.track('r-back', old.promise);
+    const waits = [wait('r-back', 'before')];
+    autoRun.track('r-back', refused.promise);
+    waits.push(wait('r-back', 'during'));
+    refused.reject(new Error('bad manifest'));
+    await tick();
+    waits.push(wait('r-back', 'after'));
+    await tick();
+    assert.deepEqual(answered, []);
+    old.resolve('ready');
+    await Promise.all(waits);
+    assert.deepEqual(answered.sort(), ['after', 'before', 'during']);
+    assert.deepEqual(await autoRun.awaitSettled('r-back', { until }), { id: 'r-back', settled: true });
+
+    const [stopped, late] = [deferred(), deferred()];
+    autoRun.track('r-stop', stopped.promise);
+    autoRun.track('r-stop', late.promise);
+    autoRun.forget('r-stop');
+    late.reject(new Error('stopped meanwhile'));
+    await tick();
+    assert.deepEqual(await autoRun.awaitSettled('r-stop', { until, capMs: 5 }), { id: 'r-stop', settled: true });
+
+    const [ended, last] = [deferred(), deferred()];
+    autoRun.track('r-over', ended.promise);
+    autoRun.track('r-over', last.promise);
+    ended.resolve('ready');
+    await tick();
+    last.reject(new Error('refused'));
+    await tick();
+    assert.deepEqual(await autoRun.awaitSettled('r-over', { until, capMs: 5 }), { id: 'r-over', settled: true });
+  }
+});
+
 // Invariant: `until: 'started'` answers once the start is over, however long its auto-share takes; a restart
 // meanwhile is followed to its own start; a refused start answers too, and the cap holds.
 test('awaitSettled until started: before the auto-share ends, on to a newer start, on a refusal, at the cap', async () => {

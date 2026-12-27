@@ -373,6 +373,31 @@ test('a crash pauses the share, and Start resumes the same link', async (t) => {
   assert.deepEqual(squatter.seen, []);
 });
 
+// Invariant: a restart refused for a broken manifest leaves the start under way as it was: still waited for, still
+// aging from its own request.
+test('a refused restart does not end the wait for a start under way', { skip: FIXED_PORT_SKIP }, async (t) => {
+  const port = await nonEphemeralPort(t); // nothing else may listen on it before the gate opens
+  const { root, base } = await boot(t, { start: 'true' });
+  const marker = path.join(root, '.gate');
+  await setManifest(root, { start: fakeAppCmd('gated', marker), port });
+  assert.equal((await j(base, 'POST', '/api/apps/app/start')).status, 200);
+  await setManifest(root, '{');
+  const { startingForMs } = await getApp(base);
+  assert.equal((await restart(base)).status, 400);
+  const now = await getApp(base);
+  assert.equal(now.status, 'starting');
+  assert.ok(now.startingForMs >= startingForMs, `${now.startingForMs} after ${startingForMs}`);
+
+  const order = [];
+  const wait = j(base, 'GET', '/api/apps/app/settled?until=started').then(() => order.push('answered'));
+  await getApp(base); // a round trip: an answer at once would be in by now
+  order.push('ready');
+  await fs.writeFile(marker, 'go');
+  await wait;
+  assert.deepEqual(order, ['ready', 'answered']);
+  assert.equal((await getApp(base)).status, 'ready');
+});
+
 for (const [name, end] of Object.entries({
   Unshare: (base) => j(base, 'DELETE', '/api/apps/app/share'),
   Stop: (base) => j(base, 'POST', '/api/apps/app/stop'),

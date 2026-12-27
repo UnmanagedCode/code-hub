@@ -489,7 +489,8 @@ export async function list() {
     // Everything read off the live state is read here, before the first await:
     // the record can be replaced or dropped during any of those below.
     const { status, error = manifestError, down } = statusOf(base.id, rec);
-    const startingForMs = status === 'starting' ? Math.round(performance.now() - startRequestedAt.get(base.id)) : null;
+    const requestedAt = down ? lifecycles.get(base.id)?.requestedAt : startRequestedAt.get(base.id);
+    const startingForMs = status === 'starting' ? Math.round(performance.now() - requestedAt) : null;
     if (rec && status === 'stopped') {
       if (!rec.tunnel) {
         autoRun.forget(base.id);
@@ -594,15 +595,15 @@ async function findDiscovered(id) {
   return app;
 }
 
-// The start or restart in progress per app: id → { verb, stopped, hadShare }.
+// The start or restart in progress per app: id → { verb, stopped, hadShare, requestedAt }.
 // `stopped`: a stop() landed meanwhile, so it must not commit. `hadShare`: the
 // app was shared when it began, so no auto-share follows, whatever happens to
-// that share meanwhile. While one is held the record in the store, if any, is
+// that share meanwhile. `requestedAt`: performance.now() when it was asked for. While one is held the record in the store, if any, is
 // the old process's.
 const lifecycles = new Map();
-// id → performance.now() at the request of its latest start or restart. Outlives
-// the lifecycle, since the app reads `starting` until readiness settles; only
-// read while it does.
+// id → the `requestedAt` of the start its process came from. Outlives the
+// lifecycle, since the app reads `starting` until readiness settles; only read
+// while it does.
 const startRequestedAt = new Map();
 
 // Run `launch` as the one start or restart of `id`: claimed synchronously, so a
@@ -612,9 +613,8 @@ async function withLifecycle(id, verb) {
   if (busy) throw httpError(409, 'LIFECYCLE_BUSY', `'${id}' is already ${busy.verb} — wait for it to finish`);
   const rec = store.apps[id];
   if (rec?.tunnel && shareChildDead(rec.tunnel)) teardownShare(id, rec);
-  const op = { verb, stopped: false, hadShare: !!rec?.tunnel };
+  const op = { verb, stopped: false, hadShare: !!rec?.tunnel, requestedAt: performance.now() };
   lifecycles.set(id, op);
-  startRequestedAt.set(id, performance.now());
   const run = launch(id, op).finally(() => { lifecycles.delete(id); });
   autoRun.track(id, run); // a settle wait covers the gap before the new process
   try {
@@ -741,6 +741,7 @@ async function launch(id, op) {
   // readiness. Tracked in the same synchronous step that makes the record
   // visible, so no listing can show it `starting` with nothing to wait on.
   store.apps[id] = rec;
+  startRequestedAt.set(id, op.requestedAt);
   handOverShare(id, old, rec);
   trackTransition(id, rec, { settled: proc.settled, wantsAutoShare, readConfig });
   proc.settled.then(() => syncExposures())
