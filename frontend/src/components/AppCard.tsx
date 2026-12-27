@@ -53,7 +53,7 @@ function CardShell({ id, subcard, lifted, label, children }: { id: string; subca
       aria-label={label}
       role="article"
       data-card={id}
-      className={cn('gap-3 border-l-4 px-4 py-3', accentClass(id), subcard && 'bg-muted/40 shadow-none', lifted && 'z-10 scroll-my-1 shadow-lg ring-2 ring-ring')}
+      className={cn('gap-3 border-l-4 px-4 py-3', accentClass(id), subcard && 'bg-muted/40 shadow-none', lifted && 'z-10 scroll-my-1 bg-accent shadow-xl ring-3 ring-primary')}
     >
       {children}
     </Card>

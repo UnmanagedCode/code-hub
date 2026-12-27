@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { keyPlace, landings, MAX_SCROLL_SPEED, nearest, scrollSpeed, within } from './pinGrid';
+import { keyPlace, landings, leftToShow, MAX_SCROLL_SPEED, nearest, scrollSpeed, within } from './pinGrid';
 
 const grid = (columns: number) => ({ columns, columnStep: 100, rowGap: 10 });
 
@@ -51,6 +51,45 @@ it.each([800, 120])('scrollSpeed in a viewport %i tall', (height) => {
   expect(scrollSpeed(height - 20, height)).toBeGreaterThan(0);
   for (const y of [0, -500]) expect(scrollSpeed(y, height)).toBe(-MAX_SCROLL_SPEED);
   for (const y of [height, height + 500]) expect(scrollSpeed(y, height)).toBe(MAX_SCROLL_SPEED);
+});
+
+describe('leftToShow', () => {
+  // What is left once the page has scrolled `by` that way, for a card 'top' to 'bottom' with its grip 40 px under its top.
+  const after = (down: boolean, [top, bottom]: [number, number], by = 0) => {
+    const d = down ? -by : by;
+    return leftToShow(down, { top: top + d, bottom: bottom + d }, { top: top + 40 + d, bottom: top + 70 + d }, 400);
+  };
+
+  // Invariant: a card that sticks out on the side scrolled to needs just enough scrolling to show whole, and then no more.
+  it.each([[true, 350, 450], [true, 500, 600], [false, -50, 50], [false, -300, -200]] as const)('down %s, a card from %i to %i', (down, top, bottom) => {
+    const by = after(down, [top, bottom]);
+    const [t, b] = down ? [top - by, bottom - by] : [top + by, bottom + by];
+    expect(t).toBeGreaterThanOrEqual(0);
+    expect(b).toBeLessThanOrEqual(400);
+    expect(by).toBeLessThanOrEqual(down ? bottom - 400 + 10 : 10 - top);
+    expect(after(down, [top, bottom], by)).toBe(0);
+  });
+
+  // Invariant: a card in view needs none, whichever way.
+  it.each([true, false])('is 0 for a card in view (down %s)', (down) => {
+    expect(after(down, [100, 200])).toBe(0);
+  });
+
+  // Invariant: a card taller than the viewport comes to rest with its top and its grip in view, from either side.
+  it.each([[true, 300], [false, -500]] as const)('down %s, a card taller than the viewport', (down, top) => {
+    const by = after(down, [top, top + 900]);
+    const rest = down ? top - by : top + by;
+    expect(rest).toBeGreaterThanOrEqual(0);
+    expect(rest).toBeLessThan(20);
+  });
+
+  // Invariant: a grip further down than the viewport is tall wins over the card's top.
+  it('shows a grip far down a tall card', () => {
+    const by = leftToShow(true, { top: 300, bottom: 1200 }, { top: 900, bottom: 930 }, 400);
+    expect(930 - by).toBeLessThanOrEqual(400);
+    expect(900 - by).toBeGreaterThanOrEqual(0);
+    expect(leftToShow(false, { top: 300 - by, bottom: 1200 - by }, { top: 900 - by, bottom: 930 - by }, 400)).toBe(0);
+  });
 });
 
 // Invariant: Left and Right follow reading order. Up and Down keep the column, take the last place in a row too short

@@ -55,10 +55,29 @@ export function scrollSpeed(y: number, height: number): number {
   return 0;
 }
 
+/** A vertical stretch of the viewport. */
+export interface Span {
+  top: number;
+  bottom: number;
+}
+
+const SHOW_MARGIN = 8;
+
+/**
+ * How far the page still has to scroll, down or up, before the whole card shows with a little room beside it. For a card
+ * taller than the viewport: until its top shows, and its grip with it.
+ */
+export function leftToShow(down: boolean, card: Span, grip: Span, height: number): number {
+  const hidden = (s: Span) => (down ? s.bottom + SHOW_MARGIN - height : SHOW_MARGIN - s.top);
+  // What may scroll before the card's top, or its grip, leaves the viewport on the other side.
+  const room = down ? card.top - SHOW_MARGIN : height - grip.bottom - SHOW_MARGIN;
+  return Math.max(Math.min(hidden(card), room), hidden(grip), 0);
+}
+
 /**
  * The place an arrow key takes the card to from place `at` of `count`, with `lead` cards before the first pin; `at`
  * when there is nowhere to go, null for any other key. Up and Down keep the column, or take the nearest place in a row
- * that lacks it.
+ * that has none in it.
  */
 export function keyPlace(key: string, at: number, count: number, lead: number, columns: number): number | null {
   const last = count - 1;

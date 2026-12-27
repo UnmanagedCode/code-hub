@@ -17,18 +17,25 @@ export function PinControls({ app }: { app: App }) {
   const pinned = hub.pinOrder.includes(app.id);
   const busy = !!hub.busy[app.id];
   const saving = hub.pinMove?.phase === 'saving';
+  const moving = hub.pinMove?.id === app.id && !saving;
   const label = cardLabel(app);
   return (
-    <div className="ml-auto flex gap-2" role="group" aria-label="Pinning">
+    <div className="ml-auto flex gap-6" role="group" aria-label="Pinning">
       {pinned && (
         // The card grid handles its events (lib/usePinDrag.ts).
         <Button
-          variant="ghost"
+          variant={moving ? 'default' : 'ghost'}
           size="icon-sm"
-          className={cn(OFF, 'touch-none cursor-grab scroll-my-1 aria-disabled:cursor-default')} // room for the focus ring at the edge scrolled to
+          className={cn(
+            OFF,
+            'touch-none cursor-grab aria-disabled:cursor-default',
+            'scroll-my-1', // room for the focus ring at the edge scrolled to
+            // A larger target, mostly towards the pin: a grab that just misses must not unpin the card.
+            "relative before:absolute before:-inset-y-1 before:-right-3 before:-left-1 before:content-['']",
+          )}
           data-pin-grip={app.id}
           aria-label={`Move ${label}`}
-          aria-pressed={hub.pinMove?.id === app.id && !saving}
+          aria-pressed={moving}
           aria-disabled={busy || saving || hub.pinOrder.length < 2}
           title="Drag to move. Or press Space, use the arrow keys, and press Space again; Escape cancels."
         >

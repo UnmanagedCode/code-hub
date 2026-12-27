@@ -14,7 +14,8 @@ export function App() {
   const [sort, setSort] = useState<SortKey>('edited');
   return (
     <HubProvider>
-      <main className="mx-auto flex min-h-full max-w-[var(--cc-session-width,42rem)] flex-col gap-3 p-3 sm:p-4">
+      {/* While a pinned card is moved, scroll anchoring would shift the page at every reorder. */}
+      <main className="has-[[data-moving]]:[overflow-anchor:none] mx-auto flex min-h-full max-w-[var(--cc-session-width,42rem)] flex-col gap-3 p-3 sm:p-4">
         <Header />
         <Toolbar sort={sort} onSort={setSort} />
         <div className="flex-1">

@@ -43,10 +43,10 @@ export function AppList({ sort }: { sort: SortKey }) {
       <div
         ref={ref}
         {...handlers}
+        // The page turns scroll anchoring off by this (App.tsx).
+        data-moving={move ? '' : undefined}
         className={cn(
-          'grid grid-cols-[repeat(auto-fill,minmax(min(22rem,100%),1fr))] items-start gap-3 [&>*]:min-w-0',
-          // Scroll anchoring would shift the page at every reorder.
-          move && '[overflow-anchor:none]',
+          'grid grid-cols-[repeat(auto-fill,minmax(min(22rem,100%),1fr))] content-start items-start gap-3 [&>*]:min-w-0',
           // The grid has the pointer's capture, so its cursor shows.
           move?.phase === 'drag' && 'cursor-grabbing',
         )}
