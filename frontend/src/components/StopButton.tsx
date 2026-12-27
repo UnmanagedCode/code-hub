@@ -6,8 +6,8 @@ import { useHub } from '@/hub';
 import { cardLabel, stopWarning } from '@/lib/appView';
 import type { App } from '@/lib/types';
 
-/** A card's Stop. An unshared app stops at once; a shared one asks first, naming the link that will stop working. */
-export function StopButton({ app, disabled }: { app: App; disabled: boolean }) {
+/** Stop. An unshared app stops at once; a shared one asks first, naming the link that will stop working. */
+export function StopButton({ app, disabled, className }: { app: App; disabled: boolean; className?: string }) {
   const hub = useHub();
   const [asking, setAsking] = useState(false);
   const warning = stopWarning(app);
@@ -15,7 +15,7 @@ export function StopButton({ app, disabled }: { app: App; disabled: boolean }) {
   if (asking && !warning) setAsking(false);
   return (
     <>
-      <Button size="sm" variant="destructive" disabled={disabled} onClick={() => (warning ? setAsking(true) : void hub.stop(app.id))}>
+      <Button size="sm" variant="destructive" className={className} disabled={disabled} onClick={() => (warning ? setAsking(true) : void hub.stop(app.id))}>
         {hub.busy[app.id] === 'stop' && <LoaderCircleIcon className="animate-spin" aria-hidden />}
         Stop
       </Button>

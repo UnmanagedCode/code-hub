@@ -67,6 +67,32 @@ code-hub is a single-page, phone-first UI. Embedded in code-conductor it uses co
   - **Masking**: while a live share still uses the default password, the share panel shows `••••••••` in the `pass` row (a fixed width, not the real length) and its **Copy** still copies the real password. In **Edit**, the password field starts empty with a `•••••••• (default — type to replace)` placeholder; blank on Save keeps it. Generated passwords, and any password you change on a live share, show in plain text. The mask is a shoulder-surfing measure, not a boundary: while the share is live, the browser still receives its real password (`GET /api/apps`'s `tunnel.password`), which is what Copy copies.
 - **Always on** — when code-hub runs embedded inside code-conductor as a plugin, the main `code-conductor` checkout (never its worktrees) shows an "always on" badge with only the **Share** and **Settings** controls — Start/Stop/Restart are hidden since the host conductor is already running and code-hub doesn't own its lifecycle. Its Settings can tick auto-share, which shares it when code-hub boots (see Settings → Auto-share). Its card is always the first card in the list, whatever the sort; its worktrees still nest under it. Standalone (no conductor), this never appears — `code-conductor` behaves like any other app.
 
+## Direct links
+
+`<code-hub address>/?open=<app id>&route=<route path>` opens one route of an app, and starts the app first when it isn't running. It can be bookmarked. Without `route` it is the app's first route.
+
+- **The app runs**: the page goes straight on to it.
+- **It doesn't**: the page starts it once, counts the seconds, and goes on when it is ready. The tab can be closed meanwhile, and Back from the app doesn't return to this page. **Stop** ends the start.
+- **A start that is already under way**, here or elsewhere, is followed; no second one is sent.
+- **Slow**: the reason, **Open anyway** and **Stop**. It still goes on by itself once the app is ready.
+- **It did not start**: the reason, the log with **Copy log** when the app left one, and **Try again**.
+- **It was stopped before it was ready**: the page says so and offers **Start**. It never starts an app again by itself.
+- **The app can't be started** (source removed, broken manifest), **isn't known**, or **has no such route**: the page says so, with links to the routes there are. **All apps** leads to the list.
+- **code-hub can't be reached**: the page keeps trying.
+
+**One tap on Start is needed** where code-hub can't tell that you opened the link yourself:
+
+- a link on another website, or on another port of the same machine
+- a link inside code-conductor's own view (`#plugin/code-hub/?open=…`)
+- a plain-http address other than `localhost`, where browsers don't say where a link came from
+- a reload, Back, or a tab the browser restored
+
+A link opened from another program, such as a mail client, counts as your own. A link opened in a background tab starts the app once you look at the tab.
+
+**Inside code-conductor's view** the page doesn't turn into the app: it shows **Open**, which opens a new tab.
+
+**From another device**, the page goes on only when one of the app's addresses has the same host name as the page. Otherwise it says that this device may not reach the app, with **Open** and, when the app is shared, the share's link for that route.
+
 ## Narrow screens
 
 Cards never scroll sideways: an item sits beside its neighbour when both fit whole, else it takes its own line, and a name longer than that line wraps inside its box. App, branch, route and worktree names are never cut, except in the share panel's closed **route** picker, which cuts a route name that doesn't fit with "…" (the open picker lists it).

@@ -4,13 +4,13 @@ import { ExternalLink } from '@/components/ExternalLink';
 import { Button } from '@/components/ui/button';
 import { useHub } from '@/hub';
 import { useHold } from '@/lib/hold';
-import { mainAction } from '@/lib/mainAction';
+import type { MainAction } from '@/lib/mainAction';
 import type { App } from '@/lib/types';
+import { cn } from '@/lib/utils';
 
-/** An app's main button: Start, a spinner, Open. It keeps its size, and the keyboard focus, as it changes. */
-export function MainButton({ app }: { app: App }) {
+/** An app's main button: Start, a spinner, Open. It keeps its size, and the keyboard focus, as it changes. `label` replaces the words Start and Open. */
+export function MainButton({ app, action, label, className }: { app: App; action: MainAction; label?: string; className?: string }) {
   const hub = useHub();
-  const action = mainAction(app, hub.busy[app.id]);
   const tooSoon = useHold(action.kind);
 
   // Open is a link and the rest a button, so the element is replaced: the new one takes the old one's focus.
@@ -24,7 +24,7 @@ export function MainButton({ app }: { app: App }) {
 
   if (action.kind === 'open') {
     return (
-      <Button asChild variant="outline" size="sm" className="w-22">
+      <Button asChild variant="outline" size="sm" className={cn('w-22', className)}>
         <ExternalLink
           ref={handOver}
           url={action.url}
@@ -32,7 +32,7 @@ export function MainButton({ app }: { app: App }) {
           aria-label={action.route === null ? undefined : `Open ${action.route}`}
           onClick={(e) => { if (tooSoon(e)) e.preventDefault(); }}
         >
-          Open
+          {label ?? 'Open'}
           <ExternalLinkIcon aria-hidden />
         </ExternalLink>
       </Button>
@@ -44,14 +44,14 @@ export function MainButton({ app }: { app: App }) {
       ref={handOver}
       size="sm"
       variant={action.kind === 'start' ? 'default' : 'outline'}
-      className="w-22 aria-disabled:cursor-default"
+      className={cn('w-22 aria-disabled:cursor-default', className)}
       // Not `disabled` while waiting: that would drop the focus.
       disabled={action.kind === 'none' || (action.kind === 'start' && action.disabled)}
       aria-disabled={waiting || undefined}
       aria-label={waiting ? 'Starting' : undefined}
       onClick={(e) => { if (action.kind === 'start' && !tooSoon(e)) void hub.start(app.id); }}
     >
-      {waiting ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : action.kind === 'start' ? 'Start' : 'Open'}
+      {waiting ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : label ?? (action.kind === 'start' ? 'Start' : 'Open')}
     </Button>
   );
 }

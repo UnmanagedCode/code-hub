@@ -382,11 +382,16 @@ Owned by `src/webui.js`; mounted after `/api` (so the API answers first).
   | `base-uri 'none'`, `form-action 'none'` | No `<base>`; no form ever submits natively (the Edit form's submit is handled in script) |
   | `frame-ancestors 'self'` | Framed only by code-conductor's page (same origin) |
 
+- **Direct link**: `GET /?open=<app id>&route=<path>`, both URL-encoded. `route` is optional: it must equal a declared `routes[].path`, and defaults to the first route. The UI reads both; the server only looks at whether `open` is there.
+  - The answer is `index.html` with `Cache-Control: no-store` and no validator, so it is never a `304`.
+  - It carries `<meta name="code-hub-auto-start" content="yes">` only when the request says `Sec-Fetch-Dest: document` and `Sec-Fetch-Site: none` or `same-origin` (`mayStartByItself` in `src/requestOrigin.js`): a typed address, a bookmark, a link another program opened, or a link on a page of this origin. A link on another website or port, any frame, and a browser that sends no such headers (plain http to anything but loopback) get the page without it.
+  - No `GET` starts an app. The page asks with `POST …/start`, by itself only when it has the meta tag; see `docs/features.md` → Direct links.
+
 - **Static paths** (from `frontend/dist`, `Cache-Control: no-cache`; Vite hashes the bundle names):
 
   | Path | Content-Type |
   |---|---|
-  | `/`, `/index.html` | `text/html` |
+  | `/` (without `open`), `/index.html` | `text/html` |
   | `/assets/index-<hash>.js` | `application/javascript` |
   | `/assets/index-<hash>.css` | `text/css` |
   | `/theme-init.js` | `application/javascript` |

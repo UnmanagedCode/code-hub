@@ -81,8 +81,9 @@ const json = (method: string, body?: unknown): RequestInit =>
   body === undefined ? { method } : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
 const appPath = (id: string, suffix: string) => `api/apps/${encodeURIComponent(id)}/${suffix}`;
 
-export function HubProvider({ children }: { children: ReactNode }) {
-  const feed = useApps();
+/** `watched`: the app the page is about, when it shows only one (`useApps`). */
+export function HubProvider({ watched = null, children }: { watched?: string | null; children: ReactNode }) {
+  const feed = useApps(watched);
   const { data, refresh } = feed;
   const [share, setShare] = useState<Record<string, ShareState>>({});
   const [credEdit, setCredEdit] = useState<Record<string, CredDraft>>({});

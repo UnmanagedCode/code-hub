@@ -1,4 +1,5 @@
-// Which browser requests may change something, from the headers a page cannot set.
+// Which browser requests may change something, or start an app without a tap, from
+// the headers a page cannot set.
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -22,4 +23,15 @@ function originMatchesHost({ origin, host }) {
 export function refuseForeignWrites(req, res, next) {
   if (SAFE_METHODS.has(req.method) || originMatchesHost(req.headers)) return next();
   res.status(403).json({ error: 'refused: this request comes from another website (its Origin does not match Host)' });
+}
+
+// Whether the page this request loads may start an app without a tap: a top-level
+// load the owner made (typed, a bookmark) or that came from this origin. Another
+// website's link says cross-site or same-site, a frame says iframe, and a browser
+// that sends neither header (plain http to a name or address, or an old one) is
+// not trusted. A frame is never enough: another website can make code-conductor
+// load one.
+export function mayStartByItself(headers) {
+  const site = headers['sec-fetch-site'];
+  return headers['sec-fetch-dest'] === 'document' && (site === 'none' || site === 'same-origin');
 }

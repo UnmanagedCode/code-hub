@@ -11,7 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { createServer } from '../server.js';
 import { CSP, securityHeaders, terminalHandlers } from '../src/webui.js';
-import { fakeCloudflaredBin, fakeTailscaleBin, mkRoot, rmRoot } from './helpers.mjs';
+import * as appManager from '../src/appManager.js';
+import { fakeAppCmd, fakeCloudflaredBin, fakeTailscaleBin, mkProject, mkRoot, rmRoot } from './helpers.mjs';
 
 process.env.CODEHUB_CLOUDFLARED_BIN = fakeCloudflaredBin;
 process.env.CODEHUB_TAILSCALE_BIN = fakeTailscaleBin;
@@ -53,9 +54,9 @@ async function serve(t, distDir) {
 }
 
 // A GET with the path sent byte-for-byte (fetch would normalise a malformed escape).
-function rawGet(base, rawPath) {
+function rawGet(base, rawPath, headers = {}) {
   return new Promise((resolve, reject) => {
-    http.get(`${base}${rawPath}`, (res) => {
+    http.get(`${base}${rawPath}`, { headers }, (res) => {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', (c) => { body += c; });
@@ -86,6 +87,63 @@ test('/ serves the built index.html with the CSP, nosniff and no-cache', async (
     assertHeaders(r, p);
     assert.equal(await r.text(), INDEX, p);
   }
+});
+
+const LINK = '/?open=app%3Akey&route=%2Fedit%3Fa%3D1';
+const META = '<meta name="code-hub-auto-start" content="yes">';
+
+// Invariant: only a top-level load made by the owner or from this origin tells the page it may start an app; a link
+// from another website or port, any frame, and a browser that sends no such headers don't.
+test('a direct link says "may start" only for a trusted top-level load', async (t) => {
+  const base = await serve(t, await writeDist(await tmpDir(t)));
+  const from = (site, dest) => ({ 'sec-fetch-site': site, 'sec-fetch-dest': dest });
+  const trusted = [from('none', 'document'), from('same-origin', 'document')];
+  const others = [
+    from('cross-site', 'document'), from('same-site', 'document'),
+    from('none', 'iframe'), from('same-origin', 'iframe'), from('cross-site', 'iframe'), from('same-origin', 'empty'),
+    { 'sec-fetch-site': 'none' }, { 'sec-fetch-dest': 'document' }, {},
+  ];
+  for (const headers of [...trusted, ...others]) {
+    const label = JSON.stringify(headers);
+    const r = await rawGet(base, LINK, headers);
+    assert.equal(r.status, 200, label);
+    assert.match(r.type, /^text\/html/, label);
+    assertHeaders(r, label);
+    assert.equal(r.body, trusted.includes(headers) ? INDEX.replace('</head>', `${META}</head>`) : INDEX, label);
+  }
+});
+
+// Invariant: the answer to one direct-link load is never reused for another: no cache, no validator, no 304.
+test('a direct link is never cached', async (t) => {
+  const base = await serve(t, await writeDist(await tmpDir(t)));
+  const plain = await rawGet(base, '/');
+  for (const headers of [{}, { 'if-none-match': plain.headers.etag }, { 'if-none-match': '*' }, { 'if-modified-since': new Date(Date.now() + 1000).toUTCString() }]) {
+    const r = await rawGet(base, LINK, headers);
+    assert.equal(r.status, 200, JSON.stringify(headers));
+    assert.equal(r.headers['cache-control'], 'no-store');
+    assert.equal(r.headers.etag, undefined);
+    assert.equal(r.headers['last-modified'], undefined);
+  }
+});
+
+// Invariant: without `open` the page never says "may start", whoever asks.
+test('/ without open is the built file, from a trusted load too', async (t) => {
+  const base = await serve(t, await writeDist(await tmpDir(t)));
+  for (const p of ['/', '/?opened=x', '/index.html?open=x']) {
+    assert.equal((await rawGet(base, p, { 'sec-fetch-site': 'none', 'sec-fetch-dest': 'document' })).body, INDEX, p);
+  }
+});
+
+// Invariant: loading a direct link starts nothing on the server.
+test('no GET of a direct link starts the app', async (t) => {
+  const root = await mkRoot();
+  t.after(() => rmRoot(root));
+  await mkProject(root, 'app', { start: fakeAppCmd() });
+  await appManager.init();
+  const base = await listen(t, createServer({ distDir: await writeDist(await tmpDir(t)) }));
+  await rawGet(base, '/?open=app', { 'sec-fetch-site': 'none', 'sec-fetch-dest': 'document' });
+  const { apps } = await (await fetch(`${base}/api/apps`)).json();
+  assert.equal(apps.find((a) => a.id === 'app').status, 'stopped');
 });
 
 // Invariant: every built file is served with its own type (the PWA manifest and icon included).
@@ -182,7 +240,7 @@ test('unbuilt: UI paths are a text/plain 503 with the headers, the API stays up,
   const dist = path.join(await tmpDir(t), 'dist');
   const base = await serve(t, dist);
   assert.ok(logged.mock.calls.some((c) => String(c.arguments[0]).includes(path.join(dist, 'index.html'))), 'logged the missing index.html');
-  for (const p of ['/', '/index.html', '/assets/x.js', '/pluginBridge.js']) {
+  for (const p of ['/', '/?open=app', '/index.html', '/assets/x.js', '/pluginBridge.js']) {
     const r = await fetch(base + p);
     assert.equal(r.status, 503, p);
     assert.match(r.headers.get('content-type'), /^text\/plain/, p);

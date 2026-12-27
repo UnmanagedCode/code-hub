@@ -900,7 +900,7 @@ describe('transitions and automation', () => {
 
   // Invariant: a starting card counts the seconds from the age the server gives.
   it('a starting card shows how long ago the start was asked for', async () => {
-    stubFetch({ 'GET api/apps': listing([app({ id: 'web', status: 'starting', startingForMs: 4200 })]) });
+    stubFetch({ 'GET api/apps': listing([app({ id: 'web', status: 'starting', startingForMs: 4000 })]) });
     render(<App />);
     expect(within(await screen.findByRole('article', { name: 'web' })).getByText('starting, 4 s')).toBeTruthy();
   });
