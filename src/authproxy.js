@@ -85,6 +85,12 @@ function rawHeaderLines(rawHeaders) {
   return out;
 }
 
+// The proxy relays no trailers, and Node's `http.request`/`writeHead` throw on a
+// `Trailer` header whose message is not chunked.
+function withoutTrailer({ trailer, ...headers }) {
+  return headers;
+}
+
 // Splits every `__hubauth` param out of a raw request-target. Returns
 // { url, token }: `url` without those params (other params, path and fragment
 // byte-for-byte; a `?` the removal empties is dropped) and `token` = the first
@@ -154,8 +160,8 @@ export async function startAuthProxy(targetPort, { username = 'hub', password = 
   const handler = (req, res) => {
     const forward = () => {
       const up = http.request(
-        { host: '127.0.0.1', port: targetPort, method: req.method, path: req.url, headers: req.headers },
-        (upRes) => { res.writeHead(upRes.statusCode || 502, upRes.headers); upRes.pipe(res); },
+        { host: '127.0.0.1', port: targetPort, method: req.method, path: req.url, headers: withoutTrailer(req.headers) },
+        (upRes) => { res.writeHead(upRes.statusCode || 502, withoutTrailer(upRes.headers)); upRes.pipe(res); },
       );
       up.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); });
       req.pipe(up);
@@ -163,7 +169,9 @@ export async function startAuthProxy(targetPort, { username = 'hub', password = 
 
     if (!currentAuth) { forward(); return; }
 
-    const reqUrl = new URL(req.url, 'http://placeholder'); // req.url is relative; base is discarded
+    // Any target parses as a path under a fixed host; `new URL(req.url, base)`
+    // throws on some (`//`) and reads `//host/p` as another host.
+    const reqUrl = new URL(`http://placeholder/${req.url.replace(/^[/\\]+/, '')}`);
     const providedToken = reqUrl.searchParams.get('__hubauth');
 
     // Token beats an existing cookie on purpose: it's how the first,
@@ -179,7 +187,9 @@ export async function startAuthProxy(targetPort, { username = 'hub', password = 
       const cookie = `${COOKIE_NAME}=${cookieSecret}; Path=/; HttpOnly; SameSite=Lax${secureCookie ? '; Secure' : ''}`;
       res.writeHead(302, {
         'Set-Cookie': cookie,
-        Location: reqUrl.pathname + reqUrl.search,
+        // One leading slash: removing dot segments can leave `//host`, which a
+        // browser follows off the share.
+        Location: reqUrl.pathname.replace(/^\/+/, '/') + reqUrl.search,
       });
       res.end();
       return;
