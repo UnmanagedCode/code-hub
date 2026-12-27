@@ -1,82 +1,26 @@
 import { expect, test } from 'vitest';
 import {
-  resolveOpenUrl, resolveQrSvg, mergeSharePatch, resolveFixedPortNotice, resolveCredNote,
+  mergeSharePatch, pickLink, resolveFixedPortNotice, resolveCredNote,
   PASSWORD_MASK, credRowValues, pruneDrafts, credDraftFor, credPasswordPlaceholder, credPatchBody, credFieldsShown,
   resolveTlsReshareNote, sharePanelView, shareModes, shareChooserModes, tlsChanging, qrImageSrc, resolveLanReachNotice, qrUseful,
 } from './shareState';
 import type { App, FunnelPort, RelayInfo, ShareState, Tunnel } from './types';
-import { app } from '@/test/fixtures';
+import { app, link } from '@/test/fixtures';
 
 // These cover the client behaviors the server tests can't: how the share panel
-// resolves the Open link and QR between the in-memory share response (`s`, the
-// UI's share state, wiped on a full UI refresh) and the persisted tunnelInfo
-// (app.tunnel from list(), which carries authUrl + qrSvg). The panel reads
-// `s` and `shared = app.tunnel || s`, then calls these.
+// chooses between the in-memory share response (`s`, the UI's share state,
+// wiped on a full UI refresh) and the persisted tunnelInfo (app.tunnel from
+// list()), and which route's link it shows.
 
-test('resolveOpenUrl: s.authUrl shadows shared.authUrl shadows shared.url', () => {
-  const shared = { url: 'https://h/', authUrl: 'https://h/?__hubauth=SHARED' };
-  // s wins.
-  expect(resolveOpenUrl({ authUrl: 'https://h/?__hubauth=S' }, shared)).toBe('https://h/?__hubauth=S');
-  // s absent of authUrl → shared.authUrl (cold load after a UI refresh: s wiped).
-  expect(resolveOpenUrl({}, shared)).toBe('https://h/?__hubauth=SHARED');
-  expect(resolveOpenUrl(null, shared)).toBe('https://h/?__hubauth=SHARED');
-});
-
-test('resolveOpenUrl: cold load with s absent falls through to shared.*', () => {
-  const shared = { url: 'https://h/', authUrl: 'https://h/?__hubauth=T' };
-  expect(resolveOpenUrl(undefined, shared)).toBe('https://h/?__hubauth=T');
-  // No magic-link anywhere (no-auth share) → plain url.
-  const noAuth = { url: 'https://h/' };
-  expect(resolveOpenUrl(undefined, noAuth)).toBe('https://h/');
-  expect(resolveOpenUrl(null, noAuth)).toBe('https://h/');
-  // Nothing to draw from.
-  expect(resolveOpenUrl(undefined, null)).toBe(null);
-});
-
-test('resolveQrSvg: s.qrSvg shadows shared.qrSvg; falls through on cold load', () => {
-  const shared = { qrSvg: '<svg>shared</svg>' };
-  expect(resolveQrSvg({ qrSvg: '<svg>s</svg>' }, shared)).toBe('<svg>s</svg>');
-  expect(resolveQrSvg({}, shared)).toBe('<svg>shared</svg>');
-  expect(resolveQrSvg(null, shared)).toBe('<svg>shared</svg>');
-  expect(resolveQrSvg(null, {})).toBe(null);
-});
-
-test('mergeSharePatch: overwrites s.qrSvg/creds so the stale shadow no longer wins', () => {
-  const cur = { qrSvg: '<svg>old</svg>', username: 'hub', password: 'old', authUrl: 'https://h/?__hubauth=T' };
-  mergeSharePatch(cur, { qrSvg: '<svg>new</svg>', username: 'alice', password: 'newpass' });
-  expect(cur.qrSvg).toBe('<svg>new</svg>');
-  expect(cur.username).toBe('alice');
-  expect(cur.password).toBe('newpass');
-  // A credentials PATCH does not touch authUrl.
-  expect(cur.authUrl).toBe('https://h/?__hubauth=T');
-});
-
-test('mergeSharePatch: auth-off toggle clears s.authUrl so Open falls back to the clean url', () => {
-  // The auth-off PATCH response is { id, auth:false, qrSvg } — no authUrl.
-  const cur = { authUrl: 'https://h/?__hubauth=STALE', qrSvg: '<svg>cred</svg>' };
-  const shared = { url: 'https://h/' }; // ungated tunnelInfo: no authUrl
-  mergeSharePatch(cur, { auth: false, qrSvg: '<svg>plain</svg>' });
-  expect(cur.authUrl, 'stale magic-link cleared').toBe(undefined);
-  expect(cur.qrSvg).toBe('<svg>plain</svg>');
-  // Now resolveOpenUrl falls past the wiped s.authUrl to the clean shared.url.
-  expect(resolveOpenUrl(cur, shared)).toBe('https://h/');
-});
-
-test('mergeSharePatch: a from-the-start auth:false share is unaffected (no s.authUrl to clear)', () => {
-  // Such a share's state.share never had authUrl; the auth-on PATCH restores it.
-  const cur = { qrSvg: '<svg>plain</svg>' }; // no authUrl key at all
-  mergeSharePatch(cur, { auth: true, qrSvg: '<svg>cred</svg>' });
-  expect(cur.qrSvg).toBe('<svg>cred</svg>');
-  expect(!('authUrl' in cur), 'auth:true PATCH does not synthesize an authUrl').toBeTruthy();
+test('mergeSharePatch: folds the edited login into the share state', () => {
+  const cur = { username: 'hub', password: 'old', passwordIsDefault: true };
+  mergeSharePatch(cur, { username: 'alice', password: 'newpass', passwordIsDefault: false });
+  expect(cur).toStrictEqual({ username: 'alice', password: 'newpass', passwordIsDefault: false });
 });
 
 test('mergeSharePatch: no-op when no share state is on screen', () => {
-  expect(() => mergeSharePatch(null, { auth: false, qrSvg: '<svg/>' })).not.toThrow();
+  expect(() => mergeSharePatch(null, { auth: false })).not.toThrow();
   expect(() => mergeSharePatch(undefined, { auth: false })).not.toThrow();
-  const cur = { qrSvg: '<svg/>' };
-  mergeSharePatch(cur, { auth: true }); // auth:true is not the clear trigger
-  expect(cur.qrSvg).toBe('<svg/>');
-  expect(!('authUrl' in cur)).toBeTruthy();
 });
 
 // --- Fixed-port fallback notice ---
@@ -232,13 +176,13 @@ test('mergeSharePatch carries passwordIsDefault', () => {
   mergeSharePatch(cur, { password: 'edited', passwordIsDefault: false });
   expect(cur.passwordIsDefault).toBe(false);
   const cur2 = { passwordIsDefault: true };
-  mergeSharePatch(cur2, { qrSvg: '<svg/>' }); // absent → untouched
+  mergeSharePatch(cur2, { auth: true }); // absent → untouched
   expect(cur2.passwordIsDefault).toBe(true);
 });
 
 // --- sharePanelView: what the panel shows, in the precedence the panel renders ---
 
-const LIVE: Tunnel = { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'pw', authUrl: 'https://x.trycloudflare.com/?__hubauth=T', qrSvg: '<svg>live</svg>' };
+const LIVE: Tunnel = { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'pw', links: [link('https://x.trycloudflare.com', { openUrl: 'https://x.trycloudflare.com/?__hubauth=T', qrSvg: '<svg>live</svg>' })] };
 const appWith = (tunnel: Tunnel | null, port?: number, auto: Pick<App, 'autoShareStatus' | 'autoShareError'> = { autoShareStatus: null, autoShareError: null }) =>
   ({ tunnel, port, ...auto });
 
@@ -265,26 +209,33 @@ test('sharePanelView: autoPending and autoFailed precedence', () => {
   expect(sharePanelView({ choosing: true }, appWith(null, undefined, pending), false, 'container')).toStrictEqual({ view: 'choosing', funnel: false });
 });
 
-// Invariant: the share response alone (no app.tunnel yet) is enough to show the live share, and its
-// one-time authUrl/qrSvg win over the listing's.
-test('sharePanelView: the share response stands in for app.tunnel, and its authUrl/qrSvg win', () => {
-  const s: ShareState = { ...LIVE, authUrl: 'https://x.trycloudflare.com/?__hubauth=S', qrSvg: '<svg>s</svg>' };
-  const v = sharePanelView(s, appWith(null), false, 'container');
+// Invariant: the share response supplies the links until the listing has the share; from then on the listing's win.
+test('sharePanelView: links come from the reply before the listing has the share, then from the listing', () => {
+  const reply: ShareState = { ...LIVE, links: [link('https://x.trycloudflare.com', { openUrl: 'https://x.trycloudflare.com/?__hubauth=S', qrSvg: '<svg>s</svg>' })] };
+  const v = sharePanelView(reply, appWith(null), false, 'container');
   if (v.view !== 'active') throw new Error(v.view);
-  expect(v.shared).toBe(s);
-  expect(v.openUrl).toBe('https://x.trycloudflare.com/?__hubauth=S');
-  expect(v.qrSvg).toBe('<svg>s</svg>');
-  const over = sharePanelView(s, appWith(LIVE), false, 'container');
+  expect(v.links.map((l) => [l.openUrl, l.qrSvg])).toStrictEqual([['https://x.trycloudflare.com/?__hubauth=S', '<svg>s</svg>']]);
+  const over = sharePanelView(reply, appWith(LIVE), false, 'container');
   if (over.view !== 'active') throw new Error(over.view);
-  expect(over.shared).toBe(LIVE);
-  expect(over.openUrl).toBe('https://x.trycloudflare.com/?__hubauth=S');
-  expect(over.credNote).toBe('via public tunnel');
+  expect(over.links.map((l) => [l.openUrl, l.qrSvg])).toStrictEqual([['https://x.trycloudflare.com/?__hubauth=T', '<svg>live</svg>']]);
+});
+
+// Invariant: the chosen route's link is picked, and the first one when nothing is chosen or the chosen route is gone.
+test('pickLink: the chosen link, else the first', () => {
+  const v = sharePanelView(undefined, appWith({ ...LIVE, links: [
+    link('https://h', { name: 'Main', path: '/' }), link('https://h/edit', { name: 'Editor', path: '/edit' }),
+  ] }), false, 'container');
+  if (v.view !== 'active') throw new Error(v.view);
+  const [main, editor] = v.links;
+  expect(pickLink(v.links, editor.key)).toBe(editor);
+  expect(pickLink(v.links, undefined)).toBe(main);
+  expect(pickLink(v.links, 'gone')).toBe(main);
 });
 
 // Invariant: Edit is offered on every LAN share (it is the only way back to auth on), and elsewhere only
 // with creds; the creds area shows while editing, or when the share has creds to show.
 test('sharePanelView: canEdit for LAN even with auth off; showCreds follows creds or an open form', () => {
-  const lanOff: Tunnel = { kind: 'lan', url: 'http://192.0.2.1:5001', auth: false, username: 'hub', password: 'pw' };
+  const lanOff: Tunnel = { kind: 'lan', url: 'http://192.0.2.1:5001', auth: false, username: 'hub', password: 'pw', links: [] };
   const off = sharePanelView(undefined, appWith(lanOff), false, 'container');
   if (off.view !== 'active') throw new Error(off.view);
   expect(off.canEdit).toBe(true);
@@ -303,18 +254,17 @@ test('sharePanelView: canEdit for LAN even with auth off; showCreds follows cred
   expect(noCreds.showCreds).toBe(false);
 });
 
-// Invariant: the further LAN URLs are the ones past the first; the fixed-port notice reads the app's port.
+// Invariant: a link's further addresses are the ones past the first; the fixed-port notice reads the app's port.
 test('sharePanelView: extraUrls and the fixed-port notice', () => {
-  const lan: Tunnel = { kind: 'lan', url: 'https://192.0.2.1:5001', urls: ['https://192.0.2.1:5001', 'https://198.51.100.2:5001'], auth: true, fixedPortFallback: true, fixedPortHolder: 'other', proxyPort: 5001 };
+  const urls = ['https://192.0.2.1:5001/app/', 'https://198.51.100.2:5001/app/'];
+  const lan: Tunnel = { kind: 'lan', url: 'https://192.0.2.1:5001', auth: true, fixedPortFallback: true, fixedPortHolder: 'other', proxyPort: 5001, links: [link(urls[0], { urls })] };
   const v = sharePanelView(undefined, appWith(lan, 3000), false, 'container');
   if (v.view !== 'active') throw new Error(v.view);
   expect(v.kind).toBe('lan');
-  expect(v.extraUrls).toStrictEqual(['https://198.51.100.2:5001']);
+  expect(v.links[0].url).toBe(urls[0]);
+  expect(v.links[0].extraUrls).toStrictEqual([urls[1]]);
   expect(v.fixedPortNotice?.level).toBe('note');
   expect(v.fixedPortNotice?.text).toMatch(/3000/);
-  const single = sharePanelView(undefined, appWith({ ...lan, urls: [lan.url] }), false, 'container');
-  if (single.view !== 'active') throw new Error(single.view);
-  expect(single.extraUrls).toStrictEqual([]);
 });
 
 // Invariant: LAN is always pickable; cloudflared and tailscale say why when they aren't.
@@ -353,7 +303,7 @@ test('qrImageSrc: an SVG becomes a data: URL; anything else is null', () => {
 // --- LAN reach from a container: the host relay and the container-internal flag ---
 
 const relay = (over: Partial<RelayInfo> = {}): RelayInfo => ({ state: 'up', error: null, port: 7100, requestedPort: null, portFallback: false, ...over });
-const lanShare = (over: Partial<Tunnel> = {}): Tunnel => ({ kind: 'lan', url: 'https://192.168.1.20:7100', auth: true, qrSvg: '<svg>qr</svg>', ...over });
+const lanShare = (over: Partial<Tunnel> = {}): Tunnel => ({ kind: 'lan', url: 'https://192.168.1.20:7100', auth: true, links: [link('https://192.168.1.20:7100', { qrSvg: '<svg>qr</svg>' })], ...over });
 
 // Invariant: each relay state maps to its notice level and says what the user needs — host exposure with the
 // port fallback when it happened, a retrying outage with its reason when there is one (and no empty parenthesis
@@ -424,12 +374,12 @@ test('sharePanelView: nulls qrSvg for a container-internal share and carries the
   const internal = sharePanelView(undefined, appWith(lanShare({ containerInternal: true, relay: null })), false, 'container');
   expect(internal.view).toBe('active');
   if (internal.view !== 'active') return;
-  expect(internal.qrSvg).toBe(null);
-  expect(internal.openUrl).toBe('https://192.168.1.20:7100');
+  expect(internal.links[0].qrSvg).toBe(null);
+  expect(internal.links[0].openUrl).toBe('https://192.168.1.20:7100');
   expect(internal.reachNotice?.level).toBe('warn');
   const relayed = sharePanelView(undefined, appWith(lanShare({ containerInternal: false, relay: relay() })), false, 'container');
   if (relayed.view !== 'active') throw new Error('not active');
-  expect(relayed.qrSvg).toBe('<svg>qr</svg>');
+  expect(relayed.links[0].qrSvg).toBe('<svg>qr</svg>');
   expect(relayed.reachNotice?.level).toBe('note');
 });
 

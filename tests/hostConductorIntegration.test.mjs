@@ -87,7 +87,7 @@ test('embedded: host code-conductor is always-on (share works, start/stop blocke
   res = await j(base, 'POST', '/api/apps/code-conductor/share');
   assert.equal(res.status, 200);
   assert.match(res.body.url, /trycloudflare\.com$/);
-  assert.match(res.body.qrSvg, /<svg/);
+  assert.match(res.body.links[0].qrSvg, /<svg/);
 
   res = await j(base, 'DELETE', '/api/apps/code-conductor/share');
   assert.equal(res.status, 200);

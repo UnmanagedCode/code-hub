@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 // The rule: a non-boolean leaf that carries a value must have a rule (a leaf
 // with none fails, so a new schema field must be given one). Null leaves are
 // skipped. A true boolean without a rule falls back to its key; a false one
-// without a rule is skipped. SKIP exempts the declared cuts (`qrSvg`, `output`)
+// without a rule is skipped. SKIP exempts the declared cuts (`output`; a link's `qrSvg` is left out by the `tunnel.links` rule)
 // and `outputTruncated`, which renders as the dropped-bytes sentence rather than
 // a label, plus a leaf another rule already covers (tunnel.kind, rendered with
 // tunnel.url). Rules pin the renderer's delimiter after a value, so an id that
@@ -38,12 +38,13 @@ const LIST_APP = {
   'tunnel.url': (v, p) => [E('tunnel:', `${p.kind} ${v}`)], 'tunnel.kind': SKIP,
   'tunnel.auth': onOff('tunnel:', 'auth'), 'tunnel.tls': onOff('tunnel:', 'tls'),
   'tunnel.username': kv('tunnel:', 'username'), 'tunnel.password': kv('tunnel:', 'password'),
-  'tunnel.authUrl': kv('tunnel:', 'authUrl'), 'tunnel.funnelPort': kv('tunnel:', 'funnelPort'),
+  'tunnel.links': (ls) => ls.flatMap((l) => [E('share links:', `${l.name} ${l.path} → ${l.openUrl}`), ...l.urls.map((u) => E('share links:', u))]),
+  'tunnel.funnelPort': kv('tunnel:', 'funnelPort'),
   'tunnel.proxyPort': kv('tunnel:', 'proxyPort'), 'tunnel.fixedPortHolder': kv('tunnel:', 'fixedPortHolder'),
   'tunnel.urls': urlsOf('tunnel:', 'urls '),
   'tunnel.relay': line('tunnel:', (v) => `relay ${JSON.stringify(v)}`),
   'tunnel.passwordIsDefault': flag('tunnel:'), 'tunnel.fixedPortFallback': flag('tunnel:'), 'tunnel.containerInternal': flag('tunnel:'),
-  'tunnel.qrSvg': SKIP, output: SKIP, outputTruncated: SKIP,
+  output: SKIP, outputTruncated: SKIP,
   autoShareStatus: kv('autoShareStatus', 'autoShareStatus'),
   autoShareError: line('autoShareError:', (v) => v), autoStartError: line('autoStartError:', (v) => v),
   manifestError: line('manifestError:', (v) => v),

@@ -112,6 +112,19 @@ export function HubProvider({ children }: { children: ReactNode }) {
     });
   }, [data]);
 
+  // A share response stands in for the listing only until the listing has the
+  // share. Dropped then, so it can't bring the share back once a later listing
+  // lacks it (unshared elsewhere, a hub restart). `share` is a dependency: a
+  // response can land while the listing already has the app's share.
+  useEffect(() => {
+    if (!data) return;
+    const listed = data.apps.filter((a) => a.tunnel).map((a) => a.id);
+    setShare((m) => listed.reduce((next, id) => {
+      const s = next[id];
+      return typeof s === 'object' && 'url' in s ? omit(next, id) : next;
+    }, m));
+  }, [data, share]);
+
   const setShareFor = useCallback((id: string, s: ShareState | undefined) => {
     setShare((m) => (s === undefined ? omit(m, id) : { ...m, [id]: s }));
   }, []);

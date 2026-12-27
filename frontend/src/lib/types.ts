@@ -23,6 +23,15 @@ export interface RelayInfo {
   recovery?: 'retrying' | 'relay-file' | 'binding' | null;
 }
 
+/** One route's addresses on a share: `urls` without the sign-in token, `openUrl` the link to hand out. */
+export interface ShareLink {
+  name: string;
+  path: string;
+  urls: string[];
+  openUrl: string;
+  qrSvg: string;
+}
+
 /** A live share: `app.tunnel` from the listing, or the one-time `POST …/share` response. */
 export interface Tunnel {
   url: string;
@@ -41,8 +50,8 @@ export interface Tunnel {
   username?: string | null;
   password?: string | null;
   passwordIsDefault?: boolean;
-  authUrl?: string;
-  qrSvg?: string;
+  /** One per route of the app, in the manifest's order. */
+  links: ShareLink[];
 }
 
 /** A stored auto-share config: the options the share is made with (`tls` LAN only, `funnelPort` tailscale only). */
@@ -123,7 +132,6 @@ export interface AppsResponse {
 /** A credentials or auth PATCH response, folded into the share state by `mergeSharePatch`. */
 export interface SharePatch {
   auth?: boolean;
-  qrSvg?: string;
   username?: string | null;
   password?: string | null;
   passwordIsDefault?: boolean;

@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { link } from '@/test/fixtures';
 import { applyCredSave, planCredSave, stepRequest, type SaveStep } from './shareSave';
 import type { CredDraft, Tunnel } from './types';
 
 const lanDraft = (over: Partial<CredDraft> = {}): CredDraft => ({ auth: true, tls: true, username: 'hub', password: 'pw', ...over });
 const credDraft = (over: Partial<CredDraft> = {}): CredDraft => ({ username: 'hub', password: 'pw', ...over });
-const LAN: Tunnel = { kind: 'lan', url: 'https://192.0.2.1:5001', auth: true, tls: true, username: 'hub', password: 'pw' };
-const TUNNEL: Tunnel = { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'pw' };
+const LAN: Tunnel = { kind: 'lan', url: 'https://192.0.2.1:5001', auth: true, tls: true, username: 'hub', password: 'pw', links: [] };
+const TUNNEL: Tunnel = { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'pw', links: [] };
 
 describe('planCredSave', () => {
   // Invariant: a TLS change re-shares (it can't flip in place) carrying the auth choice, then sends every
@@ -80,31 +81,30 @@ describe('applyCredSave', () => {
 
   // Invariant: steps run in order; a re-share response replaces the share state and later PATCHes merge into it.
   it('a re-share replaces the share, and the creds PATCH merges into the new one', async () => {
-    const reshared = { kind: 'lan', url: 'http://192.0.2.1:5002', authUrl: 'http://192.0.2.1:5002/?__hubauth=N', qrSvg: '<svg>new</svg>', username: 'hub', password: 'gen' };
-    const { calls, call } = recorder({ reshare: reshared, creds: { username: 'hub', password: 'typed', passwordIsDefault: false, qrSvg: '<svg>creds</svg>' } });
-    const before = { ...LAN, authUrl: 'https://192.0.2.1:5001/?__hubauth=OLD', qrSvg: '<svg>old</svg>' };
+    const reshared = { kind: 'lan', url: 'http://192.0.2.1:5002', links: [link('http://192.0.2.1:5002')], username: 'hub', password: 'gen' };
+    const { calls, call } = recorder({ reshare: reshared, creds: { username: 'hub', password: 'typed', passwordIsDefault: false } });
+    const before = { ...LAN, links: [link('https://192.0.2.1:5001')] };
     const { share, error } = await applyCredSave(
       [{ kind: 'reshare', body: { mode: 'lan', auth: true, tls: false } }, { kind: 'creds', body: { password: 'typed' } }], call, before);
     expect(error).toBe(null);
     expect(calls).toStrictEqual(['reshare', 'creds']);
-    expect(share).toStrictEqual({ ...reshared, password: 'typed', passwordIsDefault: false, qrSvg: '<svg>creds</svg>' });
+    expect(share).toStrictEqual({ ...reshared, password: 'typed', passwordIsDefault: false });
     expect(reshared.password).toBe('gen');
   });
 
-  // Invariant: an auth-off PATCH drops the stale magic-link and swaps the QR, without mutating the input.
-  it('an auth-off PATCH drops authUrl and swaps the QR; the input is not mutated', async () => {
-    const before = { ...LAN, authUrl: 'https://192.0.2.1:5001/?__hubauth=T', qrSvg: '<svg>cred</svg>' };
+  // Invariant: a PATCH response merges into a copy of the share state.
+  it('a PATCH merges into a copy; the input is not mutated', async () => {
+    const before = { ...LAN };
     const snapshot = structuredClone(before);
-    const { call } = recorder({ auth: { id: 'a', auth: false, qrSvg: '<svg>plain</svg>' } });
-    const { share } = await applyCredSave([{ kind: 'auth', body: { enabled: false } }], call, before);
-    expect(share).toMatchObject({ qrSvg: '<svg>plain</svg>' });
-    expect(share && typeof share === 'object' && 'authUrl' in share).toBe(false);
+    const { call } = recorder({ creds: { id: 'a', username: 'alice', password: 'pw', passwordIsDefault: false } });
+    const { share } = await applyCredSave([{ kind: 'creds', body: { username: 'alice' } }], call, before);
+    expect(share).toMatchObject({ username: 'alice' });
     expect(before).toStrictEqual(snapshot);
   });
 
   // Invariant: with no share state on screen (a reload since sharing) the PATCHes still run and nothing is invented.
   it('no share state on screen: steps still run, the state stays absent', async () => {
-    const { calls, call } = recorder({ auth: { auth: true, qrSvg: '<svg/>' }, creds: { username: 'x' } });
+    const { calls, call } = recorder({ auth: { auth: true }, creds: { username: 'x' } });
     const { share, error } = await applyCredSave([{ kind: 'auth', body: { enabled: true } }, { kind: 'creds', body: { username: 'x' } }], call, undefined);
     expect(calls).toStrictEqual(['auth', 'creds']);
     expect(share).toBe(undefined);
@@ -114,7 +114,7 @@ describe('applyCredSave', () => {
   // Invariant: a failing step stops the sequence and reports it, keeping what the earlier steps applied, so a
   // re-share that landed is not shadowed by the stale pre-edit response.
   it('a failure stops the sequence and keeps the earlier steps', async () => {
-    const reshared = { kind: 'lan', url: 'http://192.0.2.1:5002', qrSvg: '<svg>new</svg>' };
+    const reshared = { kind: 'lan', url: 'http://192.0.2.1:5002', links: [link('http://192.0.2.1:5002')] };
     const { calls, call } = recorder({ reshare: reshared }, 'creds');
     const { share, error } = await applyCredSave(
       [{ kind: 'reshare', body: { mode: 'lan', auth: true, tls: false } }, { kind: 'creds', body: { password: 'x' } }, { kind: 'auth', body: { enabled: true } }],

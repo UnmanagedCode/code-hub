@@ -4,11 +4,12 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/CopyButton';
 import { CredEditForm } from '@/components/CredEditForm';
+import { NativeSelect } from '@/components/ui/native-select';
 import { ExternalLink } from '@/components/ExternalLink';
 import { QrDialog } from '@/components/QrDialog';
 import { useHub } from '@/hub';
 import { funnelPortChoices } from '@/lib/funnelPorts';
-import { credRowValues, qrImageSrc, shareChooserModes, type SharePanelView } from '@/lib/shareState';
+import { credRowValues, pickLink, qrImageSrc, shareChooserModes, type SharePanelView } from '@/lib/shareState';
 import type { App } from '@/lib/types';
 
 function ShareChooser({ app, funnel }: { app: App; funnel: boolean }) {
@@ -77,6 +78,8 @@ function CredRow({ label, value, display }: { label: string; value: string; disp
 export function SharePanel({ app, view: v }: { app: App; view: SharePanelView }) {
   const hub = useHub();
   const [qrOpen, setQrOpen] = useState(false);
+  const [route, setRoute] = useState<string>();
+  const routeId = useId();
   const draft = hub.credEdit[app.id];
 
   if (v.view === 'none') return null;
@@ -112,13 +115,23 @@ export function SharePanel({ app, view: v }: { app: App; view: SharePanelView })
     );
   }
 
-  const { shared, kind, openUrl } = v;
-  const qrSrc = qrImageSrc(v.qrSvg);
+  const { shared, kind, links } = v;
+  const link = pickLink(links, route);
+  const { openUrl } = link;
+  const qrSrc = qrImageSrc(link.qrSvg);
   const pass = credRowValues(shared);
   return (
     <section className="flex flex-col gap-3 rounded-md border bg-muted/30 p-3" aria-label="Share">
+      {links.length > 1 && (
+        <div className="flex items-center gap-2">
+          <label htmlFor={routeId} className="w-10 shrink-0 text-xs text-muted-foreground">route</label>
+          <NativeSelect id={routeId} size="sm" className="w-full flex-1" value={link.key} onChange={(e) => setRoute(e.target.value)}>
+            {links.map((l) => <option key={l.key} value={l.key}>{l.name}</option>)}
+          </NativeSelect>
+        </div>
+      )}
       <div className="flex flex-col gap-1">
-        <span className="font-mono text-sm break-all">{shared.url}</span>
+        <span className="font-mono text-sm break-all">{link.url}</span>
         <span className="text-xs text-muted-foreground">{v.credNote}</span>
       </div>
       {v.fixedPortNotice && (v.fixedPortNotice.level === 'warn' ? (
@@ -135,9 +148,9 @@ export function SharePanel({ app, view: v }: { app: App; view: SharePanelView })
       ) : (
         <p className="text-xs text-muted-foreground">{v.reachNotice.text}</p>
       ))}
-      {v.extraUrls.length > 0 && (
+      {link.extraUrls.length > 0 && (
         <div className="flex flex-wrap gap-x-3 gap-y-0.5">
-          {v.extraUrls.map((u) => (
+          {link.extraUrls.map((u) => (
             <ExternalLink key={u} url={u} className="font-mono text-xs text-muted-foreground hover:underline" />
           ))}
         </div>
@@ -160,7 +173,7 @@ export function SharePanel({ app, view: v }: { app: App; view: SharePanelView })
           >
             <img src={qrSrc} alt="" className="size-28 rounded-md" />
           </button>
-          <QrDialog open={qrOpen} onOpenChange={setQrOpen} src={qrSrc} url={shared.url} openUrl={openUrl} />
+          <QrDialog open={qrOpen} onOpenChange={setQrOpen} src={qrSrc} url={link.url} openUrl={openUrl} />
         </>
       )}
       <div className="flex flex-wrap gap-2">

@@ -1,5 +1,5 @@
 // Pure helpers for the share panel's state resolution, so the fallback ordering
-// and the auth-off merge are unit-testable without rendering. No dependencies,
+// and the PATCH-reply merge are unit-testable without rendering. No dependencies,
 // no DOM access.
 
 import { funnelPortChoices } from './funnelPorts';
@@ -7,50 +7,20 @@ import type { App, AppSettings, CredDraft, FunnelPort, HubEnvironment, ShareKind
 
 // The panel draws from two sources: `s` = the UI's share state for the app (the
 // one-time share() response, in-memory only — wiped on a full UI refresh) and
-// `shared` = app.tunnel (the persisted tunnelInfo from list(), rebuilt live
-// from the proxy). Right after sharing or a PATCH, `s` is the freshest; after a
-// full UI refresh `s` is gone and `shared` carries the QR + magic-link instead.
+// app.tunnel (the persisted tunnelInfo from list(), rebuilt live from the
+// proxy). app.tunnel wins as soon as the listing has the share, so the links and
+// QRs follow it; `s` stands in only until then (hub.tsx drops it).
 
-type MaybeShare = ShareState | Partial<Tunnel> | null | undefined;
-const field = <K extends keyof Tunnel>(s: MaybeShare, key: K): Tunnel[K] | undefined =>
-  s && typeof s === 'object' ? (s as Partial<Tunnel>)[key] : undefined;
-
-// Resolve the Open link URL. Prefer the in-memory magic-link, then the
-// persisted one, then the plain share URL. A no-auth share has no authUrl
-// anywhere, so it lands on the plain URL. Returns null only if shared is null.
-export function resolveOpenUrl(s: MaybeShare, shared: Partial<Tunnel> | null | undefined): string | null {
-  return field(s, 'authUrl') || (shared && shared.authUrl) || (shared && shared.url) || null;
-}
-
-// Resolve the QR SVG. Prefer the in-memory copy (freshest right after a share
-// or a PATCH merged in), then the persisted tunnelInfo's (served by list(),
-// which survives a full UI refresh). Returns null if neither has one.
-export function resolveQrSvg(s: MaybeShare, shared: Partial<Tunnel> | null | undefined): string | null {
-  return field(s, 'qrSvg') || (shared && shared.qrSvg) || null;
-}
-
-// Fold a credentials/auth PATCH response into the in-memory share state so the
-// rendered QR/creds track the edit instead of the stale pre-edit share
-// response — whose s.qrSvg/s.authUrl would otherwise shadow the fresh values
-// list() serves (see resolveQrSvg/resolveOpenUrl's `s`-first ordering).
-//
-// Also drop s.authUrl when the gate turned off: the auth PATCH response
-// carries no authUrl, so without this the stale magic-link keeps winning at
-// resolveOpenUrl, leaking the ?__hubauth token into upstream request URLs once
-// the proxy is ungated (it forwards req.url verbatim) and re-minting it as a
-// live credential on a later re-gate. A from-the-start auth:false share has no
-// s.authUrl to delete, so it's unaffected.
-//
-// `cur` is the app's share state — may be null/undefined if nothing's on
-// screen. Mutates `cur`; callers holding React state pass a copy.
+// Fold a credentials/auth PATCH response into the in-memory share state, so the
+// login it holds tracks the edit. `cur` is the app's share state — may be
+// null/undefined if nothing's on screen. Mutates `cur`; callers holding React
+// state pass a copy.
 export function mergeSharePatch(cur: unknown, patched: SharePatch): void {
   if (!cur || typeof cur !== 'object') return;
   const t = cur as Partial<Tunnel>;
-  if ('qrSvg' in patched) t.qrSvg = patched.qrSvg;
   if ('username' in patched) t.username = patched.username;
   if ('password' in patched) t.password = patched.password;
   if ('passwordIsDefault' in patched) t.passwordIsDefault = patched.passwordIsDefault;
-  if (patched.auth === false) delete t.authUrl;
 }
 
 export interface FixedPortNotice {
@@ -271,6 +241,25 @@ export function shareChooserModes(cloudflaredAvailable: boolean, tailscaleAvaila
     m.mode === 'tailscale' && !m.disabledReason && allHeld ? { ...m, disabledReason: 'all Funnel ports in use' } : m);
 }
 
+/** One route's link as the panel offers it. */
+export interface PanelLink {
+  key: string;
+  name: string;
+  /** The route's primary address, without the sign-in token. */
+  url: string;
+  /** Its further addresses (the other LAN ones). */
+  extraUrls: string[];
+  openUrl: string;
+  /** Null when a QR wouldn't help (see qrUseful). */
+  qrSvg: string | null;
+}
+
+// The link of the chosen route, or the first one when none is chosen or the
+// chosen route is gone.
+export function pickLink(links: PanelLink[], key: string | undefined): PanelLink {
+  return links.find((l) => l.key === key) ?? links[0];
+}
+
 export type SharePanelView =
   /** The mode picker; `funnel` when its Funnel port row is open. */
   | { view: 'choosing'; funnel: boolean }
@@ -285,13 +274,11 @@ export type SharePanelView =
       view: 'active';
       shared: Tunnel;
       kind: ShareKind;
-      openUrl: string;
-      qrSvg: string | null;
+      /** One per route of the app, the first declared route first. */
+      links: PanelLink[];
       credNote: string;
       fixedPortNotice: FixedPortNotice | null;
       reachNotice: ReachNotice | null;
-      /** The share's further URLs (the other LAN addresses), past the one shown. */
-      extraUrls: string[];
       /** Whether the creds area shows: the Edit form while editing, else the user/pass rows. */
       showCreds: boolean;
       /** Whether Edit is offered: on any LAN share (it is how auth is turned back on), else only with creds. */
@@ -318,12 +305,17 @@ export function sharePanelView(s: ShareState | undefined, app: Pick<App, 'tunnel
     view: 'active',
     shared,
     kind,
-    openUrl: resolveOpenUrl(s, shared) as string,
-    qrSvg: qrUseful(shared) ? resolveQrSvg(s, shared) : null,
+    links: shared.links.map((l) => ({
+      key: JSON.stringify([l.name, l.path]),
+      name: l.name,
+      url: l.urls[0],
+      extraUrls: l.urls.slice(1),
+      openUrl: l.openUrl,
+      qrSvg: qrUseful(shared) ? l.qrSvg : null,
+    })),
     credNote: resolveCredNote(shared),
     fixedPortNotice: resolveFixedPortNotice(app, shared),
     reachNotice: resolveLanReachNotice(shared, environment),
-    extraUrls: shared.urls && shared.urls.length > 1 ? shared.urls.slice(1) : [],
     showCreds: editing || hasCreds,
     canEdit: kind === 'lan' || hasCreds,
   };

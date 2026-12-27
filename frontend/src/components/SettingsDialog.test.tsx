@@ -26,7 +26,7 @@ describe('Settings dialog', () => {
   // Invariant: Settings is reachable from a card in any state, stopped and running alike.
   it('a stopped and a running card both open their Settings dialog', async () => {
     const user = userEvent.setup();
-    stubFetch({ 'GET api/apps': listing([app({ id: 'idle' }), app({ id: 'web', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:1', auth: false } })]) });
+    stubFetch({ 'GET api/apps': listing([app({ id: 'idle' }), app({ id: 'web', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:1', auth: false, links: [] } })]) });
     render(<App />);
     for (const name of ['idle', 'web']) {
       const card = await screen.findByRole('article', { name });

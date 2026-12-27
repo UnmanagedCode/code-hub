@@ -7,7 +7,7 @@ import { HubProvider } from '@/hub';
 import { EXPANDED_CARDS_KEY } from '@/lib/cardExpansion';
 import { PASSWORD_MASK } from '@/lib/shareState';
 import type { App, HubEnvironment, RelayInfo, Tunnel } from '@/lib/types';
-import { app, listing, stubFetch } from '@/test/fixtures';
+import { app, link, listing, stubFetch } from '@/test/fixtures';
 
 const EVIL_HTML = '<img src=x onerror="alert(1)">';
 const EVIL_SCRIPT = '<script>alert(1)</script>';
@@ -49,7 +49,7 @@ describe('content renders as text', () => {
     const { container } = renderCard(app({
       id: 'x', status: 'running',
       routes: [{ name: 'Main', path: '/', urls: [js, data] }],
-      tunnel: { kind: 'lan', url: js, urls: [js, data], authUrl: data, auth: false },
+      tunnel: { kind: 'lan', url: js, urls: [js, data], auth: false, links: [link(js, { urls: [js, data], openUrl: data })] },
     }), [], ['x']);
     for (const a of container.querySelectorAll('a')) expect(a.getAttribute('href')).toMatch(/^https?:/);
     expect(container.querySelectorAll('a')).toHaveLength(0);
@@ -63,7 +63,7 @@ describe('content renders as text', () => {
     const { container } = renderCard(app({
       id: 'web', status: 'ready',
       routes: [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/', 'http://192.0.2.1:5000/'] }],
-      tunnel: { kind: 'lan', url: 'http://192.0.2.1:6000/', urls: ['http://192.0.2.1:6000/', 'http://198.51.100.1:6000/'], auth: false },
+      tunnel: { kind: 'lan', url: 'http://192.0.2.1:6000/', auth: false, links: [link('http://192.0.2.1:6000/', { urls: ['http://192.0.2.1:6000/', 'http://198.51.100.1:6000/'] })] },
     }), [], ['web']);
     const links = [...container.querySelectorAll('a')];
     expect(links.length).toBeGreaterThanOrEqual(5);
@@ -89,7 +89,7 @@ describe('route URLs', () => {
 describe('share panel', () => {
   const shared = (over: Partial<App> = {}) => app({
     id: 'web', status: 'running',
-    tunnel: { kind: 'tunnel', url: 'https://x.trycloudflare.com', authUrl: 'https://x.trycloudflare.com/?__hubauth=T', auth: true, username: 'hub', password: 'real-pass', passwordIsDefault: true, qrSvg: QR },
+    tunnel: { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'real-pass', passwordIsDefault: true, links: [link('https://x.trycloudflare.com', { openUrl: 'https://x.trycloudflare.com/?__hubauth=T', qrSvg: QR })] },
     ...over,
   });
 
@@ -207,7 +207,7 @@ describe('refused URLs', () => {
   // Invariant: when the share's Open URL is refused, neither the panel nor the QR dialog offers Open.
   it('QrDialog and the share panel render no Open control for a refused open URL', async () => {
     const user = userEvent.setup();
-    renderCard(app({ id: 'x', status: 'running', tunnel: { kind: 'tunnel', url: 'https://x.trycloudflare.com', authUrl: 'javascript:alert(1)', auth: true, username: 'hub', password: 'pw', qrSvg: QR } }), [], ['x']);
+    renderCard(app({ id: 'x', status: 'running', tunnel: { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'pw', links: [link('https://x.trycloudflare.com', { openUrl: 'javascript:alert(1)', qrSvg: QR })] } }), [], ['x']);
     const share = screen.getByRole('region', { name: 'Share' });
     expect(within(share).queryByText(/^Open/)).toBeNull();
     expect(within(share).queryByRole('button', { name: /open/i })).toBeNull();
@@ -221,6 +221,73 @@ describe('refused URLs', () => {
     expect(within(dialog).queryByRole('link', { name: /open/i })).toBeNull();
     expect(within(dialog).queryByText('javascript:alert(1)')).toBeNull();
     expectOnlyRealButtons(dialog);
+  });
+});
+
+describe('share links per route', () => {
+  const svg = (mark: string) => `<svg xmlns="http://www.w3.org/2000/svg"><desc>${mark}</desc></svg>`;
+  const routeLink = (base: string, name: string, path: string, extraBase?: string) => link(`${base}${path}`, {
+    name, path, urls: [`${base}${path}`, ...(extraBase ? [`${extraBase}${path}`] : [])],
+    openUrl: `${base}${path}?__hubauth=T`, qrSvg: svg(name),
+  });
+  const qrIn = (el: HTMLElement) => decodeURIComponent(el.querySelector('img')!.getAttribute('src')!);
+
+  // Invariant: with one route there is nothing to choose, so there is no picker.
+  it('one route: no picker', () => {
+    renderCard(app({ id: 'web', status: 'running', tunnel: { kind: 'tunnel', url: 'https://h.example', auth: true, links: [routeLink('https://h.example', 'Main', '/app/')] } }), [], ['web']);
+    const share = screen.getByRole('region', { name: 'Share' });
+    expect(within(share).queryByRole('combobox', { name: 'route' })).toBeNull();
+    expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('https://h.example/app/?__hubauth=T');
+  });
+
+  // Invariant: with several routes every one is offered, the first preselected, and everything the panel hands out —
+  // address, extra addresses, QR, enlarged QR, Open and the copied text — follows the choice.
+  it.each<[string, Partial<Tunnel>, string, string?]>([
+    ['cloudflared', { kind: 'tunnel', auth: true }, 'https://h.trycloudflare.com'],
+    ['tailscale', { kind: 'tailscale', auth: true }, 'https://node.tailnet.ts.net'],
+    ['LAN', { kind: 'lan', auth: true }, 'https://192.0.2.1:5001', 'https://198.51.100.2:5001'],
+    ['LAN without auth', { kind: 'lan', auth: false }, 'http://192.0.2.1:5001', 'http://198.51.100.2:5001'],
+  ])('%s: the panel follows the chosen route', async (_label, tunnel, base, extra) => {
+    const user = userEvent.setup();
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const links = [routeLink(base, 'Main', '/app/', extra), routeLink(base, 'Editor', '/edit', extra)];
+    renderCard(app({ id: 'web', status: 'running', tunnel: { url: base, links, ...tunnel } }), [], ['web']);
+    const share = screen.getByRole('region', { name: 'Share' });
+    const picker = within(share).getByRole('combobox', { name: 'route' }) as HTMLSelectElement;
+    expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual(['Main', 'Editor']);
+    expect(picker.selectedOptions[0].textContent).toBe('Main');
+    expect(within(share).getByText(`${base}/app/`)).toBeTruthy();
+
+    await user.selectOptions(picker, 'Editor');
+    expect(within(share).getByText(`${base}/edit`)).toBeTruthy();
+    expect(within(share).queryByText(`${base}/app/`)).toBeNull();
+    if (extra) {
+      expect(within(share).getByRole('link', { name: `${extra}/edit` })).toBeTruthy();
+      expect(within(share).queryByRole('link', { name: `${extra}/app/` })).toBeNull();
+    }
+    expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe(`${base}/edit?__hubauth=T`);
+    await user.click(within(share).getByRole('button', { name: 'Copy link' }));
+    expect(writeText).toHaveBeenCalledWith(`${base}/edit?__hubauth=T`);
+    const thumb = within(share).getByRole('button', { name: 'Enlarge QR code' });
+    expect(qrIn(thumb)).toContain('Editor');
+    await user.click(thumb);
+    const dialog = await screen.findByRole('dialog', { name: 'Scan to open' });
+    expect(qrIn(dialog)).toContain('Editor');
+    expect(within(dialog).getByRole('img', { name: `QR code for ${base}/edit` })).toBeTruthy();
+    expect(within(dialog).getByRole('link', { name: /open/i }).getAttribute('href')).toBe(`${base}/edit?__hubauth=T`);
+  });
+});
+
+describe('share links of an unconfirmed app', () => {
+  // Invariant: a shared app that is alive but unconfirmed hands out its links as a ready one does.
+  it('the panel offers the route picker and the chosen link', () => {
+    const links = ['/app/', '/edit'].map((path) => link(`https://h.example${path}`, { name: path, path, openUrl: `https://h.example${path}?__hubauth=T` }));
+    renderCard(app({ id: 'web', status: 'unconfirmed', error: 'no answer from /up after 30s', tunnel: { kind: 'tunnel', url: 'https://h.example', auth: true, links } }), [], ['web']);
+    const share = screen.getByRole('region', { name: 'Share' });
+    expect(within(share).getByRole('combobox', { name: 'route' })).toBeTruthy();
+    expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('https://h.example/app/?__hubauth=T');
+    expect(within(share).getByRole('button', { name: 'Copy link' })).toBeTruthy();
   });
 });
 
@@ -248,7 +315,7 @@ describe('control states', () => {
 
   // Invariant: a shared app's Share control reads Shared and is disabled.
   it('Shared is disabled', () => {
-    renderCard(app({ id: 'a', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:5001', auth: false } }));
+    renderCard(app({ id: 'a', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:5001', auth: false, links: [] } }));
     expect(btn('Shared').disabled).toBe(true);
     expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
   });
@@ -285,7 +352,7 @@ describe('call sites', () => {
   // Invariant: with a default password, the Edit form's password field starts empty and says the default is kept.
   it('a default password: the field starts blank with the masked placeholder', async () => {
     const user = userEvent.setup();
-    renderCard(app({ id: 'a', status: 'running', tunnel: { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'secret-default', passwordIsDefault: true } }), [], ['a']);
+    renderCard(app({ id: 'a', status: 'running', tunnel: { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'secret-default', passwordIsDefault: true, links: [link('https://x.trycloudflare.com')] } }), [], ['a']);
     await user.click(screen.getByRole('button', { name: 'Edit' }));
     const pass = screen.getByLabelText('pass') as HTMLInputElement;
     expect(pass.value).toBe('');
@@ -295,7 +362,7 @@ describe('call sites', () => {
 
   const lan = (over: Partial<Tunnel> = {}) => app({
     id: 'web', status: 'running',
-    tunnel: { kind: 'lan', url: 'https://172.17.0.5:7100', auth: false, qrSvg: QR, ...over },
+    tunnel: { kind: 'lan', url: 'https://172.17.0.5:7100', auth: false, links: [link(over.url ?? 'https://172.17.0.5:7100', { qrSvg: QR })], ...over },
   });
   const relayInfo = (over: Partial<RelayInfo> = {}): RelayInfo => ({ state: 'up', error: null, port: 7200, requestedPort: null, portFallback: false, ...over });
 
@@ -357,7 +424,7 @@ describe('collapsible card', () => {
   const sharedWeb = (over: Partial<App> = {}) => app({
     id: 'web', name: 'web', status: 'running',
     routes: [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/', 'http://10.0.0.5:5000/'] }],
-    tunnel: { kind: 'tunnel', url: 'https://x.trycloudflare.com', authUrl: 'https://x.trycloudflare.com/?__hubauth=T', auth: true, username: 'hub', password: 'pw', qrSvg: QR },
+    tunnel: { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'pw', links: [link('https://x.trycloudflare.com', { openUrl: 'https://x.trycloudflare.com/?__hubauth=T', qrSvg: QR })] },
     ...over,
   });
 
@@ -469,7 +536,7 @@ describe('collapsible card', () => {
   // Invariant: an expanded LAN share with auth off offers Edit, and Edit opens the login form (the only way to turn auth back on).
   it('Edit on an auth-off LAN share opens the Edit share login form', async () => {
     const user = userEvent.setup();
-    renderCard(app({ id: 'web', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:5001', auth: false } }), [], ['web']);
+    renderCard(app({ id: 'web', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:5001', auth: false, links: [link('http://192.0.2.1:5001')] } }), [], ['web']);
     await user.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByRole('form', { name: 'Edit share login' })).toBeTruthy();
   });

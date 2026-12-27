@@ -244,7 +244,7 @@ test('list_apps leaves out the card pins', async (t) => {
 // declares its one omission (the QR).
 test('list_apps text is prose naming each app, its status and share credentials', async (t) => {
   const { base } = await boot(t, async (r) => {
-    await mkProject(r, 'shared', { start: fakeAppCmd() });
+    await mkProject(r, 'shared', { start: fakeAppCmd(), routes: [{ name: 'Main', path: '/' }, { name: 'Editor', path: '/edit' }] });
     await mkProject(r, 'idle', { start: fakeAppCmd() });
   });
   await json(base, 'start_app', { id: 'shared' });
@@ -257,8 +257,9 @@ test('list_apps text is prose naming each app, its status and share credentials'
   assert.match(text, /idle \("idle"\) — stopped/);
   assert.match(text, /shared \("shared"\) — (ready|running)/);
   assert.ok(text.includes(`password ${tunnel.password}`));
-  assert.ok(text.includes(`authUrl ${tunnel.authUrl}`));
-  assert.match(text, /qrSvg omitted .* json format/);
+  assert.deepEqual(tunnel.links.map((l) => l.name), ['Main', 'Editor']);
+  for (const l of tunnel.links) assert.ok(text.includes(`${l.name} ${l.path} → ${l.openUrl}`), l.name);
+  assert.match(text, /QR codes omitted .*tunnel\.links\[\]\.qrSvg in the json format/);
   assert.ok(!text.includes('<svg'));
 });
 

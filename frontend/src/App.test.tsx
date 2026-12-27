@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { EXPANDED_CARDS_KEY } from '@/lib/cardExpansion';
 import type { App as AppT, Tunnel } from '@/lib/types';
-import { app, fakeGrid, json, listing, stubFetch, type FakeGrid } from '@/test/fixtures';
+import { app, fakeGrid, json, link, listing, stubFetch, type FakeGrid } from '@/test/fixtures';
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); Reflect.deleteProperty(document, 'visibilityState'); });
 
@@ -19,8 +19,9 @@ const tabReturn = () => act(async () => {
 const gets = (calls: { method: string; url: string }[]) => calls.filter((c) => c.method === 'GET' && c.url === 'api/apps').length;
 const writes = (calls: { method: string; url: string; body: unknown }[]) => calls.filter((c) => c.method !== 'GET');
 
-const TUNNEL: Tunnel = { kind: 'tunnel', url: 'https://x.trycloudflare.com', authUrl: 'https://x.trycloudflare.com/?__hubauth=T', auth: true, username: 'hub', password: 'pw', qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"/>' };
-const LAN: Tunnel = { kind: 'lan', url: 'https://192.0.2.1:5001', urls: ['https://192.0.2.1:5001'], auth: true, tls: true, username: 'hub', password: 'pw', authUrl: 'https://192.0.2.1:5001/?__hubauth=T' };
+const TUNNEL: Tunnel = { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'pw', links: [link('https://x.trycloudflare.com', { openUrl: 'https://x.trycloudflare.com/?__hubauth=T', qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"/>' })] };
+const LAN: Tunnel = { kind: 'lan', url: 'https://192.0.2.1:5001', urls: ['https://192.0.2.1:5001'], auth: true, tls: true, username: 'hub', password: 'pw', links: [link('https://192.0.2.1:5001', { openUrl: 'https://192.0.2.1:5001/?__hubauth=T' })] };
+const LAN_OPEN: Partial<Tunnel> = { auth: false, links: [link('https://192.0.2.1:5001')] };
 const running = (over: Partial<AppT> = {}) => app({ id: 'web', status: 'running', port: 5000, routes: [{ name: 'web', path: '/', urls: ['http://127.0.0.1:5000/'] }], ...over });
 
 describe('list states', () => {
@@ -226,7 +227,7 @@ describe('actions', () => {
   it('Share → LAN posts {mode:"lan"} and shows the share', async () => {
     const user = userEvent.setup();
     const wt = running({ id: 'web:k', project: 'web', name: 'web', isWorktree: true, branch: 'feat' });
-    const shareResponse: Tunnel = { ...LAN, auth: false, username: null, password: null, authUrl: undefined };
+    const shareResponse: Tunnel = { ...LAN, ...LAN_OPEN, username: null, password: null };
     const { calls } = stubFetch({
       'GET api/apps': listing([app({ id: 'web' }), wt], { tailscaleAvailable: false }),
       'POST api/apps/web%3Ak/share': shareResponse,
@@ -272,7 +273,7 @@ describe('actions', () => {
   // holds it, and the chosen port is posted and shown on the share.
   it('Share → tailscale shows the Funnel port row; a port held by another app is disabled with "used by <app>"; :8443 posts {mode:"tailscale",funnelPort:8443} and the panel shows the :8443 URL and "port 8443"', async () => {
     const user = userEvent.setup();
-    const share: Tunnel = { kind: 'tailscale', url: 'https://node.tailnet.ts.net:8443', funnelPort: 8443, auth: true, username: 'hub', password: 'pw', authUrl: 'https://node.tailnet.ts.net:8443?__hubauth=T' };
+    const share: Tunnel = { kind: 'tailscale', url: 'https://node.tailnet.ts.net:8443', funnelPort: 8443, auth: true, username: 'hub', password: 'pw', links: [link('https://node.tailnet.ts.net:8443', { openUrl: 'https://node.tailnet.ts.net:8443?__hubauth=T' })] };
     const { calls } = stubFetch({
       'GET api/apps': listing([running()], { tailscaleAvailable: true, funnelPorts: [{ port: 443, holder: 'api' }, { port: 8443, holder: null }, { port: 10000, holder: null }] }),
       'POST api/apps/web/share': share,
@@ -377,7 +378,7 @@ describe('edit form', () => {
     const user = userEvent.setup();
     const { calls } = stubFetch({
       'GET api/apps': listing([running({ tunnel: TUNNEL })]),
-      'PATCH api/apps/web/share/credentials': { id: 'web', username: 'hub', password: 'newpass', passwordIsDefault: false, qrSvg: TUNNEL.qrSvg },
+      'PATCH api/apps/web/share/credentials': { id: 'web', username: 'hub', password: 'newpass', passwordIsDefault: false },
     });
     render(<App />);
     const card = await screen.findByRole('article', { name: 'web' });
@@ -394,14 +395,14 @@ describe('edit form', () => {
     const user = userEvent.setup();
     const { routes, calls } = stubFetch({
       'GET api/apps': listing([running({ tunnel: LAN })]),
-      'PATCH api/apps/web/share/auth': { id: 'web', auth: false, qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"/>' },
+      'PATCH api/apps/web/share/auth': { id: 'web', auth: false },
     });
     render(<App />);
     const card = await screen.findByRole('article', { name: 'web' });
     await user.click(within(card).getByRole('button', { name: 'Edit' }));
     await user.click(within(card).getByRole('checkbox', { name: 'Authentication' }));
     expect(within(card).queryByLabelText('user')).toBeNull();
-    routes['GET api/apps'] = listing([running({ tunnel: { ...LAN, auth: false, authUrl: undefined } })]);
+    routes['GET api/apps'] = listing([running({ tunnel: { ...LAN, ...LAN_OPEN } })]);
     await user.click(within(card).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(within(card).queryByRole('form', { name: 'Edit share login' })).toBeNull());
     expect(writes(calls)).toStrictEqual([{ method: 'PATCH', url: 'api/apps/web/share/auth', body: { enabled: false } }]);
@@ -412,8 +413,8 @@ describe('edit form', () => {
   // Invariant: flipping TLS warns that Save re-shares, and Save re-shares with the auth and TLS choice.
   it('LAN: a TLS flip shows the re-share note and Save re-shares', async () => {
     const user = userEvent.setup();
-    const reshared: Tunnel = { ...LAN, url: 'http://192.0.2.1:5002', urls: ['http://192.0.2.1:5002'], tls: false, authUrl: 'http://192.0.2.1:5002/?__hubauth=N' };
-    const { calls } = stubFetch({
+    const reshared: Tunnel = { ...LAN, url: 'http://192.0.2.1:5002', urls: ['http://192.0.2.1:5002'], tls: false, links: [link('http://192.0.2.1:5002', { openUrl: 'http://192.0.2.1:5002/?__hubauth=N' })] };
+    const { routes, calls } = stubFetch({
       'GET api/apps': listing([running({ tunnel: LAN })]),
       'POST api/apps/web/share': reshared,
       'PATCH api/apps/web/share/credentials': { id: 'web', username: 'hub', password: 'pw', passwordIsDefault: false },
@@ -424,6 +425,7 @@ describe('edit form', () => {
     expect(within(card).queryByText(/Changing TLS re-shares/)).toBeNull();
     await user.click(within(card).getByRole('checkbox', { name: 'TLS (HTTPS)' }));
     expect(within(card).getByText(/^Changing TLS re-shares the app/)).toBeTruthy();
+    routes['GET api/apps'] = listing([running({ tunnel: reshared })]);
     await user.click(within(card).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(within(card).queryByRole('form', { name: 'Edit share login' })).toBeNull());
     expect(writes(calls)).toStrictEqual([
@@ -640,28 +642,87 @@ describe('share lifecycle', () => {
     expect(writes(calls)).toStrictEqual([]);
   });
 
-  // Invariant: Save merges the PATCH response into the in-session share state, so the panel shows the new QR and
-  // login from that response, while the share's own magic-link is kept.
-  it('Save after an in-session share shows the PATCH response, not a stale or listed one', async () => {
-    const shareResponse: Tunnel = { ...TUNNEL, qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"><desc>from-share</desc></svg>' };
-    const listed: Tunnel = { ...TUNNEL, authUrl: 'https://x.trycloudflare.com/?__hubauth=LISTED', qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"><desc>from-list</desc></svg>' };
-    const patched = { id: 'web', username: 'alice', password: 'pw', passwordIsDefault: false, qrSvg: '<svg xmlns="http://www.w3.org/2000/svg"><desc>from-patch</desc></svg>' };
+  // Invariant: after an in-session share, Save leaves the panel showing the listing's links — not the share
+  // response's — and the new login.
+  it('Save after an in-session share shows the listed links and the new login', async () => {
+    const linked = (mark: string): Tunnel => ({ ...TUNNEL, links: [link(TUNNEL.url, { openUrl: `${TUNNEL.url}/?__hubauth=${mark}`, qrSvg: `<svg xmlns="http://www.w3.org/2000/svg"><desc>${mark}</desc></svg>` })] });
+    const patched = { id: 'web', username: 'alice', password: 'pw', passwordIsDefault: false };
     const user = userEvent.setup();
-    const { routes } = stubFetch({ 'GET api/apps': listing([running()]), 'POST api/apps/web/share': shareResponse, 'PATCH api/apps/web/share/credentials': patched });
+    const { routes } = stubFetch({ 'GET api/apps': listing([running()]), 'POST api/apps/web/share': linked('from-share'), 'PATCH api/apps/web/share/credentials': patched });
     render(<App />);
     const card = await screen.findByRole('article', { name: 'web' });
     await user.click(within(card).getByRole('button', { name: 'Share' }));
-    routes['GET api/apps'] = listing([running({ tunnel: listed })]);
+    routes['GET api/apps'] = listing([running({ tunnel: linked('from-list') })]);
     await user.click(within(card).getByRole('button', { name: 'cloudflared' }));
     await user.click(await within(card).findByRole('button', { name: 'Edit' }));
     const userInput = within(card).getByLabelText('user');
     await user.clear(userInput);
+    routes['GET api/apps'] = listing([running({ tunnel: { ...linked('from-list'), username: 'alice' } })]);
     await user.type(userInput, 'alice{Enter}');
     await waitFor(() => expect(within(card).queryByRole('form', { name: 'Edit share login' })).toBeNull());
     const share = within(card).getByRole('region', { name: 'Share' });
     const qr = within(share).getByRole('button', { name: 'Enlarge QR code' }).querySelector('img')!;
-    expect(decodeURIComponent(qr.getAttribute('src')!)).toContain('from-patch');
-    expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe(TUNNEL.authUrl);
+    expect(decodeURIComponent(qr.getAttribute('src')!)).toContain('from-list');
+    expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe(`${TUNNEL.url}/?__hubauth=from-list`);
+    expect(within(share).getByText('alice')).toBeTruthy();
+  });
+
+  // Invariant: once the listing has had a share, the in-session share response no longer stands in for it: a share
+  // gone from a later listing (unshared elsewhere, a hub restart) leaves nothing on offer.
+  it('a share made here and gone from a later listing is not offered again', async () => {
+    const user = userEvent.setup();
+    const { routes } = stubFetch({ 'GET api/apps': listing([running()]), 'POST api/apps/web/share': TUNNEL });
+    render(<App />);
+    const card = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(card).getByRole('button', { name: 'Share' }));
+    // Held until the panel shows the reply, so the listing with the share arrives in a later render.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    routes['GET api/apps'] = async () => { await gate; return json(listing([running({ tunnel: TUNNEL })])); };
+    await user.click(within(card).getByRole('button', { name: 'cloudflared' }));
+    await within(card).findByRole('region', { name: 'Share' });
+    await act(async () => release());
+    routes['GET api/apps'] = listing([running()]);
+    await tabReturn();
+    await waitFor(() => expect(within(card).queryByRole('region', { name: 'Share' })).toBeNull());
+    expect(within(card).getByRole('button', { name: 'Share' })).toBeTruthy();
+  });
+
+  // Invariant: the same holds for a re-share's response whose own reload failed, the listing having had the app's share.
+  it('a re-share whose reload failed is not offered once a later listing lacks the share', async () => {
+    seedExpanded('web');
+    const user = userEvent.setup();
+    const { routes } = stubFetch({
+      'GET api/apps': listing([running({ tunnel: LAN })]),
+      'POST api/apps/web/share': { ...LAN, tls: false },
+      'PATCH api/apps/web/share/credentials': { id: 'web', username: 'hub', password: 'pw', passwordIsDefault: false },
+    });
+    render(<App />);
+    const card = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(card).getByRole('button', { name: 'Edit' }));
+    await user.click(within(card).getByRole('checkbox', { name: 'TLS (HTTPS)' }));
+    routes['GET api/apps'] = () => json({ error: 'down' }, 502);
+    await user.click(within(card).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(within(card).queryByRole('form', { name: 'Edit share login' })).toBeNull());
+    routes['GET api/apps'] = listing([running()]);
+    await tabReturn();
+    await waitFor(() => expect(within(card).queryByRole('region', { name: 'Share' })).toBeNull());
+  });
+
+  // Invariant: the chosen route is the user's, not the listing's: a reload keeps it.
+  it('the chosen route survives a list reload', async () => {
+    seedExpanded('web');
+    const tunnel: Tunnel = { ...TUNNEL, links: [link(TUNNEL.url), link(`${TUNNEL.url}/edit`, { name: 'Editor', path: '/edit' })] };
+    const user = userEvent.setup();
+    const { calls } = stubFetch({ 'GET api/apps': listing([running({ tunnel })]) });
+    render(<App />);
+    const card = await screen.findByRole('article', { name: 'web' });
+    await user.selectOptions(within(card).getByRole('combobox', { name: 'route' }), 'Editor');
+    const before = gets(calls);
+    await tabReturn();
+    await waitFor(() => expect(gets(calls)).toBe(before + 1));
+    const share = within(card).getByRole('region', { name: 'Share' });
+    expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe(`${TUNNEL.url}/edit`);
   });
 });
 
