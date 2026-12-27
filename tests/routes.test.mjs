@@ -605,6 +605,40 @@ test('the LAN auth toggle switches every link between token and plain, and back 
   assert.deepEqual(await links(), body.links);
 });
 
+test('a LAN share\'s links carry every LAN address, in the reply and the listing', async (t) => {
+  const ips = ['192.0.2.1', '198.51.100.2'];
+  t.mock.method(os, 'networkInterfaces', () => ({ eth0: ips.map((address) => ({ family: 'IPv4', address, internal: false })) }));
+  const root = await mkRoot();
+  await mkProject(root, 'app', { start: fakeAppCmd(), routes: ROUTES });
+  const { server, base } = await boot(root);
+  t.after(async () => { await appManager.stop('app').catch(() => {}); server.close(); await rmRoot(root); });
+  await startApp(base);
+
+  const { body: shared } = await j(base, 'POST', '/api/apps/app/share', { mode: 'lan', tls: false });
+  const { tunnel } = (await j(base, 'GET', '/api/apps')).body.apps.find((a) => a.id === 'app');
+  const expected = ROUTES.map((r) => ips.map((ip) => `http://${ip}:${tunnel.proxyPort}${r.path}`));
+  assert.deepEqual(shared.links.map((l) => l.urls), expected);
+  assert.deepEqual(tunnel.links.map((l) => l.urls), expected);
+});
+
+test('routes edited while shared: the listing has each new link with its own QR', async (t) => {
+  const root = await mkRoot();
+  const manifest = (routes) => mkProject(root, 'app', { start: fakeAppCmd(), routes });
+  await manifest(ROUTES.slice(0, 2));
+  const { server, base } = await boot(root);
+  t.after(async () => { await appManager.stop('app').catch(() => {}); server.close(); await rmRoot(root); });
+  await startApp(base);
+  await j(base, 'POST', '/api/apps/app/share');
+  const links = async () => (await j(base, 'GET', '/api/apps')).body.apps.find((a) => a.id === 'app').tunnel.links;
+  await links();
+
+  const edited = [ROUTES[0], { name: 'Read only', path: '/present?mode=full' }, ROUTES[2]];
+  await manifest(edited);
+  const after = await links();
+  assert.deepEqual(after.map((l) => l.path), edited.map((r) => r.path));
+  for (const l of after) assert.equal(l.qrSvg, await qrSvg(l.openUrl), l.path);
+});
+
 // --- Tailscale Funnel share (mode: 'tailscale') ---
 
 // Bring an app up and wait for it to serve, so a share has something behind it.

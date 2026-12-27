@@ -667,6 +667,44 @@ describe('share lifecycle', () => {
     expect(within(share).getByText('alice')).toBeTruthy();
   });
 
+  // Invariant: once the listing has had a share, the in-session share response no longer stands in for it: a share
+  // gone from a later listing (unshared elsewhere, a hub restart) leaves nothing on offer.
+  it('a share made here and gone from a later listing is not offered again', async () => {
+    const user = userEvent.setup();
+    const { routes } = stubFetch({ 'GET api/apps': listing([running()]), 'POST api/apps/web/share': TUNNEL });
+    render(<App />);
+    const card = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(card).getByRole('button', { name: 'Share' }));
+    routes['GET api/apps'] = listing([running({ tunnel: TUNNEL })]);
+    await user.click(within(card).getByRole('button', { name: 'cloudflared' }));
+    await within(card).findByRole('region', { name: 'Share' });
+    routes['GET api/apps'] = listing([running()]);
+    await tabReturn();
+    await waitFor(() => expect(within(card).queryByRole('region', { name: 'Share' })).toBeNull());
+    expect(within(card).getByRole('button', { name: 'Share' })).toBeTruthy();
+  });
+
+  // Invariant: the same holds for a re-share's response whose own reload failed, the listing having had the app's share.
+  it('a re-share whose reload failed is not offered once a later listing lacks the share', async () => {
+    seedExpanded('web');
+    const user = userEvent.setup();
+    const { routes } = stubFetch({
+      'GET api/apps': listing([running({ tunnel: LAN })]),
+      'POST api/apps/web/share': { ...LAN, tls: false },
+      'PATCH api/apps/web/share/credentials': { id: 'web', username: 'hub', password: 'pw', passwordIsDefault: false },
+    });
+    render(<App />);
+    const card = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(card).getByRole('button', { name: 'Edit' }));
+    await user.click(within(card).getByRole('checkbox', { name: 'TLS (HTTPS)' }));
+    routes['GET api/apps'] = () => json({ error: 'down' }, 502);
+    await user.click(within(card).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(within(card).queryByRole('form', { name: 'Edit share login' })).toBeNull());
+    routes['GET api/apps'] = listing([running()]);
+    await tabReturn();
+    await waitFor(() => expect(within(card).queryByRole('region', { name: 'Share' })).toBeNull());
+  });
+
   // Invariant: the chosen route is the user's, not the listing's: a reload keeps it.
   it('the chosen route survives a list reload', async () => {
     seedExpanded('web');

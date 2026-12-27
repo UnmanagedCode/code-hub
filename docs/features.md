@@ -60,7 +60,7 @@ code-hub is a single-page, phone-first UI. Embedded in code-conductor it uses co
 
 ## Narrow screens
 
-Cards never scroll sideways: an item sits beside its neighbour when both fit whole, else it takes its own line, and a name longer than that line wraps inside its box. App, branch, route and worktree names are never cut.
+Cards never scroll sideways: an item sits beside its neighbour when both fit whole, else it takes its own line, and a name longer than that line wraps inside its box. App, branch, route and worktree names are never cut, except in the share panel's closed **route** picker, which cuts a route name that doesn't fit with "…" (the open picker lists it).
 
 ## Installable
 

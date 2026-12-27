@@ -9,7 +9,7 @@ import type { App, AppSettings, CredDraft, FunnelPort, HubEnvironment, ShareKind
 // one-time share() response, in-memory only — wiped on a full UI refresh) and
 // app.tunnel (the persisted tunnelInfo from list(), rebuilt live from the
 // proxy). app.tunnel wins as soon as the listing has the share, so the links and
-// QRs follow it; `s` stands in only until then.
+// QRs follow it; `s` stands in only until then (hub.tsx drops it).
 
 // Fold a credentials/auth PATCH response into the in-memory share state, so the
 // login it holds tracks the edit. `cur` is the app's share state — may be
