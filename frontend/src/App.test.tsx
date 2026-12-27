@@ -883,8 +883,50 @@ describe('pinned cards', () => {
     await user.click(button('a', 'Move a down'));
     const card = screen.getByRole('article', { name: 'a' });
     expect((await within(card).findByRole('alert')).textContent).toContain("'b' is not pinned");
-    await waitFor(() => expect(button('a', 'Move a down').getAttribute('aria-disabled')).toBe('true'));
+    await waitFor(() => expect(button('b', 'Pin b').getAttribute('aria-pressed')).toBe('false'));
     expect(within(screen.getByRole('article', { name: 'b' })).queryByRole('button', { name: 'Move b up' })).toBeNull();
+  });
+
+  // Invariant: while another action of the card runs, its Pin button is aria-disabled and sends nothing.
+  it('Pin is off while a Restart is in flight', async () => {
+    const post = held({ id: 'web', status: 'starting' });
+    const { user, calls } = await mount({ 'GET api/apps': listing([running()]), 'POST api/apps/web/restart': post.reply });
+    await user.click(button('web', 'Restart'));
+    expect(button('web', 'Pin web').getAttribute('aria-disabled')).toBe('true');
+    await user.click(button('web', 'Pin web'));
+    expect(writes(calls).map((c) => c.url)).toStrictEqual(['api/apps/web/restart']);
+    post.release();
+    await waitFor(() => expect(button('web', 'Pin web').getAttribute('aria-disabled')).toBe('false'));
+  });
+
+  // Invariant: after a move made here the pressed arrow is brought into view, as little as needed, once the cards
+  // have reordered; a refresh that reorders them and a refused move scroll nothing.
+  it('scrolls to the pressed arrow after a move, not on a refresh or a refused move', async () => {
+    const scrolls: { target: Element; options: unknown; order: (string | null)[] }[] = [];
+    const spy = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement, options) {
+      scrolls.push({ target: this, options, order: names() });
+    });
+    const { user, routes } = await mount({
+      'GET api/apps': pinned('a', 'b'),
+      'POST api/apps/a/pin/move': { pins: [] },
+      'POST api/apps/b/pin/move': () => json({ error: 'refused' }, 409),
+    });
+    routes['GET api/apps'] = pinned('b', 'a');
+    await tabReturn();
+    await waitFor(() => expect(names()).toStrictEqual(['b', 'a', 'c']));
+    await user.click(button('b', 'Move b down'));
+    await within(screen.getByRole('article', { name: 'b' })).findByRole('alert');
+    await waitFor(() => expect(button('b', 'Pin b').getAttribute('aria-disabled')).toBe('false'));
+    expect(scrolls).toStrictEqual([]);
+
+    routes['GET api/apps'] = pinned('a', 'b');
+    const up = button('a', 'Move a up');
+    await user.click(up);
+    await waitFor(() => expect(scrolls).toHaveLength(1));
+    expect(scrolls[0].target).toBe(up);
+    expect(scrolls[0].options).toStrictEqual({ block: 'nearest' });
+    expect(scrolls[0].order).toStrictEqual(['a', 'b', 'c']);
+    spy.mockRestore();
   });
 
   // Invariant: pinning a card leaves its open Edit form in place: the same input, with the typed value.

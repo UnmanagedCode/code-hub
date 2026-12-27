@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { ArrowDownIcon, ArrowUpIcon, PinIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useHub } from '@/hub';
@@ -7,13 +8,21 @@ import { cn } from '@/lib/utils';
 import type { App } from '@/lib/types';
 
 // The buttons are `aria-disabled`, never `disabled`: a disabled button loses focus, which would throw a keyboard
-// user off the card after every move.
-const OFF = 'aria-disabled:opacity-50';
+// user off the card after every move. Only the icon dims, so the focus ring keeps its strength.
+const OFF = 'aria-disabled:[&_svg]:opacity-50';
 
 /** A project card's pin toggle, with the move arrows while it is pinned. The group wraps as a whole. */
 export function PinControls({ app }: { app: App }) {
   const hub = useHub();
   const c = pinControls(app, hub.data?.apps ?? [], hub.data?.pins ?? []);
+  // The arrow of a move just made here. A move can carry its card off screen; the effect runs once the listing
+  // that moved it has rendered, and nothing else (a refresh, another browser's move) scrolls the page.
+  const [moved, setMoved] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!moved) return;
+    moved.scrollIntoView({ block: 'nearest' });
+    setMoved(null);
+  }, [moved]);
   if (!c) return null;
   const busy = !!hub.busy[app.id];
   const label = cardLabel(app);
@@ -21,10 +30,13 @@ export function PinControls({ app }: { app: App }) {
     <Button
       variant="ghost"
       size="icon-sm"
-      className={OFF}
+      className={cn(OFF, 'scroll-my-1')} // room for the focus ring at the edge scrolled to
       aria-label={`Move ${label} ${word}`}
       aria-disabled={busy || !move}
-      onClick={() => { if (!busy && move) void hub.movePin(app.id, move); }}
+      onClick={async (e) => {
+        const button = e.currentTarget;
+        if (!busy && move && await hub.movePin(app.id, move)) setMoved(button);
+      }}
     >
       {word === 'up' ? <ArrowUpIcon aria-hidden /> : <ArrowDownIcon aria-hidden />}
     </Button>

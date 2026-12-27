@@ -29,8 +29,8 @@ export interface Hub extends AppsFeed {
   restart: (id: string) => Promise<void>;
   pin: (id: string) => Promise<void>;
   unpin: (id: string) => Promise<void>;
-  /** Moves a pinned card next to another pinned card. */
-  movePin: (id: string, move: PinMove) => Promise<void>;
+  /** Moves a pinned card next to another pinned card; resolves to whether the server made the move. */
+  movePin: (id: string, move: PinMove) => Promise<boolean>;
   chooseShare: (id: string) => void;
   /** Opens the picker's Funnel port row (tailscale picked, port not yet). */
   chooseFunnelPort: (id: string) => void;
@@ -140,9 +140,14 @@ export function HubProvider({ children }: { children: ReactNode }) {
     unpin: (id: string) => action(id, 'pin', async () => {
       await api(appPath(id, 'pin'), json('DELETE'));
     }),
-    movePin: (id: string, move: PinMove) => action(id, 'pin', async () => {
-      await api(appPath(id, 'pin/move'), json('POST', move));
-    }),
+    movePin: async (id: string, move: PinMove) => {
+      let made = false;
+      await action(id, 'pin', async () => {
+        await api(appPath(id, 'pin/move'), json('POST', move));
+        made = true;
+      });
+      return made;
+    },
     chooseShare: (id: string) => setShareFor(id, { choosing: true }),
     chooseFunnelPort: (id: string) => setShareFor(id, { choosing: true, funnel: true }),
     cancelShare: (id: string) => setShareFor(id, undefined),

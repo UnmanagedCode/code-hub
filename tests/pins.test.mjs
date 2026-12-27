@@ -114,7 +114,8 @@ test('move before and after a pinned card', async (t) => {
   for (const id of ['a', 'b', 'c']) await pin(base, id);
   for (let i = 0; i < 2; i++) assert.deepEqual((await move(base, 'c', { before: 'a' })).body.pins, ['c', 'a', 'b']);
   for (let i = 0; i < 2; i++) assert.deepEqual((await move(base, 'c', { after: 'a' })).body.pins, ['a', 'c', 'b']);
-  assert.deepEqual(await stored(), ['a', 'c', 'b']);
+  for (let i = 0; i < 2; i++) assert.deepEqual((await move(base, 'b', { before: 'c' })).body.pins, ['a', 'b', 'c']);
+  assert.deepEqual(await stored(), ['a', 'b', 'c']);
 });
 
 // Invariant: with a dormant pin between two visible ones, one move still carries a card past the other visible one.
@@ -173,6 +174,20 @@ test('broken JSON and a non-array are moved aside', async (t) => {
     assert.deepEqual((await pin(base, 'a')).body.pins, ['a'], raw);
     await unpin(base, 'a');
   }
+});
+
+// Invariant: a pins file that can't be read is never taken for an empty list: the listing and a pin fail, and the
+// file is left as it is. (A directory in its place is unreadable for every user, root included.)
+test('an unreadable pins file fails the listing and is left alone', async (t) => {
+  const { base } = await setup(t);
+  await fs.mkdir(pinsFile());
+  await fs.writeFile(path.join(pinsFile(), 'kept'), 'x');
+  const res = await j(base, 'GET', '/api/apps');
+  assert.equal(res.status, 500);
+  assert.equal(res.body.pins, undefined);
+  assert.equal((await pin(base, 'a')).status, 500);
+  assert.deepEqual(await fs.readdir(pinsFile()), ['kept']);
+  await assert.rejects(fs.access(`${pinsFile()}.corrupt`), { code: 'ENOENT' });
 });
 
 // Invariant: bad entries are dropped with a warning; the good ids keep their order.
