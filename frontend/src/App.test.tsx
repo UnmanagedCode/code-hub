@@ -675,9 +675,13 @@ describe('share lifecycle', () => {
     render(<App />);
     const card = await screen.findByRole('article', { name: 'web' });
     await user.click(within(card).getByRole('button', { name: 'Share' }));
-    routes['GET api/apps'] = listing([running({ tunnel: TUNNEL })]);
+    // Held until the panel shows the reply, so the listing with the share arrives in a later render.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    routes['GET api/apps'] = async () => { await gate; return json(listing([running({ tunnel: TUNNEL })])); };
     await user.click(within(card).getByRole('button', { name: 'cloudflared' }));
     await within(card).findByRole('region', { name: 'Share' });
+    await act(async () => release());
     routes['GET api/apps'] = listing([running()]);
     await tabReturn();
     await waitFor(() => expect(within(card).queryByRole('region', { name: 'Share' })).toBeNull());

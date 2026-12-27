@@ -1075,7 +1075,7 @@ export async function updateShareCredentials(id, { username, password } = {}) {
 // Flip a live LAN share's auth gate in place — mutates the proxy (see
 // authproxy.js's setAuth), so the share URL/token/proxy port never change.
 // Tunnel and tailscale shares are always gated and reject this (mirrors the
-// same guard in share()); a link handed out earlier stays valid either way
+// same guard in share()); a token link handed out earlier stays valid either way
 // since the proxy never regenerates its token on a toggle.
 export async function setShareAuth(id, enabled) {
   if (typeof enabled !== 'boolean') { const e = new Error("'enabled' must be a boolean"); e.statusCode = 400; throw e; }

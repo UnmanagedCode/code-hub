@@ -300,9 +300,9 @@ export async function startAuthProxy(targetPort, { username = 'hub', password = 
     // The token is never regenerated on a toggle, so a token URL (and its
     // QR) issued while gated keeps working after the gate turns off; a
     // plain URL/QR issued while ungated does NOT work after re-gating (no
-    // token → 401) — which is why `setShareAuth` regenerates the QR on
-    // toggle. The caller (appManager) persists the new state and only
-    // allows this for LAN shares (tunnel is always gated).
+    // token → 401), so the listing's share links follow `auth`. The caller
+    // (appManager) persists the new state and only allows this for LAN shares
+    // (every other kind is always gated).
     setAuth(enabled) { currentAuth = !!enabled; },
     // Swaps the certificate for new TLS connections — no restart, so the
     // share URL/token/proxy port never change. A no-op for a plain-HTTP proxy.

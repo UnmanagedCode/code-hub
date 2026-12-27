@@ -1,5 +1,5 @@
 // Pure helpers for the share panel's state resolution, so the fallback ordering
-// and the auth-off merge are unit-testable without rendering. No dependencies,
+// and the PATCH-reply merge are unit-testable without rendering. No dependencies,
 // no DOM access.
 
 import { funnelPortChoices } from './funnelPorts';

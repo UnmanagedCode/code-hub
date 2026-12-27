@@ -52,9 +52,8 @@ export function stepRequest(id: string, step: SaveStep): { method: string; path:
 
 // Runs the steps in order through `call`, folding each response into a copy of
 // `share`: a re-share response replaces it; a PATCH response merges into it
-// (mergeSharePatch), so the QR and Open link track the edit rather than the
-// stale pre-edit share response. Stops at the first failure and returns it
-// with the state the completed steps produced.
+// (mergeSharePatch), so the login it holds tracks the edit. Stops at the first
+// failure and returns it with the state the completed steps produced.
 export async function applyCredSave(
   steps: SaveStep[],
   call: (step: SaveStep) => Promise<unknown>,

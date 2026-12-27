@@ -413,7 +413,7 @@ test('a proxy started auth:false can setAuth(true) using creds pre-generated at 
 
   proxy.setAuth(true);
   assert.equal(proxy.auth, true);
-  assert.equal(proxy.token, originalToken); // no regeneration — a pre-toggle authUrl/QR stays valid
+  assert.equal(proxy.token, originalToken); // no regeneration — a pre-toggle link/QR stays valid
   const { username, password } = proxy;
   assert.equal(typeof username, 'string');
   assert.equal(typeof password, 'string');
