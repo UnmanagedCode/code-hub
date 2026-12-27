@@ -8,7 +8,7 @@ import { EXPANDED_CARDS_KEY } from '@/lib/cardExpansion';
 import { parseDirectLink } from '@/lib/directLink';
 import { PASSWORD_MASK, pausedNotice } from '@/lib/shareState';
 import type { App, HubEnvironment, RelayInfo, Tunnel } from '@/lib/types';
-import { app, link, listing, stubFetch } from '@/test/fixtures';
+import { app, isOff, link, listing, stubFetch } from '@/test/fixtures';
 
 const EVIL_HTML = '<img src=x onerror="alert(1)">';
 const EVIL_SCRIPT = '<script>alert(1)</script>';
@@ -214,7 +214,7 @@ describe('refused URLs', () => {
   it('the controls row offers no link for a refused route URL', () => {
     renderCard(app({ id: 'x', status: 'running', routes: [{ name: 'Main', path: '/', urls: ['javascript:alert(1)'] }] }));
     const c = card('x');
-    expect((within(c).getByRole('button', { name: /open/i }) as HTMLButtonElement).disabled).toBe(true);
+    expect(isOff(within(c).getByRole('button', { name: /open/i }))).toBe(true);
     expect(c.querySelectorAll('a')).toHaveLength(0);
     expect(within(c).queryByText('javascript:alert(1)')).toBeNull();
     expectOnlyRealButtons(c);
@@ -338,7 +338,7 @@ describe('a paused share', () => {
     renderCard(app({ id: 'web', status: 'stopped', tunnel, ...over }));
     const share = screen.getByRole('region', { name: 'Share' });
     expect(/\bStart\b/.test(share.textContent ?? '')).toBe(promised);
-    expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(!promised);
+    expect(isOff(screen.getByRole('button', { name: 'Start' }))).toBe(!promised);
     expect(within(share).getByRole('button', { name: 'Unshare' })).toBeTruthy();
   });
 
@@ -346,7 +346,7 @@ describe('a paused share', () => {
   it('a LAN share on the fixed port promises nothing about Start', () => {
     renderCard(app({ id: 'web', status: 'stopped', manifestPort: 3000, tunnel: { ...tunnel, kind: 'lan', proxyPort: 3000 } }));
     expect(screen.getByRole('region', { name: 'Share' }).textContent).not.toMatch(/\bStart\b/);
-    expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(isOff(screen.getByRole('button', { name: 'Start' }))).toBe(false);
   });
 
   // Invariant: a starting app keeps the normal panel, with the reason its link forwards nothing yet.
@@ -364,26 +364,26 @@ describe('control states', () => {
   // Invariant: Start is disabled when the source is gone or the manifest is broken, enabled otherwise.
   it('Start: disabled with the source removed or a manifest error', () => {
     const { unmount } = renderCard(app({ id: 'a', status: 'stopped' }));
-    expect(btn('Start').disabled).toBe(false);
+    expect(isOff(btn('Start'))).toBe(false);
     unmount();
     const second = renderCard(app({ id: 'a', status: 'stopped', sourceMissing: true }));
-    expect(btn('Start').disabled).toBe(true);
+    expect(isOff(btn('Start'))).toBe(true);
     second.unmount();
     renderCard(app({ id: 'a', status: 'stopped', manifestError: 'bad json' }));
-    expect(btn('Start').disabled).toBe(true);
+    expect(isOff(btn('Start'))).toBe(true);
   });
 
   // Invariant: a running app whose source is gone can be stopped but not restarted.
   it('Restart is disabled with the source removed; Stop is not', () => {
     renderCard(app({ id: 'a', status: 'running', sourceMissing: true }));
-    expect(btn('Restart').disabled).toBe(true);
-    expect(btn('Stop').disabled).toBe(false);
+    expect(isOff(btn('Restart'))).toBe(true);
+    expect(isOff(btn('Stop'))).toBe(false);
   });
 
   // Invariant: a shared app's Share control reads Shared and is disabled.
   it('Shared is disabled', () => {
     renderCard(app({ id: 'a', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:5001', auth: false, links: [] } }));
-    expect(btn('Shared').disabled).toBe(true);
+    expect(isOff(btn('Shared'))).toBe(true);
     expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 // The app list's and cards' decisions, as pure functions of the listing.
 
+import type { ActionError } from '@/hub';
 import { visiblePins } from './pins';
 import type { App, AppStatus, SortKey } from './types';
 
@@ -178,7 +179,7 @@ export function metaItems(app: App, now: number): MetaItem[] {
 }
 
 /** A card's accessible name. A worktree usually inherits its project's name, so it is told apart by branch (else id). */
-export const cardLabel = (app: Pick<App, 'isWorktree' | 'name' | 'branch' | 'id'>): string =>
+export const appLabel = (app: Pick<App, 'isWorktree' | 'name' | 'branch' | 'id'>): string =>
   (app.isWorktree ? `${app.name} — ${app.branch || app.id}` : app.name);
 
 /** The card's notice for a failed boot auto-start, or null. */
@@ -201,6 +202,11 @@ export function failure(app: Pick<App, 'status' | 'error'>): { reason: string; l
   if (app.status !== 'crashed' || !app.error) return null;
   const [reason, ...log] = app.error.split('\n');
   return { reason, log: log.join('\n').trim() || null };
+}
+
+/** The app's action error while it still matters: a refused start of an app that is on its way or up doesn't. */
+export function refusal(app: Pick<App, 'status'>, error: ActionError | undefined): ActionError | null {
+  return !error || (error.action === 'start' && (app.status === 'starting' || isUp(app.status))) ? null : error;
 }
 
 /** What Stop must say before it ends a share, or null when the app isn't shared. */

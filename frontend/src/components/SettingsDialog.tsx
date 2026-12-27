@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useHub } from '@/hub';
-import { cardLabel } from '@/lib/appView';
+import { appLabel } from '@/lib/appView';
 import { automationFor, autoShareClashWarning, mainCheckoutSettingsAllowed, portErrorFor, portNote, portPlaceholder, settingsDraftFor, settingsPatch, type SettingsDraft } from '@/lib/settingsForm';
 import { PASSWORD_MASK, shareModes } from '@/lib/shareState';
 import type { App } from '@/lib/types';
@@ -84,7 +84,7 @@ export function SettingsDialog({ app }: { app: App }) {
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Settings — {cardLabel(app)}</DialogTitle>
+            <DialogTitle>Settings — {appLabel(app)}</DialogTitle>
             <DialogDescription>Stored for this app only; a worktree has its own.</DialogDescription>
           </DialogHeader>
           <form

@@ -1,10 +1,10 @@
 // What changed between two listings, in words for a screen reader.
 
-import { cardLabel, failure, isUp } from './appView';
+import { appLabel, failure, isUp } from './appView';
 import type { App } from './types';
 
 function words(app: App): string | null {
-  const name = cardLabel(app);
+  const name = appLabel(app);
   if (app.status === 'starting') return `${name} is starting`;
   if (app.status === 'unconfirmed') return `${name} is slow: ${app.error}`;
   if (isUp(app.status)) return `${name} is running`;

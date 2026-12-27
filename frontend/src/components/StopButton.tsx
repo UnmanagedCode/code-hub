@@ -3,10 +3,11 @@ import { LoaderCircleIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useHub } from '@/hub';
-import { cardLabel, stopWarning } from '@/lib/appView';
+import { appLabel, stopWarning } from '@/lib/appView';
 import type { App } from '@/lib/types';
+import { cn } from '@/lib/utils';
 
-/** Stop. An unshared app stops at once; a shared one asks first, naming the link that will stop working. */
+/** Stop. An unshared app stops at once; a shared one asks first, naming the link that will stop working. Off, it is `aria-disabled`, never `disabled`, which would drop the focus. */
 export function StopButton({ app, disabled, className }: { app: App; disabled: boolean; className?: string }) {
   const hub = useHub();
   const [asking, setAsking] = useState(false);
@@ -15,14 +16,24 @@ export function StopButton({ app, disabled, className }: { app: App; disabled: b
   if (asking && !warning) setAsking(false);
   return (
     <>
-      <Button size="sm" variant="destructive" className={className} disabled={disabled} onClick={() => (warning ? setAsking(true) : void hub.stop(app.id))}>
+      <Button
+        size="sm"
+        variant="destructive"
+        className={cn('aria-disabled:cursor-default aria-disabled:opacity-50', className)}
+        aria-disabled={disabled || undefined}
+        onClick={() => {
+          if (disabled) return;
+          if (warning) setAsking(true);
+          else void hub.stop(app.id);
+        }}
+      >
         {hub.busy[app.id] === 'stop' && <LoaderCircleIcon className="animate-spin" aria-hidden />}
         Stop
       </Button>
       <Dialog open={asking} onOpenChange={setAsking}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle className="wrap-anywhere">Stop {cardLabel(app)}?</DialogTitle>
+            <DialogTitle className="wrap-anywhere">Stop {appLabel(app)}?</DialogTitle>
             <DialogDescription className="wrap-anywhere">{warning}</DialogDescription>
           </DialogHeader>
           <DialogFooter>

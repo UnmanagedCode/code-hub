@@ -1,7 +1,7 @@
 import { GripVerticalIcon, PinIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useHub } from '@/hub';
-import { cardLabel } from '@/lib/appView';
+import { appLabel } from '@/lib/appView';
 import { canPin } from '@/lib/pins';
 import { cn } from '@/lib/utils';
 import type { App } from '@/lib/types';
@@ -18,7 +18,7 @@ export function PinControls({ app }: { app: App }) {
   const busy = !!hub.busy[app.id];
   const saving = hub.pinMove?.phase === 'saving';
   const moving = hub.pinMove?.id === app.id && !saving;
-  const label = cardLabel(app);
+  const label = appLabel(app);
   return (
     <div className="ml-auto flex gap-6" role="group" aria-label="Pinning">
       {pinned && (

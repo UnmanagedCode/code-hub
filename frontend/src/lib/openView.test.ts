@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BusyAction } from '@/hub';
-import { ARRIVAL, nextPast, openPageAction, openView, type OpenFacts, type Past } from './openView';
+import { ARRIVAL, nextPast, openView, type OpenFacts, type Past } from './openView';
 import { app } from '@/test/fixtures';
 import type { App } from './types';
 
@@ -114,13 +114,6 @@ describe('where the page is', () => {
     expect(view(web({ status: 'running' }), { pageHost: 'cc.example' })).toStrictEqual({ kind: 'running', reachable: false });
     expect(view(web({ status: 'unconfirmed', error: 'x' }), { pageHost: 'cc.example' })).toMatchObject({ kind: 'slow', reachable: false });
     expect(view(web({ status: 'running' }), { pageHost: '192.0.2.1' })).toStrictEqual({ kind: 'go', url: routes[0].urls[1] });
-  });
-  // Invariant: the button opens the linked route, at the address this browser reaches, else at the first.
-  it('the button\'s address', () => {
-    const up = web({ status: 'running' });
-    const url = (host: string) => openPageAction(up, routes[1], undefined, host);
-    expect(url('192.0.2.1')).toStrictEqual({ kind: 'open', url: routes[1].urls[1], route: null });
-    expect(url('cc.example')).toStrictEqual({ kind: 'open', url: routes[1].urls[0], route: null });
   });
 });
 

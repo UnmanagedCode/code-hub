@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '@/App';
-import { app, json, listing, passHold, stopClock, stubFetch } from '@/test/fixtures';
+import { app, isOff, json, listing, passHold, stopClock, stubFetch } from '@/test/fixtures';
 import type { App as AppT } from '@/lib/types';
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -141,5 +141,20 @@ it('shows a disabled Open when no address can be opened', async () => {
   render(<App />);
   const open = await screen.findByRole('button', { name: 'Open' }) as HTMLButtonElement;
   expect(open).toBe(slot());
-  expect(open.disabled).toBe(true);
+  expect(isOff(open)).toBe(true);
+});
+
+// Invariant: Start is never `disabled`, which would refuse the focus; off, it sends nothing.
+it('a Start that is off takes the focus and starts nothing', async () => {
+  const user = userEvent.setup();
+  const { calls } = stubFetch({ 'GET api/apps': web({ sourceMissing: true }) });
+  render(<App />);
+  const start = await screen.findByRole('button', { name: 'Start' });
+  start.focus();
+  expect(document.activeElement).toBe(start);
+  expect(isOff(start)).toBe(true);
+  passHold();
+  await user.click(start);
+  await user.keyboard('{Enter}');
+  expect(calls.filter((c) => c.method === 'POST')).toStrictEqual([]);
 });

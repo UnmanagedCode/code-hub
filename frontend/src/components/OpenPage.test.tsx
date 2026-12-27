@@ -175,7 +175,7 @@ describe('starting by itself', () => {
   it('a start refused because another tab was first: follows, no error', async () => {
     const stub = open({ routes: { 'POST api/apps/web/start': () => { stub.routes['GET api/apps'] = web({ status: 'starting' }); return json({ error: 'already starting' }, 409); } } });
     await title('Starting web');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Stop' }).hasAttribute('disabled')).toBe(false));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Stop' }).hasAttribute('aria-disabled')).toBe(false));
     expect(screen.queryByText('already starting')).toBeNull();
     await stub.relist(web());
     await title('web is not running');

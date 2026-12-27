@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AppCard, OrphanCard } from '@/components/AppCard';
 import { useHub } from '@/hub';
-import { cardLabel, groupApps, listView } from '@/lib/appView';
+import { appLabel, groupApps, listView } from '@/lib/appView';
 import { moveStatus } from '@/lib/pins';
 import { usePinDrag } from '@/lib/usePinDrag';
 import { cn } from '@/lib/utils';
@@ -67,7 +67,7 @@ export function AppList({ sort }: { sort: SortKey }) {
         )}
       </div>
       <p role="status" className="sr-only">
-        {move && moved && moveStatus(cardLabel(moved), hub.pinOrder.indexOf(move.id), hub.pinOrder.length, move.phase === 'saving')}
+        {move && moved && moveStatus(appLabel(moved), hub.pinOrder.indexOf(move.id), hub.pinOrder.length, move.phase === 'saving')}
       </p>
     </>
   );

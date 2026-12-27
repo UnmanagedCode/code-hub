@@ -12,7 +12,7 @@ import { useHub } from '@/hub';
 import { accentClass } from '@/lib/accent';
 import { cardSections } from '@/lib/cardExpansion';
 import { sharePanelView } from '@/lib/shareState';
-import { autoStartNotice, cardLabel, errorText, metaItems, readinessNotice, routeRows, statusTone, statusWord, type MetaItem, type StatusTone } from '@/lib/appView';
+import { autoStartNotice, appLabel, errorText, metaItems, readinessNotice, routeRows, statusTone, statusWord, type MetaItem, type StatusTone } from '@/lib/appView';
 import { useElapsed } from '@/lib/useElapsed';
 import { cn } from '@/lib/utils';
 import type { App } from '@/lib/types';
@@ -95,7 +95,7 @@ export function AppCard({ app, worktrees = [], subcard = false }: { app: App; wo
   const hub = useHub();
   const tone = statusTone(app.status);
   const meta = metaItems(app, Date.now());
-  const actionError = hub.actionError[app.id];
+  const actionError = hub.actionError[app.id]?.text;
   const startNotice = autoStartNotice(app);
   const notReady = readinessNotice(app);
   const error = errorText(app);
@@ -110,7 +110,7 @@ export function AppCard({ app, worktrees = [], subcard = false }: { app: App; wo
   const open = sections.toggle && hub.expandedCards.has(app.id);
   const lifted = hub.pinMove?.id === app.id && hub.pinMove.phase !== 'saving';
   return (
-    <CardShell id={app.id} subcard={subcard} lifted={lifted} label={cardLabel(app)}>
+    <CardShell id={app.id} subcard={subcard} lifted={lifted} label={appLabel(app)}>
       <Collapsible open={open} onOpenChange={() => hub.toggleCard(app.id)} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex min-w-0 flex-auto items-center gap-2">
@@ -122,7 +122,7 @@ export function AppCard({ app, worktrees = [], subcard = false }: { app: App; wo
           {app.port ? <span className="font-mono text-xs text-muted-foreground">:{app.port}</span> : null}
           {sections.toggle && (
             <CollapsibleTrigger asChild>
-              <Button variant="ghost" size="icon-sm" className="group" aria-label={`${cardLabel(app)} details`}>
+              <Button variant="ghost" size="icon-sm" className="group" aria-label={`${appLabel(app)} details`}>
                 <ChevronDownIcon className="transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none" aria-hidden />
               </Button>
             </CollapsibleTrigger>

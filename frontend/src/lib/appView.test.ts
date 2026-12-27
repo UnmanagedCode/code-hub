@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoStartNotice, controlsFor, errorText, failure, groupApps, isUp, listView, metaItems, openActions, readinessNotice, relativeTime, routeRows, shortSha, sortApps, statusTone, statusWord, stopWarning } from './appView';
+import { autoStartNotice, controlsFor, errorText, failure, groupApps, isUp, listView, metaItems, openActions, readinessNotice, refusal, relativeTime, routeRows, shortSha, sortApps, statusTone, statusWord, stopWarning } from './appView';
 import { app } from '@/test/fixtures';
 
 const ids = (list: { id: string }[]) => list.map((a) => a.id);
@@ -266,6 +266,18 @@ it('failure: the reason, and the log when there is one', () => {
   expect(failure(app({ status: 'crashed', error: 'spawn failed' }))).toStrictEqual({ reason: 'spawn failed', log: null });
   expect(failure(app({ status: 'unconfirmed', error: 'no answer' }))).toBe(null);
   expect(failure(app({ status: 'stopped' }))).toBe(null);
+});
+
+// Invariant: a refused start stops mattering once the app is on its way or up; any other refusal stays.
+it('refusal: a start\'s only while the app is down', () => {
+  const start = { action: 'start', text: 'port busy' } as const;
+  const pin = { action: 'pin', text: 'no such app' } as const;
+  for (const status of ['stopped', 'crashed'] as const) expect(refusal(app({ status }), start)).toBe(start);
+  for (const status of ['starting', 'ready', 'running', 'unconfirmed'] as const) {
+    expect(refusal(app({ status }), start)).toBe(null);
+    expect(refusal(app({ status }), pin)).toBe(pin);
+  }
+  expect(refusal(app(), undefined)).toBe(null);
 });
 
 // Invariant: only a shared app's Stop carries a warning, and it names the link.

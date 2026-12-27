@@ -72,6 +72,9 @@ export function stubFetch(routes: Record<string, Reply>) {
   return { fn, calls, routes };
 }
 
+/** Whether a control is off, by `disabled` or by `aria-disabled`, which keeps the focus. */
+export const isOff = (el: HTMLElement) => (el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true';
+
 const realNow = performance.now.bind(performance);
 let skipped = 0;
 let stoppedAt: number | null = null;

@@ -3,7 +3,6 @@
 import type { BusyAction } from '@/hub';
 import { canStart, failure, isUp } from './appView';
 import { openTarget, type DirectLink } from './directLink';
-import { mainAction, type MainAction } from './mainAction';
 import type { App, Route } from './types';
 
 /** What this page has seen and asked for. */
@@ -85,10 +84,4 @@ export function openView({ link, apps, offline, busy, actionError, past, mayStar
   if (app.status === 'unconfirmed') return { kind: 'slow', reason: app.error ?? 'no ready signal', reachable: !!url };
   if (url && !framed && !busy) return { kind: 'go', url };
   return { kind: 'running', reachable: !!url };
-}
-
-/** The page's main button: the app's, for the linked route and the address this browser reaches when one is known to be. */
-export function openPageAction(app: App, route: Route, busy: BusyAction | undefined, pageHost: string): MainAction {
-  const url = openTarget(route, pageHost);
-  return mainAction({ ...app, routes: [url ? { ...route, urls: [url] } : route] }, busy);
 }

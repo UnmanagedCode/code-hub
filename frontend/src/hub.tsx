@@ -3,6 +3,7 @@
 // re-sorting and a collapsed worktree list.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '@/lib/api';
+import { refusal } from '@/lib/appView';
 import { applyCredSave, planCredSave, stepRequest, type SaveStep } from '@/lib/shareSave';
 import { credDraftFor, pruneDrafts } from '@/lib/shareState';
 import type { HubSettingsPatch } from '@/lib/hubSettingsForm';
@@ -15,6 +16,12 @@ import type { CredDraft, ShareKind, ShareState, Tunnel } from '@/lib/types';
 /** The control an app's in-flight action belongs to (its button shows the spinner; the pin buttons only dim). */
 export type BusyAction = 'start' | 'stop' | 'restart' | 'unshare' | 'save' | 'pin';
 
+/** Why the server refused an app's last action, and which one it was. */
+export interface ActionError {
+  action: BusyAction;
+  text: string;
+}
+
 /** A pinned card being moved: by pointer, by keyboard, or dropped and not yet in a listing. */
 export type OpenPinMove = PinPlace & { phase: 'drag' | 'keys' | 'saving' };
 
@@ -26,7 +33,7 @@ export interface Hub extends AppsFeed {
   /** The stored per-app expansion preference, keyed by app id; persisted in localStorage. */
   expandedCards: ReadonlySet<string>;
   busy: Record<string, BusyAction>;
-  actionError: Record<string, string>;
+  actionError: Record<string, ActionError>;
   start: (id: string) => Promise<void>;
   stop: (id: string) => Promise<void>;
   restart: (id: string) => Promise<void>;
@@ -90,9 +97,12 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
   const [worktreesOpen, setWorktreesOpen] = useState<ReadonlySet<string>>(new Set());
   const { expandedCards, toggleCard, expandCard } = useExpandedCards(data?.apps.map((a) => a.id) ?? []);
   const [busy, setBusy] = useState<Record<string, BusyAction>>({});
-  const [actionError, setActionError] = useState<Record<string, string>>({});
+  const [actionError, setActionError] = useState<Record<string, ActionError>>({});
   const [pinMove, setPinMove] = useState<OpenPinMove | null>(null);
   const storedPins = useMemo(() => (data ? visiblePins(data.apps, data.pins) : []), [data]);
+  // Another tab was first, and the app came up after all.
+  const moot = data?.apps.filter((a) => actionError[a.id] && !refusal(a, actionError[a.id])) ?? [];
+  if (moot.length) setActionError(moot.reduce((m, a) => omit(m, a.id), actionError));
   // The moved card was unpinned, or left the listing.
   if (pinMove && !storedPins.includes(pinMove.id)) setPinMove(null);
   // The stored order as of the last render, for a drop to start from.
@@ -144,7 +154,7 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
     try {
       await run();
     } catch (e) {
-      setActionError((m) => ({ ...m, [id]: message(e) }));
+      setActionError((m) => ({ ...m, [id]: { action: kind, text: message(e) } }));
     } finally {
       await refresh();
       setBusy((m) => omit(m, id));

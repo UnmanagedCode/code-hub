@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { EXPANDED_CARDS_KEY } from '@/lib/cardExpansion';
 import type { App as AppT, Tunnel } from '@/lib/types';
-import { app, fakeGrid, json, link, listing, passHold, stubFetch, type FakeGrid } from '@/test/fixtures';
+import { app, fakeGrid, isOff, json, link, listing, passHold, stubFetch, type FakeGrid } from '@/test/fixtures';
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); Reflect.deleteProperty(document, 'visibilityState'); });
 
@@ -291,7 +291,7 @@ describe('actions', () => {
     const held = within(row).getByRole('button', { name: ':443' }) as HTMLButtonElement;
     expect(held.disabled).toBe(true);
     expect(document.getElementById(held.getAttribute('aria-describedby')!)?.textContent).toContain('used by api');
-    expect((within(row).getByRole('button', { name: ':10000' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(isOff(within(row).getByRole('button', { name: ':10000' }))).toBe(false);
     await user.click(within(row).getByRole('button', { name: ':8443' }));
     expect(await within(card).findByText('https://node.tailnet.ts.net:8443')).toBeTruthy();
     expect(within(card).getByText(/port 8443/)).toBeTruthy();
@@ -556,12 +556,12 @@ describe('busy state', () => {
     await waitFor(() => expect(gets(calls)).toBe(before + 1));
     await act(async () => {});
     const stop = within(card).getByRole('button', { name: 'Stop' }) as HTMLButtonElement;
-    expect(stop.disabled).toBe(true);
+    expect(isOff(stop)).toBe(true);
     await user.click(stop);
     expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/web/stop', body: undefined }]);
     after.release();
     expect(await within(card).findByRole('button', { name: 'Start' })).toBeTruthy();
-    expect((within(card).getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(isOff(within(card).getByRole('button', { name: 'Start' }))).toBe(false);
   });
 
   // Invariant: while an action is in flight every control of that card is disabled.
@@ -574,10 +574,10 @@ describe('busy state', () => {
     await user.click(within(card).getByRole('button', { name: 'Restart' }));
     await waitFor(() => expect(writes(calls)).toHaveLength(1));
     for (const name of ['Stop', 'Restart', 'Share']) {
-      expect((within(card).getByRole('button', { name }) as HTMLButtonElement).disabled, name).toBe(true);
+      expect(isOff(within(card).getByRole('button', { name })), name).toBe(true);
     }
     post.release();
-    await waitFor(() => expect((within(card).getByRole('button', { name: 'Restart' }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(isOff(within(card).getByRole('button', { name: 'Restart' }))).toBe(false));
   });
 });
 
@@ -609,7 +609,7 @@ describe('share lifecycle', () => {
     await user.clear(username());
     await user.type(username(), 'typed');
     await user.click(within(card).getByRole('button', { name: 'Restart' }));
-    await waitFor(() => expect((within(card).getByRole('button', { name: 'Restart' }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(isOff(within(card).getByRole('button', { name: 'Restart' }))).toBe(false));
     expect(writes(calls).map((c) => `${c.method} ${c.url}`)).toStrictEqual(['POST api/apps/web/share', 'POST api/apps/web/restart']);
     expect(username().value).toBe('typed');
   });
@@ -953,7 +953,7 @@ describe('transitions and automation', () => {
     render(<App />);
     const card = await screen.findByRole('article', { name: 'code-conductor' });
     expect(within(card).getByRole('status').textContent).toBe('Sharing automatically…');
-    expect((within(card).getByRole('button', { name: 'Share' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(isOff(within(card).getByRole('button', { name: 'Share' }))).toBe(true);
     routes['GET api/apps'] = listing([conductor({ autoShareStatus: 'failed', autoShareError: 'cloudflared is not installed' })]);
     await user.click(screen.getByRole('button', { name: 'Refresh' }));
     const alert = await within(card).findByRole('alert');
@@ -971,13 +971,13 @@ describe('transitions and automation', () => {
     render(<App />);
     for (const name of ['web', 'api']) {
       const card = await screen.findByRole('article', { name });
-      expect((within(card).getByRole('button', { name: 'Share' }) as HTMLButtonElement).disabled, name).toBe(true);
+      expect(isOff(within(card).getByRole('button', { name: 'Share' })), name).toBe(true);
     }
     routes['GET api/apps'] = listing([running(), app({ id: 'api', status: 'running' })]);
     await user.click(screen.getByRole('button', { name: 'Refresh' }));
     for (const name of ['web', 'api']) {
       const card = screen.getByRole('article', { name });
-      await waitFor(() => expect((within(card).getByRole('button', { name: 'Share' }) as HTMLButtonElement).disabled, name).toBe(false));
+      await waitFor(() => expect(isOff(within(card).getByRole('button', { name: 'Share' })), name).toBe(false));
     }
   });
 
