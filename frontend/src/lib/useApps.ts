@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
-import { planSettleWaits } from './transitions';
+import { appsToFollow, FIRST_PAUSE_MS, nextPause } from './transitions';
 import type { AppsResponse } from './types';
 
 export interface AppsFeed {
@@ -14,16 +14,31 @@ export interface AppsFeed {
   refresh: () => Promise<void>;
 }
 
-// Loads `api/apps` on events only — no timer: on mount, on refresh() (each action, the toolbar's Refresh), and
-// when the tab becomes visible again. A transition the listing shows mid-way (a start settling, an auto-share
-// running) gets one settle wait — a long-poll the server answers once it is over — and one load after it.
-export function useApps(): AppsFeed {
+/** An app being followed. */
+interface Follower {
+  /** As last listed. */
+  phase: string;
+  /** How long its next pause lasts. */
+  pause: number;
+  /** Ends the current pause; null while waiting on the server. */
+  wake: (() => void) | null;
+}
+
+// Loads `api/apps` on events: on mount, on refresh() (each action, the toolbar's Refresh), and when the tab becomes
+// visible again. An app the listing shows mid-way (see `appsToFollow`) is followed until it settles: wait on the
+// server, reload, and while that brought it no further, pause and repeat. With nothing to follow there is no timer
+// and no request. `watched`: the app a page is about, followed in more states than a card's.
+export function useApps(watched: string | null = null): AppsFeed {
   const [data, setData] = useState<AppsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [fetching, setFetching] = useState(false);
   const flight = useRef<Promise<void> | null>(null);
-  const waited = useRef<ReadonlySet<string>>(new Set());
+  // As of the latest load, ahead of the render that shows it.
+  const latest = useRef<{ data: AppsResponse | null; failed: boolean }>({ data: null, failed: false });
+  const watchedRef = useRef(watched);
+  watchedRef.current = watched;
+  const followers = useRef(new Map<string, Follower>());
   const mounted = useRef(true);
 
   const load = useCallback(() => {
@@ -31,10 +46,12 @@ export function useApps(): AppsFeed {
       setFetching(true);
       try {
         const next = await api<AppsResponse>('api/apps', { cache: 'no-store' });
+        latest.current = { data: next, failed: false };
         setData(next);
         setError(null);
         setUpdatedAt(new Date());
       } catch (e) {
+        latest.current = { ...latest.current, failed: true };
         setError(e instanceof Error ? e.message : String(e));
       }
     })().finally(() => {
@@ -61,20 +78,54 @@ export function useApps(): AppsFeed {
     return () => {
       mounted.current = false;
       document.removeEventListener('visibilitychange', onVisible);
+      for (const f of followers.current.values()) f.wake?.();
     };
   }, [load, refresh]);
 
-  // A failed or cut wait still loads once: the wait only decides when.
-  useEffect(() => {
-    if (!data) return;
-    const plan = planSettleWaits(data.apps, waited.current);
-    waited.current = plan.waited;
-    for (const id of plan.open) {
-      void api(`api/apps/${encodeURIComponent(id)}/settled`, { cache: 'no-store' })
-        .catch(() => {})
-        .then(() => (mounted.current ? refresh() : undefined));
+  const toFollow = useCallback(() => appsToFollow(latest.current.data?.apps ?? null, latest.current.failed, watchedRef.current), []);
+
+  const follow = useCallback(async (id: string, f: Follower) => {
+    const next = () => (mounted.current ? toFollow().get(id) : undefined);
+    for (let step = next(); step; step = next()) {
+      if (step.wait) {
+        // A failed or cut wait counts as one that answered: the reload tells how things are.
+        await api(`api/apps/${encodeURIComponent(id)}/${step.wait}`, { cache: 'no-store' }).catch(() => {});
+        if (!mounted.current) break;
+        await refresh();
+        const now = next();
+        if (!now) break;
+        if (now.phase !== step.phase) {
+          f.pause = FIRST_PAUSE_MS;
+          continue;
+        }
+      }
+      const ms = f.pause;
+      f.pause = nextPause(ms);
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        f.wake = () => { clearTimeout(timer); resolve(); };
+      });
+      f.wake = null;
+      if (!step.wait && next()?.wait === null) await refresh();
     }
-  }, [data, refresh]);
+    followers.current.delete(id);
+  }, [refresh, toFollow]);
+
+  // An app already followed that has moved on (started again while its follower paused) is taken up at once.
+  useEffect(() => {
+    for (const [id, { phase }] of toFollow()) {
+      const f = followers.current.get(id);
+      if (!f) {
+        const started: Follower = { phase, pause: FIRST_PAUSE_MS, wake: null };
+        followers.current.set(id, started);
+        void follow(id, started);
+      } else if (f.phase !== phase) {
+        f.phase = phase;
+        f.pause = FIRST_PAUSE_MS;
+        f.wake?.();
+      }
+    }
+  }, [data, error, watched, follow, toFollow]);
 
   return { data, error, updatedAt, fetching, refresh };
 }

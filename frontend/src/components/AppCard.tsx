@@ -13,6 +13,7 @@ import { accentClass } from '@/lib/accent';
 import { cardSections } from '@/lib/cardExpansion';
 import { sharePanelView } from '@/lib/shareState';
 import { autoStartNotice, cardLabel, errorText, metaItems, readinessNotice, routeRows, statusTone, statusWord, type MetaItem, type StatusTone } from '@/lib/appView';
+import { useElapsed } from '@/lib/useElapsed';
 import { cn } from '@/lib/utils';
 import type { App } from '@/lib/types';
 
@@ -57,6 +58,16 @@ function CardShell({ id, subcard, lifted, label, children }: { id: string; subca
     >
       {children}
     </Card>
+  );
+}
+
+/** The status, with a start's seconds. Apart from the card, so a tick draws nothing else. */
+function StatusText({ app }: { app: App }) {
+  const seconds = useElapsed(app.startingForMs, useHub().updatedAt);
+  return (
+    <span className={cn('text-sm tabular-nums', WORD[statusTone(app.status)])}>
+      {statusWord(app.status)}{seconds !== null && `, ${seconds} s`}
+    </span>
   );
 }
 
@@ -107,7 +118,7 @@ export function AppCard({ app, worktrees = [], subcard = false }: { app: App; wo
           <h2 className="min-w-0 font-semibold">{app.name}</h2>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          <span className={cn('text-sm', WORD[tone])}>{statusWord(app.status)}</span>
+          <StatusText app={app} />
           {app.port ? <span className="font-mono text-xs text-muted-foreground">:{app.port}</span> : null}
           {sections.toggle && (
             <CollapsibleTrigger asChild>

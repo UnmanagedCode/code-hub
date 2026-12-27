@@ -489,6 +489,8 @@ export async function list() {
     // Everything read off the live state is read here, before the first await:
     // the record can be replaced or dropped during any of those below.
     const { status, error = manifestError, down } = statusOf(base.id, rec);
+    const requestedAt = down ? lifecycles.get(base.id)?.requestedAt : startRequestedAt.get(base.id);
+    const startingForMs = status === 'starting' ? Math.round(performance.now() - requestedAt) : null;
     if (rec && status === 'stopped') {
       if (!rec.tunnel) {
         autoRun.forget(base.id);
@@ -550,6 +552,7 @@ export async function list() {
       isWorktree: base.isWorktree,
       branch,
       status,
+      startingForMs,
       port, urls, startedSha,
       currentSha,
       lastCommitAt: commitAt,
@@ -592,12 +595,16 @@ async function findDiscovered(id) {
   return app;
 }
 
-// The start or restart in progress per app: id → { verb, stopped, hadShare }.
+// The start or restart in progress per app: id → { verb, stopped, hadShare, requestedAt }.
 // `stopped`: a stop() landed meanwhile, so it must not commit. `hadShare`: the
 // app was shared when it began, so no auto-share follows, whatever happens to
-// that share meanwhile. While one is held the record in the store, if any, is
+// that share meanwhile. `requestedAt`: performance.now() when it was asked for. While one is held the record in the store, if any, is
 // the old process's.
 const lifecycles = new Map();
+// id → the `requestedAt` of the start its process came from. Outlives the
+// lifecycle, since the app reads `starting` until readiness settles; only read
+// while it does.
+const startRequestedAt = new Map();
 
 // Run `launch` as the one start or restart of `id`: claimed synchronously, so a
 // second call is refused rather than spawning a second process.
@@ -606,7 +613,7 @@ async function withLifecycle(id, verb) {
   if (busy) throw httpError(409, 'LIFECYCLE_BUSY', `'${id}' is already ${busy.verb} — wait for it to finish`);
   const rec = store.apps[id];
   if (rec?.tunnel && shareChildDead(rec.tunnel)) teardownShare(id, rec);
-  const op = { verb, stopped: false, hadShare: !!rec?.tunnel };
+  const op = { verb, stopped: false, hadShare: !!rec?.tunnel, requestedAt: performance.now() };
   lifecycles.set(id, op);
   const run = launch(id, op).finally(() => { lifecycles.delete(id); });
   autoRun.track(id, run); // a settle wait covers the gap before the new process
@@ -734,6 +741,7 @@ async function launch(id, op) {
   // readiness. Tracked in the same synchronous step that makes the record
   // visible, so no listing can show it `starting` with nothing to wait on.
   store.apps[id] = rec;
+  startRequestedAt.set(id, op.requestedAt);
   handOverShare(id, old, rec);
   trackTransition(id, rec, { settled: proc.settled, wantsAutoShare, readConfig });
   proc.settled.then(() => syncExposures())
@@ -762,7 +770,7 @@ function trackTransition(id, rec, { settled, wantsAutoShare, readConfig }) {
       readConfig,
       share: (cfg) => share(id, cfg),
     })
-    : settled);
+    : settled, settled);
 }
 
 // Boot auto-share of the always-on host conductor, a rule of its own: a normal
@@ -1304,9 +1312,11 @@ export { teardownShare as _teardownShare };
 export function _record(id) { return store.apps[id]; }
 
 // Long-poll for a client: resolves when `id`'s start transition (readiness,
-// plus its auto-share) has finished, or at autoRun's cap.
-export function awaitSettled(id) {
-  return autoRun.awaitSettled(id);
+// plus its auto-share) has finished, with `until: 'started'` when readiness alone
+// has settled, or at autoRun's cap.
+export async function awaitSettled(id, { until } = {}) {
+  if (until !== undefined && until !== 'started') throw httpError(400, 'ARGS_INVALID', "'until' must be 'started' or left out");
+  return autoRun.awaitSettled(id, { until });
 }
 
 // Boot auto-start: every discovered main checkout ticked for it that isn't

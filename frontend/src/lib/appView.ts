@@ -7,9 +7,10 @@ export const shortSha = (sha: string | null | undefined): string => (sha ? sha.s
 /** The app's process is up and past `starting`: it can be opened, shared and stopped. */
 export const isUp = (s: AppStatus): boolean => s === 'ready' || s === 'running' || s === 'unconfirmed';
 
-// An unconfirmed app reads "running" too: its amber tone and notice tell it apart, and the longer word would
-// squeeze out the name in a narrow pane.
-export const statusWord = (s: AppStatus): string => (isUp(s) ? 'running' : s);
+export function statusWord(s: AppStatus): string {
+  if (s === 'unconfirmed') return 'slow';
+  return s === 'ready' ? 'running' : s;
+}
 
 export type StatusTone = 'success' | 'warning' | 'destructive' | 'muted';
 export function statusTone(s: AppStatus): StatusTone {
@@ -101,25 +102,20 @@ export interface Control {
   disabled: boolean;
 }
 export interface Controls {
-  start: Control | null;
   stop: Control | null;
   restart: Control | null;
   share: (Control & { label: 'Share' | 'Shared' }) | null;
 }
 
-// While starting, Start stays in its place, disabled, so a second tap lands on it
-// and not on another control.
+// The controls beside the main button (`mainAction`); null: not shown.
 // Stop and Restart are absent on an always-on app (the host conductor). Share
 // waits while the app is starting — it isn't listening yet, so a share would
 // hand out a dead link — and while its auto-share is running: the backend runs
 // one share operation per app at a time, and the auto-share is about to be it.
 export function controlsFor(app: App, busy: boolean): Controls {
   const starting = app.status === 'starting';
-  if (!starting && !isUp(app.status)) {
-    return { start: { disabled: busy || !canStart(app) }, stop: null, restart: null, share: null };
-  }
+  if (!starting && !isUp(app.status)) return { stop: null, restart: null, share: null };
   return {
-    start: starting ? { disabled: true } : null,
     stop: app.alwaysOn ? null : { disabled: busy },
     restart: app.alwaysOn ? null : { disabled: busy || app.sourceMissing },
     share: {
@@ -153,12 +149,10 @@ export interface OpenAction {
   url: string;
 }
 
-/** One Open button per route that has a primary URL; none unless the app is running. */
+/** An Open button per route after the first, which is the main button's; only for those with a primary URL. */
 export function openActions(app: App): OpenAction[] {
-  const rows = routeRows(app);
-  if (!rows) return [];
-  return rows.flatMap((r) => (r.primary
-    ? [{ key: `${r.name}\u0000${r.path}`, label: r.name === null ? 'Open' : `Open ${r.name}`, url: r.primary }]
+  return (routeRows(app) ?? []).slice(1).flatMap((r) => (r.primary
+    ? [{ key: `${r.name}\u0000${r.path}`, label: `Open ${r.name}`, url: r.primary }]
     : []));
 }
 
@@ -192,14 +186,21 @@ export function autoStartNotice(app: Pick<App, 'autoStartError'>): string | null
   return app.autoStartError ? `Auto-start failed: ${app.autoStartError}` : null;
 }
 
-/** The card's notice for a live app whose readiness was not confirmed, or null. */
+/** The notice for a live app whose readiness was not confirmed, or null. */
 export function readinessNotice(app: Pick<App, 'status' | 'error'>): string | null {
-  return app.status === 'unconfirmed' ? `Running, but not confirmed ready: ${app.error}. It may still work.` : null;
+  return app.status === 'unconfirmed' ? `Slow: ${app.error}. It is running and may still work.` : null;
 }
 
 /** The card's error text. An unconfirmed app's `error` is its reason, which the notice already says. */
 export function errorText(app: Pick<App, 'status' | 'error' | 'manifestError'>): string | null {
   return app.status === 'unconfirmed' ? app.manifestError : app.error;
+}
+
+/** Why a crashed app ended, apart from the output it left; null for any other. */
+export function failure(app: Pick<App, 'status' | 'error'>): { reason: string; log: string | null } | null {
+  if (app.status !== 'crashed' || !app.error) return null;
+  const [reason, ...log] = app.error.split('\n');
+  return { reason, log: log.join('\n').trim() || null };
 }
 
 /** What Stop must say before it ends a share, or null when the app isn't shared. */

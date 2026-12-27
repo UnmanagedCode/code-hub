@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mayStartByItself } from './requestOrigin.js';
 
 // The built UI: `npm install` runs `prepare`, which builds frontend/ into here.
 export const DEFAULT_DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'frontend', 'dist');
@@ -20,6 +21,10 @@ export const CSP = [
   "form-action 'none'",
   "frame-ancestors 'self'",
 ].join('; ');
+
+// Read by frontend/src/lib/directLink.ts. A header's answer has to reach the page
+// some way another website can't write, which rules out the URL.
+const AUTO_START = '<meta name="code-hub-auto-start" content="yes">';
 
 const NOT_BUILT = 'UI not built — run npm install';
 
@@ -39,6 +44,15 @@ export function mountUi(app, distDir) {
   app.use((_req, res, next) => {
     if (fs.existsSync(index)) return next();
     res.status(503).type('text/plain').send(NOT_BUILT);
+  });
+  // A direct link (`?open=<app>`). Never cached: the answer belongs to this one
+  // navigation. It starts nothing here; the page asks for that.
+  app.get('/', (req, res, next) => {
+    if (!('open' in req.query)) return next();
+    const html = fs.readFileSync(index, 'utf8');
+    res.set({ 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    // Not send(), which adds an ETag and answers 304.
+    res.end(mayStartByItself(req.headers) ? html.replace('</head>', `${AUTO_START}</head>`) : html);
   });
   // Vite hashes the bundle names, so revalidating every load is enough to pick up a rebuild.
   app.use(express.static(distDir, { setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache') }));

@@ -1,5 +1,6 @@
 // App builders and a fetch stub for the component tests.
 import { vi } from 'vitest';
+import { HOLD_MS } from '@/lib/hold';
 import type { App, AppsResponse, ShareLink } from '@/lib/types';
 
 export const app = (over: Partial<App> = {}): App => ({
@@ -9,6 +10,7 @@ export const app = (over: Partial<App> = {}): App => ({
   isWorktree: false,
   branch: null,
   status: 'stopped',
+  startingForMs: over.status === 'starting' ? 0 : null,
   currentSha: null,
   lastCommitAt: null,
   outOfDate: false,
@@ -68,6 +70,27 @@ export function stubFetch(routes: Record<string, Reply>) {
   });
   vi.stubGlobal('fetch', fn);
   return { fn, calls, routes };
+}
+
+const realNow = performance.now.bind(performance);
+let skipped = 0;
+let stoppedAt: number | null = null;
+const setClock = () => { performance.now = () => (stoppedAt ?? realNow()) + skipped; };
+/** Holds the clock of events still, so that a slow run can't pass the main button's hold by itself. */
+export function stopClock() {
+  stoppedAt = realNow();
+  setClock();
+}
+/** Moves the clock of events past the main button's hold, without waiting for it: by more than the hold, as the sum of two fractions may round down. */
+export function passHold() {
+  skipped += HOLD_MS + 1;
+  setClock();
+}
+/** Undoes both; `setup.ts` calls it after every test. */
+export function restoreClock() {
+  skipped = 0;
+  stoppedAt = null;
+  Reflect.deleteProperty(performance, 'now'); // the prototype's shows again
 }
 
 const GRID_AT = { left: 30, top: 60 };

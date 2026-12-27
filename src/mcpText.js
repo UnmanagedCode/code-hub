@@ -43,6 +43,7 @@ function appBlock(a) {
   const status = a.status === 'unconfirmed' ? 'unconfirmed (running, readiness not confirmed)' : a.status;
   const head = `${a.id} ("${a.name}") — ${status}${a.port != null ? ` on port ${a.port}` : ''}${flags.length ? ` [${flags.join('] [')}]` : ''}`;
   const lines = [head];
+  if (a.startingForMs != null) lines.push(`  startingForMs ${a.startingForMs}`);
   const meta = [`project ${a.project}`, `path ${a.path}`];
   if (a.source) meta.push(`source ${a.source}`);
   if (a.manifestPort != null) meta.push(`manifestPort ${a.manifestPort}`);

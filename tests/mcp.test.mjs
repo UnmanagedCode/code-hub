@@ -181,6 +181,33 @@ test('a crashed app: json has the full output, text a labelled tail', async (t) 
   assert.ok(!text.includes('HEAD-MARK'));
 });
 
+// Invariant: an app that dies after it was ready has a reason like any crash: alone in the MCP json, first line of
+// `error` over REST. Restarting it, like stopping it, leaves none.
+test('a crash after ready: json, text and REST name the reason', async (t) => {
+  const { base } = await boot(t, (r) => mkProject(r, 'dies', { start: `exec ${fakeAppCmd()}` }));
+  const start = async (tool) => {
+    assert.equal((await json(base, tool, { id: 'dies' })).status, 200);
+    await waitFor(async () => appOf(await listJson(base), 'dies').status === 'ready');
+  };
+  await start('start_app');
+  process.kill(appManager._record('dies').pid, 'SIGTERM');
+  await waitFor(async () => appOf(await listJson(base), 'dies').status === 'crashed');
+
+  const reason = 'start command exited (code=0, signal=null)';
+  const app = appOf(await listJson(base), 'dies');
+  assert.equal(app.error, reason);
+  assert.equal(app.output, await fs.readFile(app.logFile, 'utf8'));
+  assertTextCovers('list', app, blockOf((await prose(base, 'list_apps', {})).body.text, 'dies'), 'dies');
+  const rest = (await (await fetch(`${base}/api/apps`)).json()).apps.find((a) => a.id === 'dies');
+  assert.ok(rest.error.startsWith(`${reason}\n`), rest.error);
+
+  await start('restart_app');
+  assert.equal(appOf(await listJson(base), 'dies').error, null);
+  await json(base, 'stop_app', { id: 'dies' });
+  const stopped = appOf(await listJson(base), 'dies');
+  assert.deepEqual([stopped.status, stopped.error], ['stopped', null]);
+});
+
 // Invariant: the json output is exactly the retained ring (the log's last
 // OUTPUT_CAP chars), so any smaller cap on the json path is detectable, and the
 // ring's own memory bound is never silent.
@@ -217,6 +244,19 @@ test('an unconfirmed app: json and text name the state and its reason', async (t
   assert.ok(block.includes('unconfirmed (running, readiness not confirmed)'), block);
   assert.ok(block.includes(app.error), block);
   assertTextCovers('list', app, block, 'slow');
+});
+
+// Invariant: a starting app's age is an integer in the json and named in the text.
+test('a starting app: json and text carry startingForMs', { skip: FIXED_PORT_SKIP }, async (t) => {
+  const port = await nonEphemeralPort(t);
+  const { base } = await boot(t, (r) => mkProject(r, 'slow', { start: fakeAppCmd('gated', path.join(r, '.never')), port }));
+  assert.equal((await json(base, 'start_app', { id: 'slow' })).status, 200);
+  const list = await listJson(base); // validated against the manifest schema
+  assert.equal(appOf(list, 'slow').status, 'starting');
+  assert.ok(Number.isInteger(appOf(list, 'slow').startingForMs));
+  const { text } = (await prose(base, 'list_apps', {})).body;
+  assertListText(list, text);
+  assert.match(blockOf(text, 'slow'), /^ {2}startingForMs \d+$/m);
 });
 
 // Invariant: REST and the UI receive exactly today's crash shape: `error`

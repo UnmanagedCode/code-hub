@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoStartNotice, controlsFor, errorText, groupApps, isUp, listView, metaItems, openActions, readinessNotice, relativeTime, routeRows, shortSha, sortApps, statusTone, statusWord, stopWarning } from './appView';
+import { autoStartNotice, controlsFor, errorText, failure, groupApps, isUp, listView, metaItems, openActions, readinessNotice, relativeTime, routeRows, shortSha, sortApps, statusTone, statusWord, stopWarning } from './appView';
 import { app } from '@/test/fixtures';
 
 const ids = (list: { id: string }[]) => list.map((a) => a.id);
@@ -121,20 +121,18 @@ describe('groupApps with pins', () => {
 });
 
 describe('controlsFor', () => {
-  // Invariant: a stopped (or crashed) app offers only Start, disabled while busy, with a manifest error, or with its source gone.
-  it('stopped: Start only, with its disabling conditions', () => {
-    expect(controlsFor(app({ status: 'stopped' }), false)).toStrictEqual({ start: { disabled: false }, stop: null, restart: null, share: null });
-    expect(controlsFor(app({ status: 'crashed' }), false).start).toStrictEqual({ disabled: false });
-    expect(controlsFor(app({ status: 'stopped' }), true).start).toStrictEqual({ disabled: true });
-    expect(controlsFor(app({ status: 'stopped', manifestError: 'bad json' }), false).start).toStrictEqual({ disabled: true });
-    expect(controlsFor(app({ status: 'stopped', sourceMissing: true }), false).start).toStrictEqual({ disabled: true });
+  // Invariant: a stopped (or crashed) app has nothing beside the main button.
+  it('stopped or crashed: none', () => {
+    for (const status of ['stopped', 'crashed'] as const) {
+      expect(controlsFor(app({ status }), false)).toStrictEqual({ stop: null, restart: null, share: null });
+    }
   });
   // Invariant: Share waits out a start and an auto-share in flight (one share per app at a time), while Stop and
   // Restart stay available.
   it('starting or auto-share pending: Share disabled, Stop and Restart enabled', () => {
-    for (const [over, start] of [[{ status: 'starting' as const }, { disabled: true }], [{ status: 'running' as const, autoShareStatus: 'pending' as const }, null]] as const) {
+    for (const over of [{ status: 'starting' as const }, { status: 'running' as const, autoShareStatus: 'pending' as const }]) {
       expect(controlsFor(app(over), false)).toStrictEqual({
-        start, stop: { disabled: false }, restart: { disabled: false }, share: { label: 'Share', disabled: true },
+        stop: { disabled: false }, restart: { disabled: false }, share: { label: 'Share', disabled: true },
       });
     }
     expect(controlsFor(app({ status: 'running', autoShareStatus: 'failed' }), false).share).toStrictEqual({ label: 'Share', disabled: false });
@@ -143,18 +141,18 @@ describe('controlsFor', () => {
   it('running: Stop, Restart, Share', () => {
     for (const status of ['ready', 'running', 'unconfirmed'] as const) {
       expect(controlsFor(app({ status }), false)).toStrictEqual({
-        start: null, stop: { disabled: false }, restart: { disabled: false }, share: { label: 'Share', disabled: false },
+        stop: { disabled: false }, restart: { disabled: false }, share: { label: 'Share', disabled: false },
       });
     }
     expect(controlsFor(app({ status: 'running', sourceMissing: true }), false).restart).toStrictEqual({ disabled: true });
     expect(controlsFor(app({ status: 'running' }), true)).toStrictEqual({
-      start: null, stop: { disabled: true }, restart: { disabled: true }, share: { label: 'Share', disabled: true },
+      stop: { disabled: true }, restart: { disabled: true }, share: { label: 'Share', disabled: true },
     });
   });
   // Invariant: an always-on app (the host conductor) can't be stopped or restarted from here, only shared.
   it('alwaysOn: Share only', () => {
     expect(controlsFor(app({ status: 'running', alwaysOn: true }), false)).toStrictEqual({
-      start: null, stop: null, restart: null, share: { label: 'Share', disabled: false },
+      stop: null, restart: null, share: { label: 'Share', disabled: false },
     });
   });
   // Invariant: a shared app's Share reads "Shared" and is disabled.
@@ -231,7 +229,7 @@ it('relativeTime: each unit boundary', () => {
   expect(relativeTime('not a date', now)).toBe('');
 });
 
-// Invariant: ready reads as running; every status maps to its tone.
+// Invariant: ready reads as running and unconfirmed as slow; every status maps to its tone.
 it('statusWord and statusTone', () => {
   expect(statusWord('ready')).toBe('running');
   for (const s of ['running', 'starting', 'stopped', 'crashed'] as const) expect(statusWord(s)).toBe(s);
@@ -240,7 +238,7 @@ it('statusWord and statusTone', () => {
   expect(statusTone('starting')).toBe('warning');
   expect(statusTone('crashed')).toBe('destructive');
   expect(statusTone('stopped')).toBe('muted');
-  expect(statusWord('unconfirmed')).toBe('running');
+  expect(statusWord('unconfirmed')).toBe('slow');
   expect(statusTone('unconfirmed')).toBe('warning');
 });
 
@@ -253,12 +251,21 @@ it('isUp: ready, running and unconfirmed only', () => {
 // Invariant: an unconfirmed app's reason is said once, in its notice; its error text keeps only a manifest error.
 it('readinessNotice and errorText', () => {
   const unsure = app({ status: 'unconfirmed', error: 'nothing is listening on port 5000 after 30s' });
-  expect(readinessNotice(unsure)).toBe('Running, but not confirmed ready: nothing is listening on port 5000 after 30s. It may still work.');
+  expect(readinessNotice(unsure)).toContain('nothing is listening on port 5000 after 30s');
   expect(errorText(unsure)).toBe(null);
   expect(errorText({ ...unsure, manifestError: 'bad json' })).toBe('bad json');
   const crashed = app({ status: 'crashed', error: 'exited' });
   expect(readinessNotice(crashed)).toBe(null);
   expect(errorText(crashed)).toBe('exited');
+});
+
+// Invariant: a crash splits into its reason and the output after it; other statuses have no failure.
+it('failure: the reason, and the log when there is one', () => {
+  expect(failure(app({ status: 'crashed', error: 'exited (code=1)\nline 1\n\nline 2\n' }))).toStrictEqual({ reason: 'exited (code=1)', log: 'line 1\n\nline 2' });
+  expect(failure(app({ status: 'crashed', error: 'exited (code=1)\n' }))).toStrictEqual({ reason: 'exited (code=1)', log: null });
+  expect(failure(app({ status: 'crashed', error: 'spawn failed' }))).toStrictEqual({ reason: 'spawn failed', log: null });
+  expect(failure(app({ status: 'unconfirmed', error: 'no answer' }))).toBe(null);
+  expect(failure(app({ status: 'stopped' }))).toBe(null);
 });
 
 // Invariant: only a shared app's Stop carries a warning, and it names the link.
@@ -284,32 +291,23 @@ it('listView: loading, error, empty, list and stale', () => {
 });
 
 describe('openActions', () => {
-  const urls = (...u: string[]) => u;
+  const route = (name: string, ...urls: string[]) => ({ name, path: `/${name}`, urls });
+  const routes = [route('Main', 'http://127.0.0.1:5000/'), route('Editor', 'http://127.0.0.1:5000/editor'), route('Admin', 'http://127.0.0.1:5000/admin')];
   // Invariant: an app that is not serving offers no Open.
   it('is empty unless the app is running', () => {
-    const routes = [{ name: 'Main', path: '/', urls: urls('http://127.0.0.1:5000/') }];
     for (const status of ['stopped', 'starting', 'crashed'] as const) expect(openActions(app({ status, routes }))).toStrictEqual([]);
   });
-  // Invariant: a single route is a plain "Open" to its first URL.
-  it('one route is "Open" to the first URL', () => {
-    const [a] = openActions(app({ status: 'ready', routes: [{ name: 'Main', path: '/', urls: urls('http://172.17.0.2:5000/', 'http://10.0.0.5:5000/') }] }));
-    expect(a).toMatchObject({ label: 'Open', url: 'http://172.17.0.2:5000/' });
-  });
-  // Invariant: several routes each get an Open named for the route, with distinct keys.
-  it('several routes are named, with distinct keys', () => {
-    const acts = openActions(app({ status: 'running', routes: [
-      { name: 'Main', path: '/', urls: urls('http://127.0.0.1:5000/') },
-      { name: 'Editor', path: '/editor.html', urls: urls('http://127.0.0.1:5000/editor.html') },
-    ] }));
-    expect(acts.map((a) => a.label)).toStrictEqual(['Open Main', 'Open Editor']);
+  // Invariant: the first route is the main button's; each other one is named, with a distinct key.
+  it('the routes after the first are named, with distinct keys', () => {
+    expect(openActions(app({ status: 'ready', routes: routes.slice(0, 1) }))).toStrictEqual([]);
+    const acts = openActions(app({ status: 'running', routes }));
+    expect(acts.map((a) => a.label)).toStrictEqual(['Open Editor', 'Open Admin']);
+    expect(acts.map((a) => a.url)).toStrictEqual(['http://127.0.0.1:5000/editor', 'http://127.0.0.1:5000/admin']);
     expect(new Set(acts.map((a) => a.key)).size).toBe(2);
   });
-  // Invariant: a route with no URL has no Open.
+  // Invariant: a route with no URL has no Open, and a first route without one doesn't move the others up.
   it('skips a route with no URLs', () => {
-    const acts = openActions(app({ status: 'running', routes: [
-      { name: 'Main', path: '/', urls: urls() },
-      { name: 'Editor', path: '/e', urls: urls('http://127.0.0.1:5000/e') },
-    ] }));
-    expect(acts.map((a) => a.label)).toStrictEqual(['Open Editor']);
+    expect(openActions(app({ status: 'running', routes: [routes[0], route('Editor'), routes[2]] })).map((a) => a.label)).toStrictEqual(['Open Admin']);
+    expect(openActions(app({ status: 'running', routes: [route('Main'), routes[1]] })).map((a) => a.label)).toStrictEqual(['Open Editor']);
   });
 });

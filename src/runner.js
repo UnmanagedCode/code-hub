@@ -85,6 +85,23 @@ function settle(c, status, error = null, reason = error) {
   try { if (status !== 'unconfirmed') c.tail.close(); } finally { c.release(); }
 }
 
+// A crash's `error`: its reason line, then what the app wrote last.
+const withTail = (c, reason) => `${reason}\n${c.output.slice(-CRASH_TAIL_CHARS)}`;
+
+// Once ready the log is no longer followed, so the ring still holds the startup
+// output. Refill it with the log's end.
+function refill(c, file) {
+  const tail = appLog.tail(file, OUTPUT_CAP);
+  try {
+    const { text, skipped } = tail.read();
+    c.output = '';
+    c.total = 0;
+    appendOutput(c, text, skipped);
+  } finally {
+    tail.close();
+  }
+}
+
 // Spawn the manifest's blocking start command in its OWN process group
 // (detached ⇒ child is group leader ⇒ pgid === pid), with PORT injected.
 function spawnChild(app, port) {
@@ -110,12 +127,17 @@ function spawnChild(app, port) {
   c.settled = new Promise((resolve) => { c.resolveSettled = resolve; });
 
   proc.on('exit', (code, signal) => {
+    const reason = `start command exited (code=${code}, signal=${signal})`;
     // Exit before readiness = crash; after = the app stopped on its own.
     if (watching(c)) {
       pump(c); // drain the log first so the tail (and raceSettle's EADDRINUSE check) sees the app's last output
-      const reason = `start command exited (code=${code}, signal=${signal})`;
-      settle(c, 'crashed', `${reason}\n${c.output.slice(-CRASH_TAIL_CHARS)}`, reason);
-    } else if (c.status === 'ready') c.status = 'exited';
+      settle(c, 'crashed', withTail(c, reason), reason);
+    } else if (c.status === 'ready') {
+      try { refill(c, file); } catch (e) { console.error(`[runner] ${app.id}: reading its last output failed: ${e.message}`); }
+      c.status = 'exited';
+      c.error = withTail(c, reason);
+      c.reason = reason;
+    }
     changed(app.id);
   });
   proc.on('error', (e) => settle(c, 'crashed', e.message));

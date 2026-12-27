@@ -5,6 +5,7 @@ import { AppCard } from './AppCard';
 import { FEEDBACK_MS } from './CopyButton';
 import { HubProvider } from '@/hub';
 import { EXPANDED_CARDS_KEY } from '@/lib/cardExpansion';
+import { parseDirectLink } from '@/lib/directLink';
 import { PASSWORD_MASK, pausedNotice } from '@/lib/shareState';
 import type { App, HubEnvironment, RelayInfo, Tunnel } from '@/lib/types';
 import { app, link, listing, stubFetch } from '@/test/fixtures';
@@ -21,6 +22,8 @@ function renderCard(a: App, worktrees: App[] = [], expanded: string[] = [], envi
 }
 
 const card = (name: string) => screen.getByRole('article', { name });
+/** The links that lead away from code-hub: all but the direct links. */
+const otherLinks = (el: Element) => [...el.querySelectorAll('a')].filter((a) => !a.href.startsWith(`${location.origin}/?open=`));
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -42,7 +45,7 @@ describe('content renders as text', () => {
   });
 
   // Invariant: a URL from data that is not absolute http(s) is shown as text and never becomes a link,
-  // and the Open button that would carry it is not rendered.
+  // and no Open link carries it.
   it('javascript: and data: route and share URLs render as text, not links', () => {
     const js = 'javascript:alert(1)';
     const data = 'data:text/html,<script>alert(2)</script>';
@@ -51,8 +54,7 @@ describe('content renders as text', () => {
       routes: [{ name: 'Main', path: '/', urls: [js, data] }],
       tunnel: { kind: 'lan', url: js, urls: [js, data], auth: false, links: [link(js, { urls: [js, data], openUrl: data })] },
     }), [], ['x']);
-    for (const a of container.querySelectorAll('a')) expect(a.getAttribute('href')).toMatch(/^https?:/);
-    expect(container.querySelectorAll('a')).toHaveLength(0);
+    expect(otherLinks(container)).toHaveLength(0);
     expect(screen.getAllByText(js).length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText(data).length).toBeGreaterThanOrEqual(2);
     expect(screen.queryByRole('link', { name: /open/i })).toBeNull();
@@ -81,8 +83,35 @@ describe('route URLs', () => {
     renderCard(app({ id: 'web', status: 'ready', routes: [{ name: 'Main', path: '/', urls: ['http://172.17.0.2:5000/', 'http://10.0.0.5:5000/'] }] }), [], ['web']);
     const routes = screen.getByRole('list', { name: 'Routes' });
     expect(screen.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe('http://172.17.0.2:5000/');
-    const hrefs = within(routes).getAllByRole('link').map((a) => a.getAttribute('href'));
+    const hrefs = otherLinks(routes).map((a) => a.getAttribute('href'));
     expect(hrefs).toEqual(['http://172.17.0.2:5000/', 'http://10.0.0.5:5000/']);
+  });
+});
+
+describe('direct links', () => {
+  // Invariant: each route of an expanded card has its own direct link, in a new tab, and a Copy for the same address.
+  it('one per route, with a Copy', async () => {
+    const user = userEvent.setup();
+    const routes = [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }, { name: 'Editor', path: '/edit?a=1&b=x y', urls: ['http://127.0.0.1:5000/edit?a=1&b=x%20y'] }];
+    renderCard(app({ id: 'web:feat', name: 'web', isWorktree: true, branch: 'feat', status: 'running', routes }), [], ['web:feat']);
+    for (const r of routes) {
+      const a = screen.getByRole('link', { name: `Direct link to ${r.name}` }) as HTMLAnchorElement;
+      expect(parseDirectLink(new URL(a.href).search)).toStrictEqual({ app: 'web:feat', route: r.path });
+      expect(a.target).toBe('_blank');
+      await user.click(screen.getByRole('button', { name: `Copy direct link to ${r.name}` }));
+      expect(await navigator.clipboard.readText()).toBe(a.href);
+    }
+  });
+  // Invariant: a direct link leads to the hub the page is on, under any mount.
+  it('under a mount: the hub\'s own address', () => {
+    history.replaceState(null, '', '/plugins/code-hub/');
+    try {
+      renderCard(app({ id: 'web', status: 'running', routes: [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }] }), [], ['web']);
+      const url = new URL((screen.getByRole('link', { name: 'Direct link' }) as HTMLAnchorElement).href);
+      expect(url.origin + url.pathname).toBe(`${location.origin}/plugins/code-hub/`);
+    } finally {
+      history.replaceState(null, '', '/');
+    }
   });
 });
 
@@ -181,26 +210,23 @@ function expectOnlyRealButtons(scope: Element) {
 }
 
 describe('refused URLs', () => {
-  // Invariant: a route whose URL is refused gets no Open control (controls row included) and shows only as text.
-  it('the controls row renders no Open control for a refused route URL', () => {
+  // Invariant: a route whose URL is refused can't be opened from the controls row, and its URL doesn't show there.
+  it('the controls row offers no link for a refused route URL', () => {
     renderCard(app({ id: 'x', status: 'running', routes: [{ name: 'Main', path: '/', urls: ['javascript:alert(1)'] }] }));
     const c = card('x');
-    expect(within(c).queryByText(/^Open/)).toBeNull();
-    expect(within(c).queryByRole('button', { name: /open/i })).toBeNull();
-    expect(within(c).queryByRole('link', { name: /open/i })).toBeNull();
+    expect((within(c).getByRole('button', { name: /open/i }) as HTMLButtonElement).disabled).toBe(true);
     expect(c.querySelectorAll('a')).toHaveLength(0);
     expect(within(c).queryByText('javascript:alert(1)')).toBeNull();
     expectOnlyRealButtons(c);
   });
 
-  // Invariant: expanded, the refused URL is listed as plain text once, still with no Open control.
-  it('an expanded card shows a refused route URL as text with no Open control', () => {
+  // Invariant: expanded, the refused URL is listed as plain text once, still with nothing to open.
+  it('an expanded card shows a refused route URL as text with no link', () => {
     renderCard(app({ id: 'x', status: 'running', routes: [{ name: 'Main', path: '/', urls: ['javascript:alert(1)'] }] }), [], ['x']);
     const c = card('x');
     const routes = within(c).getByRole('list', { name: 'Routes' });
     expect(within(routes).getAllByText('javascript:alert(1)')).toHaveLength(1);
-    expect(within(c).queryByText(/^Open/)).toBeNull();
-    expect(within(c).queryByRole('link', { name: /open/i })).toBeNull();
+    expect(otherLinks(c)).toHaveLength(0);
     expectOnlyRealButtons(c);
   });
 
@@ -375,12 +401,12 @@ describe('unconfirmed and control groups', () => {
     expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
   });
 
-  // Invariant: in every status Stop and Restart sit apart from the group Start is in (the one Settings stays in).
-  it.each(['stopped', 'starting', 'ready', 'running', 'unconfirmed', 'crashed'] as const)('%s: Stop and Restart are never in Start\'s group', (status) => {
+  // Invariant: in every status Stop and Restart sit apart from the group the main button leads (the one Settings stays in).
+  it.each(['stopped', 'starting', 'ready', 'running', 'unconfirmed', 'crashed'] as const)('%s: Stop and Restart are never in the main button\'s group', (status) => {
     renderCard(app({ id: 'web', status, routes }));
     const group = screen.getByRole('button', { name: 'Settings' }).parentElement!;
-    const start = screen.queryByRole('button', { name: 'Start' });
-    if (start) expect(group.firstElementChild).toBe(start);
+    const main = { stopped: 'Start', crashed: 'Start', starting: 'Starting' }[status as string];
+    expect(group.firstElementChild).toBe(main ? screen.getByRole('button', { name: main }) : screen.getByRole('link', { name: 'Open' }));
     expect(within(group).queryByRole('button', { name: 'Stop' })).toBeNull();
     expect(within(group).queryByRole('button', { name: 'Restart' })).toBeNull();
     const up = status !== 'stopped' && status !== 'crashed';
@@ -565,12 +591,14 @@ describe('collapsible card', () => {
   });
 
   // Invariant: with several routes each gets its own named Open in the controls row, collapsed.
-  it('several routes: one named Open per route while collapsed', () => {
+  it('several routes: one Open per route, each named, while collapsed', () => {
     renderCard(app({ id: 'web', status: 'running', routes: [
       { name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] },
       { name: 'Editor', path: '/editor.html', urls: ['http://127.0.0.1:5000/editor.html'] },
     ] }));
-    expect(screen.getByRole('link', { name: 'Open Main' }).getAttribute('href')).toBe('http://127.0.0.1:5000/');
+    const main = screen.getByRole('link', { name: 'Open Main' });
+    expect(main.getAttribute('href')).toBe('http://127.0.0.1:5000/');
+    expect(main.textContent).toBe('Open');
     expect(screen.getByRole('link', { name: 'Open Editor' }).getAttribute('href')).toBe('http://127.0.0.1:5000/editor.html');
   });
 

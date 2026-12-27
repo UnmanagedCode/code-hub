@@ -372,6 +372,29 @@ test('a manual share overlapping an in-flight auto-share is refused; one child, 
   await waitFor(() => !pidAlive(pids[0]));
 });
 
+// Invariant: `?until=started` answers on readiness while the auto-share is still coming up, and the plain wait
+// answers only once that share is up; any other `until` is a 400.
+test('GET settled?until=started does not wait for the auto-share', async (t) => {
+  const { root, base } = await boot(t);
+  const cf = gatedCloudflared(t, root);
+  await j(base, 'PUT', '/api/apps/app/settings', { autoShare: { mode: 'tunnel' } });
+  await j(base, 'POST', '/api/apps/app/start');
+  const order = [];
+  const whole = settled(base).then(() => order.push('settled'));
+  assert.deepEqual((await j(base, 'GET', '/api/apps/app/settled?until=started')).body, { id: 'app', settled: true });
+  order.push('started');
+  const app = await getApp(base);
+  assert.equal(app.status, 'ready');
+  assert.equal(app.autoShareStatus, 'pending');
+  await cf.open();
+  await whole;
+  assert.deepEqual(order, ['started', 'settled']);
+  assert.equal((await getApp(base)).tunnel?.kind, 'tunnel');
+  for (const q of ['until=', 'until=ready', 'until=started&until=started']) {
+    assert.equal((await j(base, 'GET', `/api/apps/app/settled?${q}`)).status, 400, q);
+  }
+});
+
 // Invariant: a share still in flight when its app is stopped commits nothing —
 // its tunnel child is killed, its proxy is closed and no share is left on any record.
 test('Stop during an in-flight auto-share leaves no tunnel child behind', async (t) => {
