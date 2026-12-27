@@ -141,6 +141,26 @@ test('a login made while the app is down is kept', async (t) => {
   assert.equal(await status(s, pair(down.set[0])), 200);
 });
 
+// Invariant: the app's error statuses, the 502 and the 503 of an app that goes down mid-request all carry the login cookie.
+test('whatever answers a request past the gate carries the login', async (t) => {
+  const app = http.createServer((req, res) => { res.writeHead(404); res.end(); });
+  await new Promise((r) => app.listen(0, '127.0.0.1', r));
+  const close = () => new Promise((r) => { app.close(r); app.closeAllConnections(); });
+  t.after(close);
+  const { port } = app.address();
+  let targets = [];
+  const s = await share(t, () => (targets.length > 1 ? targets.shift() : targets[0]));
+  const answer = async (...ports) => {
+    targets = ports;
+    const res = await logIn(s);
+    return [res.status, res.set.length];
+  };
+  assert.deepEqual(await answer(port), [404, 1]);
+  await close();
+  assert.deepEqual(await answer(port), [502, 1]);
+  assert.deepEqual(await answer(port, null), [503, 1]);
+});
+
 // Invariant: a login cookie holds on another proxy with the same key, app and login.
 test('a login cookie works on a new proxy with the same key, app and login', async (t) => {
   const port = await upstream(t);
@@ -148,15 +168,19 @@ test('a login cookie works on a new proxy with the same key, app and login', asy
   assert.equal(await status(await share(t, port), cookie), 200);
 });
 
-// Invariant: a change of either half of the login refuses the cookie from the next request.
+// Invariant: any change of the login, one that keeps the joined text of its halves included, refuses the cookie from the next request; a Basic Auth login sent along with that stale cookie gets a working one.
 test('changing the username, or the password, ends a login cookie at once', async (t) => {
   const port = await upstream(t);
-  for (const change of [{ username: 'bob' }, { password: 'other' }]) {
+  for (const change of [{ username: 'bob' }, { password: 'other' }, { username: 'anno', password: 'pen sesame' }]) {
     const s = await share(t, port);
     const cookie = await loginCookie(s);
     assert.equal(await status(s, cookie), 200);
     s.proxy.setCredentials(change);
     assert.equal(await status(s, cookie), 401, JSON.stringify(change));
+    const now = { ...LOGIN, ...change };
+    const again = await get(s, { headers: { cookie, authorization: basic(now.username, now.password) } });
+    assert.equal(again.set.length, 1, JSON.stringify(change));
+    assert.equal(await status(s, pair(again.set[0])), 200);
   }
 });
 
@@ -173,7 +197,7 @@ test('a login cookie ends 30 days after its last renewal', async (t) => {
   assert.equal(await status(s, forged), 401);
 });
 
-// Invariant: a login cookie is renewed once it is a day old and not before, whatever other credentials come with it.
+// Invariant: a login cookie is renewed once it is a day old and not before, whatever other credentials come with it; a link cookie alone gets none.
 test('regular use renews, but not on every response', async (t) => {
   const s = await share(t, await upstream(t));
   const link = await linkCookie(s);
@@ -182,6 +206,8 @@ test('regular use renews, but not on every response', async (t) => {
   assert.deepEqual((await get(s, { headers: { cookie } })).set, []);
   assert.deepEqual((await logIn(s, { cookie })).set, []);
   s.clock.t = START + DAY;
+  assert.deepEqual((await get(s, { headers: { cookie: link } })).set, []);
+  assert.equal((await logIn(s, { cookie })).set.length, 1);
   const { set } = await get(s, { headers: { cookie: `${link}; ${cookie}` } });
   assert.equal(set.length, 1);
   assert.notEqual(pair(set[0]), cookie);
@@ -198,6 +224,15 @@ test('a login cookie works only for its own app', async (t) => {
   const [, valueA] = (await loginCookie(a)).split('=');
   const [nameB] = (await loginCookie(b)).split('=');
   assert.equal(await status(b, `${nameB}=${valueA}`), 401);
+});
+
+// Invariant: an app id that is no valid cookie name still gives cookies with valid names that work.
+test('any app id makes a valid cookie name', async (t) => {
+  const s = await share(t, await upstream(t), { appId: 'prøj ☃:k' });
+  for (const cookie of [await linkCookie(s), await loginCookie(s)]) {
+    assert.match(cookie, /^[A-Za-z0-9_-]+=/);
+    assert.equal(await status(s, cookie), 200);
+  }
 });
 
 // Invariant: a login cookie's value depends on the key, and doesn't carry the password.
@@ -254,22 +289,24 @@ test('link and login cookies do not replace each other', async (t) => {
   }
 });
 
-// Invariant: a response carrying a hub cookie keeps the app's cookies and browser caching but is closed to shared caches; any other response is the app's own.
+// Invariant: a response carrying a hub cookie keeps the app's cookies, other headers and browser caching but is closed to shared caches; any other response is the app's own.
 test("the app's own cookies and caching survive", async (t) => {
   const cases = [
     { sent: { 'set-cookie': ['a=1; Path=/', 'b=2'] }, cache: 'private' },
     { sent: { 'cache-control': 'public, max-age=600, s-maxage=900' }, cache: 'max-age=600, private' },
     { sent: { 'cache-control': 'no-store' }, cache: 'no-store, private' },
+    { sent: { 'cache-control': 'Public, S-MaxAge=9, Private, Max-Age=5' }, cache: 'Max-Age=5, private' },
     { sent: { 'cache-control': 'private="a, b", immutable' }, cache: 'immutable, private' },
     { sent: { 'cdn-cache-control': 'max-age=9', 'cloudflare-cdn-cache-control': 'max-age=9', 'surrogate-control': 'max-age=9' }, cache: 'private' },
   ];
   const date = new Date(START).toUTCString();
-  const port = await upstream(t, (req) => ({ date, 'content-length': '2', ...cases[Number(req.url.slice(1))].sent }));
+  const port = await upstream(t, (req) => ({ date, 'content-length': '2', 'x-app': 'yes', ...cases[Number(req.url.slice(1))].sent }));
   const s = await share(t, port);
   const own = (headers) => { const { connection, 'keep-alive': keepAlive, ...rest } = headers; return rest; };
   for (const [i, { sent, cache }] of cases.entries()) {
     const first = await get(s, { path: `/${i}`, headers: { authorization: basic() } });
     assert.equal(first.headers['cache-control'], cache, `case ${i}`);
+    assert.equal(first.headers['x-app'], 'yes', `case ${i}`);
     assert.deepEqual(first.set.slice(0, -1), sent['set-cookie'] ?? [], `case ${i}`);
     for (const k of ['cdn-cache-control', 'cloudflare-cdn-cache-control', 'surrogate-control']) assert.equal(first.headers[k], undefined, k);
     const next = await get(s, { path: `/${i}`, headers: { cookie: pair(first.set.at(-1)) } });
@@ -285,7 +322,7 @@ test("the sign-in redirect can't be stored", async (t) => {
   assert.deepEqual([res.status, res.headers['cache-control']], [302, 'no-store']);
 });
 
-// Invariant: both cookies are HttpOnly and SameSite=Lax, and Secure exactly when the proxy serves HTTPS.
+// Invariant: both cookies are kept 30 days for every path, HttpOnly and SameSite=Lax, and Secure exactly when the proxy serves HTTPS.
 test('cookie attributes', async (t) => {
   const port = await upstream(t);
   for (const tls of [cert, null]) {
@@ -293,7 +330,7 @@ test('cookie attributes', async (t) => {
     const lines = [(await signIn(s)).set[0], (await logIn(s)).set[0]];
     for (const line of lines) {
       const attrs = line.split('; ');
-      assert.ok(attrs.includes('HttpOnly') && attrs.includes('SameSite=Lax'), line);
+      for (const want of ['Path=/', 'Max-Age=2592000', 'HttpOnly', 'SameSite=Lax']) assert.ok(attrs.includes(want), line);
       assert.equal(attrs.includes('Secure'), Boolean(tls), line);
     }
   }

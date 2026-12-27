@@ -56,14 +56,17 @@ test('a malformed file is replaced', async (t) => {
   }
 });
 
-// Invariant: a key file that can't be read is left as it is, logged, and still yields a usable key.
+// Invariant: a key file that can't be read is left as it is and logged, and each call still yields a usable key of its own.
 test('an unreadable file breaks nothing', async (t) => {
   await root(t);
   const errors = capture(t, 'error');
-  await fs.mkdir(loginKeyFile(), { recursive: true });
-  assert.equal((await loginKey()).length, 32);
-  assert.ok((await fs.stat(loginKeyFile())).isDirectory());
-  assert.equal(errors.length, 1);
+  // A link to itself: reading it fails, as root too, while a rename would replace it.
+  await fs.symlink(path.basename(loginKeyFile()), loginKeyFile());
+  const [first, second] = [await loginKey(), await loginKey()];
+  assert.deepEqual([first.length, second.length], [32, 32]);
+  assert.notEqual(b64(first), b64(second));
+  assert.ok((await fs.lstat(loginKeyFile())).isSymbolicLink());
+  assert.equal(errors.length, 2);
 });
 
 // Invariant: two processes creating the key at once leave one valid 0600 file, holding one of their keys, and no temporary file.

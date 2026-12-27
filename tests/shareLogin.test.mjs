@@ -56,12 +56,16 @@ async function logIn(port, password, host) {
   return res.set[0];
 }
 
-async function boot(t, { manifest = { start: fakeAppCmd() }, ids = ['app'] } = {}) {
+// `ids`: the apps to start, each with the same stored login; 'app:k' is a worktree of 'app'.
+async function boot(t, { manifests = {}, ids = ['app'] } = {}) {
   process.env.CODEHUB_CLOUDFLARED_BIN = fakeCloudflaredBin;
   process.env.CODEHUB_TAILSCALE_BIN = fakeTailscaleBin;
   const root = await mkRoot();
-  await mkProject(root, 'app', manifest, { git: true });
-  if (ids.includes('app:k')) await mkWorktree(root, 'app', 'k', manifest, { git: true });
+  for (const id of ids) {
+    const manifest = manifests[id] ?? { start: fakeAppCmd() };
+    if (id === 'app:k') await mkWorktree(root, 'app', 'k', manifest, { git: true });
+    else await mkProject(root, id, manifest, { git: true });
+  }
   await appManager.init();
   const server = createServer();
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -86,42 +90,50 @@ async function share(base, id = 'app', mode = MODES.lan) {
 }
 const unshare = (base, id = 'app') => j(base, 'DELETE', appPath(id, '/share'));
 
-for (const [name, mode] of Object.entries(MODES)) {
-  // Invariant: in every share mode, a login cookie from one share of an app holds on its next.
-  test(`${name}: a login survives a re-share`, async (t) => {
-    const { base } = await boot(t);
-    const cookie = await logIn(await share(base, 'app', mode));
-    await unshare(base);
-    assert.equal(await status(await share(base, 'app', mode), cookie), 200);
-  });
-}
-
-// Invariant: a fixed-port LAN share, which binds that port on the LAN address, keeps logins across shares too.
-test('a fixed-port LAN share keeps logins too', { skip: FIXED_PORT_SKIP }, async (t) => {
-  if (!(await altLoopbackBindable())) return t.skip(`${ALT_LOOPBACK} is not bindable on this host`);
-  _setLocalIPv4sProbe(() => [ALT_LOOPBACK]); // the LAN address, distinct from the app's 127.0.0.1
-  t.after(() => _setLocalIPv4sProbe(null));
-  const port = await nonEphemeralPort(t);
-  const { base } = await boot(t, { manifest: { start: fakeAppCmd(), port } });
-  assert.equal(await share(base), port);
-  const cookie = await logIn(port, undefined, ALT_LOOPBACK);
-  await unshare(base);
-  assert.equal(await share(base), port);
-  assert.equal(await status(port, cookie, ALT_LOOPBACK), 200);
-});
-
-// Invariant: a project and its worktree with one stored login refuse each other's cookie, and one browser holds both.
-test('a project and its worktree with the same login stay apart', async (t) => {
-  const { base } = await boot(t, { ids: ['app', 'app:k'] });
-  const ports = [await share(base, 'app'), await share(base, 'app:k')];
-  const cookies = [await logIn(ports[0]), await logIn(ports[1])];
+// Two apps with one login, shared on `ports`: each refuses the other's cookie,
+// also under its own cookie name, and one browser holds both.
+async function assertApart(ports, cookies, host) {
   const [names, values] = [0, 1].map((i) => cookies.map((c) => c.split('=')[i]));
   assert.notEqual(names[0], names[1]);
   for (const [mine, theirs] of [[0, 1], [1, 0]]) {
-    assert.equal(await status(ports[mine], cookies[theirs]), 401);
-    assert.equal(await status(ports[mine], `${names[mine]}=${values[theirs]}`), 401);
-    assert.equal(await status(ports[mine], cookies.join('; ')), 200);
+    assert.equal(await status(ports[mine], cookies[theirs], host), 401);
+    assert.equal(await status(ports[mine], `${names[mine]}=${values[theirs]}`, host), 401);
+    assert.equal(await status(ports[mine], cookies.join('; '), host), 200);
   }
+}
+
+for (const [name, mode] of Object.entries(MODES)) {
+  // Invariant: in every share mode, a login cookie from one share of an app holds on its next, and a project and its worktree with one stored login stay apart.
+  test(`${name}: a login survives a re-share and stays with its app`, async (t) => {
+    const { base } = await boot(t, { ids: ['app', 'app:k'] });
+    // A Funnel port holds one tailscale share.
+    const other = name === 'tailscale' ? { ...mode, funnelPort: 8443 } : mode;
+    const ports = [await share(base, 'app', mode), await share(base, 'app:k', other)];
+    const cookies = [await logIn(ports[0]), await logIn(ports[1])];
+    await assertApart(ports, cookies);
+    await unshare(base);
+    assert.equal(await status(await share(base, 'app', mode), cookies[0]), 200);
+  });
+}
+
+// Invariant: fixed-port LAN shares, which bind the app's port on the LAN address, keep logins across shares and apart between apps.
+test('fixed-port LAN shares keep logins too', { skip: FIXED_PORT_SKIP }, async (t) => {
+  if (!(await altLoopbackBindable())) return t.skip(`${ALT_LOOPBACK} is not bindable on this host`);
+  _setLocalIPv4sProbe(() => [ALT_LOOPBACK]); // the LAN address, distinct from the app's 127.0.0.1
+  t.after(() => _setLocalIPv4sProbe(null));
+  const ids = ['app', 'other'];
+  const ports = [await nonEphemeralPort(t), await nonEphemeralPort(t)];
+  const manifests = Object.fromEntries(ids.map((id, i) => [id, { start: fakeAppCmd(), port: ports[i] }]));
+  const { base } = await boot(t, { ids, manifests });
+  const cookies = [];
+  for (const [i, id] of ids.entries()) {
+    assert.equal(await share(base, id), ports[i]);
+    cookies.push(await logIn(ports[i], undefined, ALT_LOOPBACK));
+  }
+  await assertApart(ports, cookies, ALT_LOOPBACK);
+  await unshare(base);
+  assert.equal(await share(base), ports[0]);
+  assert.equal(await status(ports[0], cookies[0], ALT_LOOPBACK), 200);
 });
 
 // Invariant: editing a live share's login refuses its login cookies from the next request.
