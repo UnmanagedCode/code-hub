@@ -1,7 +1,8 @@
 // The shapes `GET api/apps` and the share endpoints answer with (src/appManager.js `list()`, `share()`,
 // `updateShareCredentials()`, `setShareAuth()`); docs/protocol.md is the contract.
 
-export type AppStatus = 'stopped' | 'starting' | 'ready' | 'running' | 'crashed';
+/** `unconfirmed`: the process is alive but readiness was not confirmed. `crashed`: it exited or never spawned. */
+export type AppStatus = 'stopped' | 'starting' | 'ready' | 'running' | 'unconfirmed' | 'crashed';
 export type ShareKind = 'lan' | 'tunnel' | 'tailscale';
 export type SortKey = 'edited' | 'name' | 'status';
 

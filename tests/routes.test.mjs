@@ -124,7 +124,7 @@ test('a crashed app keeps manifestError null and can be restarted from the UI', 
   assert.equal(res.status, 200);
 });
 
-test('a pathological readyWhen leaves /api/health responsive and fails readiness with a named deadline error', async (t) => {
+test('a pathological readyWhen leaves /api/health responsive and leaves the app unconfirmed with a named deadline error', async (t) => {
   const root = await mkRoot();
   await mkProject(root, 'app', { start: fakeAppCmd('backtrack'), readyWhen: '(a|a)+$' });
   const { server, base } = await boot(root);
@@ -143,10 +143,10 @@ test('a pathological readyWhen leaves /api/health responsive and fails readiness
     maxLatency = Math.max(maxLatency, Date.now() - t0);
     assert.equal(health.status, 200);
     app = (await j(base, 'GET', '/api/apps')).body.apps.find((a) => a.id === 'app');
-    if (app.status === 'crashed') break;
+    if (app.status === 'unconfirmed') break;
     await new Promise((r) => setTimeout(r, 25));
   }
-  assert.equal(app.status, 'crashed');
+  assert.equal(app.status, 'unconfirmed');
   assert.ok(app.error.includes('(a|a)+$'), app.error);
   assert.match(app.error, /readyWhen .*deadline.*stopped/);
   assert.ok(maxLatency < MAX_STALL_MS, `health stalled ${maxLatency}ms`);

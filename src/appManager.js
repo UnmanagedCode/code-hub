@@ -314,8 +314,9 @@ function funnelOccupancy() {
 // The loopback mirror set and the bridge forwarder set are derived from the
 // store each mutation persists: every ready app but the always-on host
 // conductor (code-hub never started it). Also run when a start's readiness
-// settles (see start()), when a child exits (see runner.onExit below), so a
-// crash drops its exposures without waiting for a persist, when a host client
+// settles (see start()), on a runner change (see runner.onChange below: a child
+// exiting, so a crash drops its exposures without waiting for a persist, or an
+// unconfirmed one turning ready or starting to listen), when a host client
 // finds a mirrored port refusing, when a LAN share starts, when any share ends
 // (see shareNow), and when the hub settings change. An ADOPTED app
 // (no child of ours to exit) that dies is noticed by either that refusal or a
@@ -325,13 +326,14 @@ async function persist() {
   await state.save(store);
 }
 
-// Exposed only once ready, never while starting: where the host's loopback is
-// the app's own (a host-network container), a relay listener bound first would
-// take the app's port before the app could — and a bridge forwarder bound first
-// would take the bridge address from an app about to bind 0.0.0.0.
+// Exposed only once ready, or unconfirmed with its port listening, never before:
+// where the host's loopback is the app's own (a host-network container), a relay
+// listener bound first would take the app's port before the app could — and a
+// bridge forwarder bound first would take the bridge address from an app about
+// to bind 0.0.0.0.
 function appMirrorable(rec) {
   const rt = runner.runtime(rec.id);
-  if (rt) return rt.status === 'ready';
+  if (rt) return rt.status === 'ready' || (rt.status === 'unconfirmed' && rt.listening);
   return state.pidAlive(rec.pid); // adopted after a restart: no runtime, already listening
 }
 
@@ -353,7 +355,7 @@ function syncExposures() {
   bridgeForward.sync(exposed.filter((rec) => !lanShared(rec)).map((rec) => ({ id: rec.id, port: rec.port })), host);
 }
 
-runner.onExit(() => syncExposures());
+runner.onChange(() => syncExposures());
 
 // The URLs of a running app's route: through the host loopback mirror first
 // while there is one, else the bridge address while the app is reachable
@@ -468,6 +470,7 @@ export async function list() {
           status = 'crashed'; error = rt.error;
         } else if (state.pidAlive(rec.pid)) {
           status = rt ? rt.status : 'running'; // no runtime ⇒ adopted after restart
+          if (status === 'unconfirmed') error = rt.error;
         } else {
           // Died without our runtime noticing (e.g. after a code-hub restart).
           // Tear the share down BEFORE dropping the record: the record holds

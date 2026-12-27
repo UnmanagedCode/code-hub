@@ -254,6 +254,33 @@ describe('control states', () => {
   });
 });
 
+describe('unconfirmed and control groups', () => {
+  const routes = [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }];
+
+  // Invariant: an unconfirmed card says why it isn't confirmed, once, and offers Open and Stop but no Start.
+  it('an unconfirmed card shows the notice, Open and Stop, and no Start', () => {
+    renderCard(app({ id: 'web', status: 'unconfirmed', error: 'no answer from /up after 30s', routes }));
+    expect(screen.getByRole('alert').textContent).toContain('no answer from /up after 30s');
+    expect(screen.getAllByText(/no answer from \/up/)).toHaveLength(1);
+    expect(screen.getByRole('link', { name: 'Open' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
+  });
+
+  // Invariant: in every status Stop and Restart sit apart from the group Start is in (the one Settings stays in).
+  it.each(['stopped', 'starting', 'ready', 'running', 'unconfirmed', 'crashed'] as const)('%s: Stop and Restart are never in Start\'s group', (status) => {
+    renderCard(app({ id: 'web', status, routes }));
+    const group = screen.getByRole('button', { name: 'Settings' }).parentElement!;
+    const start = screen.queryByRole('button', { name: 'Start' });
+    if (start) expect(group.firstElementChild).toBe(start);
+    expect(within(group).queryByRole('button', { name: 'Stop' })).toBeNull();
+    expect(within(group).queryByRole('button', { name: 'Restart' })).toBeNull();
+    const up = status !== 'stopped' && status !== 'crashed';
+    expect(!!screen.queryByRole('button', { name: 'Stop' })).toBe(up);
+    expect(!!screen.queryByRole('button', { name: 'Restart' })).toBe(up);
+  });
+});
+
 describe('call sites', () => {
   // Invariant: with a default password, the Edit form's password field starts empty and says the default is kept.
   it('a default password: the field starts blank with the masked placeholder', async () => {

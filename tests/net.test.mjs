@@ -4,7 +4,7 @@ import net from 'node:net';
 import os from 'node:os';
 import cp from 'node:child_process';
 import {
-  allocatePort, isPortFree, probeWildcardHold, enumerateUrls, waitForPort, parseLanIPv4s, localIPv4s, bridgeOnlyLan,
+  allocatePort, isPortFree, probeWildcardHold, enumerateUrls, isListening, parseLanIPv4s, localIPv4s, bridgeOnlyLan,
   bridgeIPv4, _setEnvironmentProbe, _setLocalIPv4sProbe, _setNatAddressProbe, parseWslKernel, classifyEnvironment, natInterfaceIPv4,
   bridgeAddressFor, parseNetworkingMode,
 } from '../src/net.js';
@@ -123,13 +123,13 @@ test('parseLanIPv4s: no matches for unrelated text', () => {
   assert.deepEqual(parseLanIPv4s('not interface output at all'), []);
 });
 
-test('waitForPort resolves once something is listening, rejects otherwise', async () => {
+test('isListening answers whether a localhost port accepts a connection', async () => {
   const port = await allocatePort();
-  await assert.rejects(waitForPort(port, { timeoutMs: 300, intervalMs: 50 }));
+  assert.equal(await isListening(port), false);
 
   const srv = net.createServer();
   await new Promise((r) => srv.listen(port, '127.0.0.1', r));
-  await waitForPort(port, { timeoutMs: 1000 });
+  assert.equal(await isListening(port), true);
   await new Promise((r) => srv.close(r));
 });
 

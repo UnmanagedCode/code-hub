@@ -1,6 +1,7 @@
 // The Settings dialog's draft and the PUT body it saves, as pure functions of
 // the app and the draft.
 
+import { isUp } from './appView';
 import type { App, AutoShare, ShareKind } from './types';
 
 /** The automation toggles the dialog offers an app; `null` when one is not offered at all. */
@@ -104,7 +105,7 @@ export function portPlaceholder(app: Pick<App, 'manifestPort' | 'source'>): stri
 
 /** Said while the app is up: a changed port takes effect on the next start. */
 export function portNote(app: Pick<App, 'status' | 'port'>): string | null {
-  if (app.status !== 'starting' && app.status !== 'ready' && app.status !== 'running') return null;
+  if (app.status !== 'starting' && !isUp(app.status)) return null;
   if (app.port === undefined) return 'Applies on the next start or restart.';
   return `Applies on the next start or restart — ${app.status === 'starting' ? 'starting' : 'running'} on :${app.port} now.`;
 }

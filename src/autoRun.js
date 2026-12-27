@@ -62,6 +62,7 @@ export async function run({ id, gen, settled, isCurrent, readConfig, share }) {
     const status = await settled;
     const cfg = await readConfig();
     if (!cfg || !isCurrent()) return finish(id, gen, null);
+    if (status === 'unconfirmed') return finish(id, gen, 'app was not confirmed ready — not shared');
     if (status !== 'ready') return finish(id, gen, `app did not become ready (${status}) — not shared`);
     if (!current(id, gen)) return;
     await share(cfg);

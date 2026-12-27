@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { createServer } from '../server.js';
 import * as appManager from '../src/appManager.js';
+import * as runner from '../src/runner.js';
 import { OUTPUT_CAP, CRASH_TAIL_CHARS } from '../src/runner.js';
 import { appSettingsFile } from '../src/appSettings.js';
 import { unregisterInMemory } from '../src/projects.js';
@@ -198,6 +199,24 @@ test('output beyond the retained ring is flagged outputTruncated', async (t) => 
   assert.ok(block.includes('older output was also dropped'));
   assert.ok(block.includes(`last ${CRASH_TAIL_CHARS}`));
   assertTextCovers('list', app, block, 'crashy');
+});
+
+// Invariant: an unconfirmed app validates against the declared schema, carries
+// its reason as `error` with no crash output, and text names the state and why.
+test('an unconfirmed app: json and text name the state and its reason', async (t) => {
+  runner._setReadyTiming({ limitMs: 300, lateMs: 50 });
+  t.after(() => runner._setReadyTiming());
+  const { base } = await boot(t, (r) => mkProject(r, 'slow', { start: fakeAppCmd('gated', path.join(r, '.never')) }));
+  assert.equal((await json(base, 'start_app', { id: 'slow' })).status, 200);
+  await waitFor(async () => appOf(await listJson(base), 'slow').status === 'unconfirmed');
+
+  const app = appOf(await listJson(base), 'slow');
+  assert.equal(app.error, `nothing is listening on port ${app.port} after 0.3s`);
+  assert.equal(app.output, null);
+  const block = blockOf((await prose(base, 'list_apps', {})).body.text, 'slow');
+  assert.ok(block.includes('unconfirmed (running, readiness not confirmed)'), block);
+  assert.ok(block.includes(app.error), block);
+  assertTextCovers('list', app, block, 'slow');
 });
 
 // Invariant: REST and the UI receive exactly today's crash shape: `error`

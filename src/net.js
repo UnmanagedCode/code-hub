@@ -349,20 +349,11 @@ export function defaultGatewayIPv4() {
   try { return parseDefaultRoute(readFileSync('/proc/net/route', 'utf8'))?.gateway ?? null; } catch { return null; }
 }
 
-// Resolve once a TCP connection to localhost:port succeeds, or reject after
-// `timeoutMs`. Polls every `intervalMs`.
-export function waitForPort(port, { timeoutMs = 30000, intervalMs = 200 } = {}) {
-  const deadline = Date.now() + timeoutMs;
-  return new Promise((resolve, reject) => {
-    const attempt = () => {
-      const sock = net.connect(port, '127.0.0.1');
-      sock.once('connect', () => { sock.destroy(); resolve(); });
-      sock.once('error', () => {
-        sock.destroy();
-        if (Date.now() >= deadline) reject(new Error(`port ${port} not listening within ${timeoutMs}ms`));
-        else setTimeout(attempt, intervalMs);
-      });
-    };
-    attempt();
+// True when a TCP connection to localhost:port is accepted right now.
+export function isListening(port) {
+  return new Promise((resolve) => {
+    const sock = net.connect(port, '127.0.0.1');
+    sock.once('connect', () => { sock.destroy(); resolve(true); });
+    sock.once('error', () => { sock.destroy(); resolve(false); });
   });
 }

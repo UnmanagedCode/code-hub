@@ -36,6 +36,16 @@ test('settled crashed → no share → failed with the not-ready message', async
   assert.deepEqual(autoRun.view('crash'), { autoShareStatus: 'failed', autoShareError: 'app did not become ready (crashed) — not shared', autoStartError: null });
 });
 
+// Invariant: an app left unconfirmed is never auto-shared, and says so.
+test('settled unconfirmed → no share → failed with the not-confirmed message', async () => {
+  const gen = autoRun.begin('unsure', { autoShare: true });
+  let shared = false;
+  await autoRun.run({ id: 'unsure', gen, settled: Promise.resolve('unconfirmed'), isCurrent: () => true, readConfig: async () => CFG, share: async () => { shared = true; } });
+  assert.equal(shared, false);
+  assert.equal(autoRun.view('unsure').autoShareStatus, 'failed');
+  assert.equal(autoRun.view('unsure').autoShareError, 'app was not confirmed ready — not shared');
+});
+
 // Invariant: a share refusal (the tailscale 409 included) is recorded with its
 // message and never propagates to the start.
 test('a rejecting share marks failed with its message, and run resolves', async (t) => {
