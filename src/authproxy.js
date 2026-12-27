@@ -119,6 +119,13 @@ function splitHubauth(rawUrl) {
   return { url: path + (kept.length ? `?${kept.join('&')}` : '') + fragment, token };
 }
 
+// The `?…` of a request-target, or '' when it has none.
+function queryOf(target) {
+  const [beforeHash] = target.split('#', 1);
+  const q = beforeHash.indexOf('?');
+  return q === -1 ? '' : beforeHash.slice(q);
+}
+
 // Start an auth proxy in front of `targetPort`. Resolves once it is listening.
 // Returns { port, hosts, auth, username, password, token, setCredentials(), setAuth(), close() }.
 // The password is the caller's `password` (an app's default share login — see
@@ -178,7 +185,6 @@ export async function startAuthProxy(targetPort, { username = 'hub', password = 
     // unauthenticated load of the share link becomes authenticated, and a
     // stale/foreign cookie must never shadow a fresh, valid token.
     if (providedToken !== null && credsMatch(providedToken, token)) {
-      reqUrl.searchParams.delete('__hubauth');
       // `Secure` is added only for an HTTPS proxy (LAN TLS): the browser talks
       // https directly, so the cookie rides an encrypted hop. Plain-LAN,
       // tunnel and tailscale shares serve http on this hop (cloudflared and
@@ -187,9 +193,10 @@ export async function startAuthProxy(targetPort, { username = 'hub', password = 
       const cookie = `${COOKIE_NAME}=${cookieSecret}; Path=/; HttpOnly; SameSite=Lax${secureCookie ? '; Secure' : ''}`;
       res.writeHead(302, {
         'Set-Cookie': cookie,
+        // The query is the request's own, byte for byte less the token.
         // One leading slash: removing dot segments can leave `//host`, which a
         // browser follows off the share.
-        Location: reqUrl.pathname.replace(/^\/+/, '/') + reqUrl.search,
+        Location: reqUrl.pathname.replace(/^\/+/, '/') + queryOf(splitHubauth(req.url).url),
       });
       res.end();
       return;

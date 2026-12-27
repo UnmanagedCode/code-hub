@@ -83,7 +83,7 @@ test('full lifecycle over HTTP: discover → start → share → out-of-date →
   res = await j(base, 'POST', '/api/apps/app/share');
   assert.equal(res.status, 200);
   assert.match(res.body.url, /trycloudflare\.com$/);
-  assert.match(res.body.qrSvg, /<svg/);
+  assert.match(res.body.links[0].qrSvg, /<svg/);
 
   // out-of-date after a new commit in the source dir
   gitCommit(dir);
@@ -207,8 +207,8 @@ test('share stands up a Basic-Auth proxy; unshare tears it down', async (t) => {
   assert.equal(res.status, 200);
   assert.equal(res.body.username, 'hub');
   assert.ok(res.body.password.length >= 20);
-  assert.match(res.body.authUrl, /^https:\/\/.+\.trycloudflare\.com\?__hubauth=[\w-]+$/);
-  assert.match(res.body.qrSvg, /<svg/);
+  assert.match(res.body.links[0].openUrl, /^https:\/\/.+\.trycloudflare\.com\?__hubauth=[\w-]+$/);
+  assert.match(res.body.links[0].qrSvg, /<svg/);
 
   // list() exposes username + proxyPort + the live password (persists across
   // a poll/reload; sourced from the in-memory proxy, never state.json).
@@ -218,18 +218,10 @@ test('share stands up a Basic-Auth proxy; unshare tears it down', async (t) => {
   assert.equal(app.tunnel.auth, true);
   assert.equal(app.tunnel.password, res.body.password);
 
-  // list() also rebuilds authUrl (magic-link, from the live proxy token) and
-  // serves a cached qrSvg — so the QR and Open magic-link survive a full UI
-  // refresh that wipes the client's in-memory share response. authUrl must
-  // carry the same token the proxy holds (matching the share response's).
-  assert.ok(app.tunnel.authUrl);
-  assert.equal(app.tunnel.authUrl, res.body.authUrl);
-  assert.match(app.tunnel.qrSvg, /<svg/);
-  // Two list() calls with no intervening change return the SAME qrSvg (cache
-  // hit — no per-poll QR re-render).
-  const app2 = (await j(base, 'GET', '/api/apps')).body.apps.find((a) => a.id === 'app');
-  assert.equal(app2.tunnel.qrSvg, app.tunnel.qrSvg);
-  assert.equal(app2.tunnel.authUrl, app.tunnel.authUrl);
+  // list() also rebuilds the links from the live proxy token — so the QR and
+  // Open survive a full UI refresh that wipes the client's in-memory share
+  // response.
+  assert.deepEqual(app.tunnel.links, res.body.links);
 
   // The proxy (which cloudflared points at) enforces auth and forwards to the app.
   const pp = app.tunnel.proxyPort;
@@ -259,7 +251,7 @@ test('share mode=lan stands up an HTTP proxy without cloudflared', async (t) => 
   assert.equal(res.status, 200);
   assert.equal(res.body.kind, 'lan');
   assert.equal(res.body.tls, false);
-  assert.match(res.body.authUrl, /^http:\/\/.+\?__hubauth=[\w-]+$/);
+  assert.match(res.body.links[0].openUrl, /^http:\/\/.+\?__hubauth=[\w-]+$/);
   assert.equal(res.body.username, 'hub');
   assert.ok(Array.isArray(res.body.urls));
 
@@ -295,7 +287,7 @@ test('share mode=lan defaults to HTTPS (self-signed): tls:true, https URLs, reac
   const res = await j(base, 'POST', '/api/apps/app/share', { mode: 'lan' }); // no tls flag → default
   assert.equal(res.status, 200);
   assert.equal(res.body.tls, true);
-  assert.match(res.body.authUrl, /^https:\/\/.+\?__hubauth=[\w-]+$/);
+  assert.match(res.body.links[0].openUrl, /^https:\/\/.+\?__hubauth=[\w-]+$/);
   assert.ok(res.body.urls.every((u) => u.startsWith('https://')));
 
   const app = (await j(base, 'GET', '/api/apps')).body.apps.find((a) => a.id === 'app');
@@ -331,7 +323,7 @@ test('re-sharing a LAN app with a different tls swaps the scheme on a fresh prox
   // Re-share with tls:false → plain HTTP on a brand-new proxy; the old one is gone.
   const plain = await j(base, 'POST', '/api/apps/app/share', { mode: 'lan', tls: false });
   assert.equal(plain.body.tls, false);
-  assert.match(plain.body.authUrl, /^http:\/\//);
+  assert.match(plain.body.links[0].openUrl, /^http:\/\//);
   const after = (await j(base, 'GET', '/api/apps')).body.apps.find((a) => a.id === 'app').tunnel.proxyPort;
   assert.notEqual(after, before);
   await assert.rejects(fetch(`http://127.0.0.1:${before}/`));
@@ -371,17 +363,16 @@ test('share mode=lan, auth=false stands up an ungated proxy (no creds, no token 
   assert.equal(res.body.auth, false);
   assert.equal(res.body.username, undefined);
   assert.equal(res.body.password, undefined);
-  assert.equal(res.body.authUrl, undefined);
-  assert.match(res.body.qrSvg, /<svg/); // still handy to scan-to-open
+  assert.equal(res.body.links[0].openUrl, res.body.url);
+  assert.match(res.body.links[0].qrSvg, /<svg/); // still handy to scan-to-open
 
   const app = (await j(base, 'GET', '/api/apps')).body.apps.find((a) => a.id === 'app');
   assert.equal(app.tunnel.auth, false);
   assert.equal(app.tunnel.username, null);
   assert.equal(app.tunnel.password, null);
-  // A no-auth share has no magic-link, but list() still serves the plain-url QR
-  // so the QR survives a UI refresh (the only thing worth scanning is the URL).
-  assert.equal(app.tunnel.authUrl, undefined);
-  assert.match(app.tunnel.qrSvg, /<svg/);
+  // A no-auth share has no token, but list() still serves the plain link and its
+  // QR so they survive a UI refresh.
+  assert.deepEqual(app.tunnel.links, res.body.links);
 
   // No gate at all: a bare, header-less request reaches the app directly.
   const pp = app.tunnel.proxyPort;
@@ -425,19 +416,13 @@ test('PATCH share credentials edits the live proxy in place', async (t) => {
   assert.equal(patch.body.username, 'alice');
   assert.equal(patch.body.password, 'a-new-strong-password');
 
-  // The QR encodes the token URL, which is stable across a creds edit (the
-  // token/URL/proxy are untouched) — so the PATCH returns the SAME qrSvg as
-  // share time (a cache hit), not a fresh one. The client still folds it back
-  // in on the same response shape as the auth-toggle.
-  assert.equal(patch.body.qrSvg, shareRes.body.qrSvg);
-
-  // list() reflects the edit immediately — the unchanged qrSvg (served from the
-  // cache the PATCH just confirmed) and the unchanged authUrl.
+  // The token and URL are untouched by a creds edit, so the links are too: the
+  // PATCH answers with the login alone, and list() serves the same links.
+  assert.deepEqual(patch.body, { id: 'app', username: 'alice', password: 'a-new-strong-password', passwordIsDefault: false });
   const after = (await j(base, 'GET', '/api/apps')).body.apps.find((a) => a.id === 'app');
   assert.equal(after.tunnel.username, 'alice');
   assert.equal(after.tunnel.password, 'a-new-strong-password');
-  assert.equal(after.tunnel.qrSvg, patch.body.qrSvg);
-  assert.equal(after.tunnel.authUrl, shareRes.body.authUrl);
+  assert.deepEqual(after.tunnel.links, shareRes.body.links);
 
   // The old Basic pair is now rejected; the new one is accepted — no restart
   // (same proxyPort as right after share()).
@@ -486,48 +471,27 @@ test('PATCH share/auth flips a live LAN share in place, no restart', async (t) =
   assert.equal((await j(base, 'PATCH', '/api/apps/app/share/auth', {})).status, 400);
   assert.equal((await j(base, 'PATCH', '/api/apps/app/share/auth', { enabled: 'nope' })).status, 400);
 
-  // QR payloads track the gate. Gated: the token URL (authUrl — the token is
-  // stable across a toggle, so it matches the original share QR). Ungated: the
-  // plain URL, no token.
-  const gatedQr = await qrSvg(shareRes.body.authUrl);
-  const plainQr = await qrSvg(shareRes.body.url);
-  assert.equal(shareRes.body.qrSvg, gatedQr); // share started gated → token-URL QR
-
-  // Turn auth off: list() hides creds, proxy forwards with no gate, and the QR
-  // reverts to the plain (token-less) URL.
+  // Turn auth off: list() hides creds and the proxy forwards with no gate.
   const off = await j(base, 'PATCH', '/api/apps/app/share/auth', { enabled: false });
   assert.equal(off.status, 200);
-  assert.equal(off.body.id, 'app');
-  assert.equal(off.body.auth, false);
-  assert.equal(off.body.qrSvg, plainQr);
-  assert.notEqual(off.body.qrSvg, gatedQr);
+  assert.deepEqual(off.body, { id: 'app', auth: false });
   let after = (await j(base, 'GET', '/api/apps')).body.apps.find((a) => a.id === 'app');
   assert.equal(after.tunnel.auth, false);
   assert.equal(after.tunnel.username, null);
   assert.equal(after.tunnel.password, null);
-  // No-auth share has no magic-link (no token path) and serves the plain-url QR.
-  assert.equal(after.tunnel.authUrl, undefined);
-  assert.equal(after.tunnel.qrSvg, plainQr);
   const forwardedNoAuth = await fetch(`http://127.0.0.1:${pp}/`);
   assert.equal(forwardedNoAuth.status, 200);
 
-  // Turn auth back on: same proxyPort, same password as the original share() — no
-  // restart — and the QR flips back to the token URL (was stale: a scan of the
-  // plain QR would 401 against the now-gated proxy).
+  // Turn auth back on: same proxyPort, same password and links as the original
+  // share() — no restart.
   const on = await j(base, 'PATCH', '/api/apps/app/share/auth', { enabled: true });
   assert.equal(on.status, 200);
-  assert.equal(on.body.id, 'app');
-  assert.equal(on.body.auth, true);
-  assert.equal(on.body.qrSvg, gatedQr);
-  assert.notEqual(on.body.qrSvg, plainQr);
+  assert.deepEqual(on.body, { id: 'app', auth: true });
   after = (await j(base, 'GET', '/api/apps')).body.apps.find((a) => a.id === 'app');
   assert.equal(after.tunnel.auth, true);
   assert.equal(after.tunnel.proxyPort, pp);
   assert.equal(after.tunnel.password, shareRes.body.password);
-  // Re-gating brings the magic-link back (rebuilt from the unchanged token)
-  // and flips the cached QR back to the token URL.
-  assert.equal(after.tunnel.authUrl, shareRes.body.authUrl);
-  assert.equal(after.tunnel.qrSvg, gatedQr);
+  assert.deepEqual(after.tunnel.links, shareRes.body.links);
   const gatedNoAuth = await fetch(`http://127.0.0.1:${pp}/`);
   assert.equal(gatedNoAuth.status, 401);
   const gatedAuthed = await fetch(`http://127.0.0.1:${pp}/`, { headers: { authorization: basicAuth('hub', shareRes.body.password) } });
@@ -562,6 +526,85 @@ test('share with an invalid mode → 400', async (t) => {
   assert.equal(res.status, 400);
 });
 
+// --- One link per route ---
+
+// Opens `openUrl`'s path and query on the share's proxy as a browser does (the
+// fragment stays behind), following the sign-in redirect. Returns what the app
+// received.
+async function follow(proxyPort, openUrl) {
+  const { pathname, search } = new URL(openUrl);
+  const at = (path, headers = {}) => fetch(`http://127.0.0.1:${proxyPort}${path}`, { redirect: 'manual', headers });
+  let res = await at(pathname + search);
+  if (res.status === 302) res = await at(res.headers.get('location'), { cookie: res.headers.get('set-cookie').split(';')[0] });
+  assert.equal(res.status, 200);
+  return res.text();
+}
+
+const ROUTES = [
+  { name: 'Main', path: '/app/' },
+  { name: 'Read only', path: '/present?mode=readonly&q=a%20b' },
+  { name: 'Editor', path: '/#/edit' },
+];
+
+for (const [label, body] of [
+  ['tunnel', { mode: 'tunnel' }],
+  ['tailscale', { mode: 'tailscale' }],
+  ['LAN', { mode: 'lan', tls: false }],
+  ['LAN without auth', { mode: 'lan', tls: false, auth: false }],
+]) {
+  test(`a ${label} share has a link and QR per route, each opening its own path`, async (t) => {
+    const root = await mkRoot();
+    await mkProject(root, 'app', { start: fakeAppCmd('echo'), routes: ROUTES });
+    const { server, base } = await boot(root);
+    t.after(async () => { await appManager.stop('app').catch(() => {}); server.close(); await rmRoot(root); });
+    await startApp(base);
+
+    const { body: shared } = await j(base, 'POST', '/api/apps/app/share', body);
+    const { tunnel } = (await j(base, 'GET', '/api/apps')).body.apps.find((a) => a.id === 'app');
+    assert.deepEqual(tunnel.links, shared.links);
+    assert.deepEqual(shared.links.map((l) => [l.name, l.path]), ROUTES.map((r) => [r.name, r.path]));
+    for (const l of shared.links) {
+      assert.equal(l.qrSvg, await qrSvg(l.openUrl));
+      assert.ok(l.urls[0].endsWith(l.path), l.urls[0]);
+      assert.equal(l.openUrl.includes('__hubauth='), body.auth !== false);
+      assert.equal(new URL(l.openUrl).hash, new URL(l.urls[0]).hash);
+    }
+    const received = [];
+    for (const l of shared.links) received.push(await follow(tunnel.proxyPort, l.openUrl));
+    assert.deepEqual(received, ['/app/', '/present?mode=readonly&q=a%20b', '/']);
+  });
+}
+
+test('an app whose only route is not the root links to that route', async (t) => {
+  const root = await mkRoot();
+  await mkProject(root, 'app', { start: fakeAppCmd('echo'), routes: [ROUTES[0]] });
+  const { server, base } = await boot(root);
+  t.after(async () => { await appManager.stop('app').catch(() => {}); server.close(); await rmRoot(root); });
+  await startApp(base);
+
+  const { body } = await j(base, 'POST', '/api/apps/app/share');
+  assert.equal(body.links.length, 1);
+  assert.equal(new URL(body.links[0].openUrl).pathname, '/app/');
+});
+
+test('the LAN auth toggle switches every link between token and plain, and back to the same token', async (t) => {
+  const root = await mkRoot();
+  await mkProject(root, 'app', { start: fakeAppCmd(), routes: ROUTES });
+  const { server, base } = await boot(root);
+  t.after(async () => { await appManager.stop('app').catch(() => {}); server.close(); await rmRoot(root); });
+  await startApp(base);
+  const links = async () => (await j(base, 'GET', '/api/apps')).body.apps.find((a) => a.id === 'app').tunnel.links;
+
+  const { body } = await j(base, 'POST', '/api/apps/app/share', { mode: 'lan', tls: false });
+  await j(base, 'PATCH', '/api/apps/app/share/auth', { enabled: false });
+  const open = await links();
+  assert.deepEqual(open.map((l) => l.openUrl), open.map((l) => l.urls[0]));
+  for (const l of open) assert.equal(l.qrSvg, await qrSvg(l.openUrl));
+
+  await j(base, 'PATCH', '/api/apps/app/share/auth', { enabled: true });
+  assert.deepEqual(await links(), body.links);
+});
+
 // --- Tailscale Funnel share (mode: 'tailscale') ---
 
 // Bring an app up and wait for it to serve, so a share has something behind it.
@@ -593,8 +636,8 @@ test('share mode=tailscale publishes the MagicDNS URL through a gated proxy', as
   // NOT a trycloudflare hostname.
   assert.match(res.body.url, /^https:\/\/[^/]+\.ts\.net$/);
   assert.equal(res.body.auth, true);
-  assert.match(res.body.authUrl, /^https:\/\/[^/]+\.ts\.net\?__hubauth=[\w-]+$/);
-  assert.match(res.body.qrSvg, /<svg/);
+  assert.match(res.body.links[0].openUrl, /^https:\/\/[^/]+\.ts\.net\?__hubauth=[\w-]+$/);
+  assert.match(res.body.links[0].qrSvg, /<svg/);
 
   const app = (await j(base, 'GET', '/api/apps')).body.apps.find((a) => a.id === 'app');
   assert.equal(app.tunnel.kind, 'tailscale');

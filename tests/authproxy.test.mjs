@@ -698,3 +698,25 @@ test('a ?-prefixed __hubauth name is forwarded on an upgrade exactly as over HTT
   assert.match(ws.statusLine, /101/);
   assert.deepEqual(up.seen, [path]); // the HTTP path forwards req.url untouched too
 });
+
+test('the token signs in on a deep path, keeps the other parameters byte for byte, and can be used again', async (t) => {
+  const app = http.createServer((req, res) => { res.writeHead(200); res.end(req.url); });
+  await new Promise((r) => app.listen(0, '127.0.0.1', r));
+  const proxy = await startAuthProxy(app.address().port);
+  t.after(() => { proxy.close(); app.close(); });
+  const at = (path, cookie) => fetch(`http://127.0.0.1:${proxy.port}${path}`, { redirect: 'manual', headers: cookie ? { cookie } : {} });
+  const signIn = async (path) => {
+    const res = await at(path);
+    assert.equal(res.status, 302);
+    return { location: res.headers.get('location'), cookie: res.headers.get('set-cookie').split(';')[0] };
+  };
+
+  const first = await signIn(`/a/b/present?x=a%20b&debug&__hubauth=${proxy.token}&y=+`);
+  assert.equal(first.location, '/a/b/present?x=a%20b&debug&y=+');
+  assert.equal(await (await at(first.location, first.cookie)).text(), '/a/b/present?x=a%20b&debug&y=+');
+
+  const second = await signIn(`/other?__hubauth=${proxy.token}`);
+  assert.equal(second.location, '/other');
+  assert.equal((await at(second.location, second.cookie)).status, 200);
+  assert.equal((await at(first.location, first.cookie)).status, 200);
+});

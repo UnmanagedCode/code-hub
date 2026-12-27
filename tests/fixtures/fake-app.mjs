@@ -46,6 +46,7 @@
 //   crashloud   → prints a HEAD-MARK line, FAKE_APP_CRASH_BYTES (default 5000) filler
 //                 chars and a TAIL-MARK line, then exits 1 without binding.
 //   ignoreterm  → same as default, but SIGTERM is ignored; the child of groupstubborn.
+//   echo        → same as default, but answers each request with its request-target.
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { READY_OVERLAP_CHARS } from '../../src/readyWhen.js';
@@ -97,7 +98,7 @@ if (process.env.FAKE_APP_MODE === 'gated' || process.env.FAKE_APP_MODE === 'gate
 
 const port = Number(process.env.PORT);
 const host = process.env.FAKE_APP_MODE?.endsWith('wildcard') ? '0.0.0.0' : '127.0.0.1';
-const server = http.createServer((req, res) => { res.writeHead(200); res.end('ok'); });
+const server = http.createServer((req, res) => { res.writeHead(200); res.end(process.env.FAKE_APP_MODE === 'echo' ? req.url : 'ok'); });
 if (process.env.FAKE_APP_MODE === 'backtrack') console.log('a'.repeat(32) + '!');
 server.listen(port, host, () => {
   if (process.env.FAKE_APP_MODE === 'split') {

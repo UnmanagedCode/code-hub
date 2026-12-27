@@ -159,7 +159,7 @@ describe('controlsFor', () => {
   });
   // Invariant: a shared app's Share reads "Shared" and is disabled.
   it('shared: the Share control reads Shared and is disabled', () => {
-    expect(controlsFor(app({ status: 'running', tunnel: { url: 'https://x' } }), false).share).toStrictEqual({ label: 'Shared', disabled: true });
+    expect(controlsFor(app({ status: 'running', tunnel: { url: 'https://x', links: [] } }), false).share).toStrictEqual({ label: 'Shared', disabled: true });
   });
 });
 

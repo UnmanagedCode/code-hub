@@ -4,7 +4,7 @@ import { CRASH_TAIL_CHARS } from './runner.js';
 // the json format carries for that tool and shows every non-null
 // value; a boolean renders as its flag when true and is otherwise absent, or an
 // explicit off/no label where the line has one. The declared cuts are the crash
-// tail and `qrSvg`, and the text says so.
+// tail and each link's `qrSvg`, and the text says so.
 
 const list = (xs) => (xs && xs.length ? xs.join(', ') : 'none');
 const orNone = (v) => (v === null || v === undefined || v === '' ? 'none' : v);
@@ -14,7 +14,6 @@ function tunnelLine(t) {
   if (t.username != null) parts.push(`username ${t.username}`);
   if (t.password != null) parts.push(`password ${t.password}`);
   if (t.passwordIsDefault) parts.push('passwordIsDefault');
-  if (t.authUrl) parts.push(`authUrl ${t.authUrl}`);
   if (t.funnelPort != null) parts.push(`funnelPort ${t.funnelPort}`);
   if (t.proxyPort != null) parts.push(`proxyPort ${t.proxyPort}`);
   if (t.urls?.length) parts.push(`urls ${t.urls.join(', ')}`);
@@ -22,8 +21,12 @@ function tunnelLine(t) {
   if (t.fixedPortHolder) parts.push(`fixedPortHolder ${t.fixedPortHolder}`);
   if (t.containerInternal) parts.push('containerInternal');
   if (t.relay) parts.push(`relay ${JSON.stringify(t.relay)}`);
-  if (t.qrSvg) parts.push('qrSvg omitted in text — it is tunnel.qrSvg in list_apps\' json format');
   return parts.join(' · ');
+}
+
+function linksLine(links) {
+  const each = links.map((l) => `${l.name} ${l.path} → ${l.openUrl} · urls ${l.urls.join(', ')}`);
+  return `  share links: ${each.join('; ')} (QR codes omitted in text: tunnel.links[].qrSvg in the json format)`;
 }
 
 function settingsLine(s) {
@@ -53,6 +56,7 @@ function appBlock(a) {
     lines.push(`  routes: ${a.routes.map((r) => `${r.name} ${r.path}${r.urls.length ? ` → ${r.urls.join(', ')}` : ''}`).join('; ')}`);
   }
   if (a.tunnel) lines.push(`  tunnel: ${tunnelLine(a.tunnel)}`);
+  if (a.tunnel?.links.length) lines.push(linksLine(a.tunnel.links));
   lines.push(`  settings: ${settingsLine(a.settings)}`);
   if (a.autoShareStatus) lines.push(`  autoShareStatus ${a.autoShareStatus}`);
   if (a.autoShareError) lines.push(`  autoShareError: ${a.autoShareError}`);

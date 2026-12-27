@@ -281,7 +281,8 @@
                       "tls",
                       "username",
                       "password",
-                      "passwordIsDefault"
+                      "passwordIsDefault",
+                      "links"
                     ],
                     "properties": {
                       "url": {
@@ -388,11 +389,42 @@
                       "passwordIsDefault": {
                         "type": "boolean"
                       },
-                      "authUrl": {
-                        "type": "string"
-                      },
-                      "qrSvg": {
-                        "type": "string"
+                      "links": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "name",
+                            "path",
+                            "urls",
+                            "openUrl",
+                            "qrSvg"
+                          ],
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "path": {
+                              "type": "string"
+                            },
+                            "urls": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              },
+                              "description": "The route's addresses without the sign-in token."
+                            },
+                            "openUrl": {
+                              "type": "string",
+                              "description": "The link to hand out: signs in on opening when auth is on, and works until the share ends."
+                            },
+                            "qrSvg": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "description": "One per route of the app."
                       }
                     }
                   },

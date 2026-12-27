@@ -32,7 +32,7 @@ const WORD: Record<StatusTone, string> = {
 function Meta({ item }: { item: MetaItem }) {
   switch (item.kind) {
     case 'branch':
-      return <Badge variant="info" className="font-mono"><GitBranchIcon aria-hidden />{item.text}</Badge>;
+      return <Badge variant="info" className="max-w-full shrink rounded-md font-mono whitespace-normal"><GitBranchIcon aria-hidden />{item.text}</Badge>;
     case 'alwaysOn':
       return <Badge variant="secondary">{item.text}</Badge>;
     case 'outdated':
@@ -53,7 +53,7 @@ function CardShell({ id, subcard, lifted, label, children }: { id: string; subca
       aria-label={label}
       role="article"
       data-card={id}
-      className={cn('gap-3 border-l-4 px-4 py-3', accentClass(id), subcard && 'bg-muted/40 shadow-none', lifted && 'z-10 scroll-my-1 bg-accent shadow-xl ring-3 ring-primary')}
+      className={cn('gap-3 border-l-4 px-4 py-3 wrap-anywhere', accentClass(id), subcard && 'bg-muted/40 shadow-none', lifted && 'z-10 scroll-my-1 bg-accent shadow-xl ring-3 ring-primary')}
     >
       {children}
     </Card>
@@ -101,18 +101,22 @@ export function AppCard({ app, worktrees = [], subcard = false }: { app: App; wo
   return (
     <CardShell id={app.id} subcard={subcard} lifted={lifted} label={cardLabel(app)}>
       <Collapsible open={open} onOpenChange={() => hub.toggleCard(app.id)} className="flex flex-col gap-3">
-      <div className="flex items-center gap-2">
-        <span className={cn('size-2.5 shrink-0 rounded-full', DOT[tone], app.status === 'starting' && 'animate-pulse motion-reduce:animate-none')} aria-hidden />
-        <h2 className="min-w-0 flex-1 truncate font-semibold">{app.name}</h2>
-        <span className={cn('text-sm', WORD[tone])}>{statusWord(app.status)}</span>
-        {app.port ? <span className="font-mono text-xs text-muted-foreground">:{app.port}</span> : null}
-        {sections.toggle && (
-          <CollapsibleTrigger asChild>
-            <Button variant="ghost" size="icon-sm" className="group" aria-label={`${cardLabel(app)} details`}>
-              <ChevronDownIcon className="transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none" aria-hidden />
-            </Button>
-          </CollapsibleTrigger>
-        )}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-auto items-center gap-2">
+          <span className={cn('size-2.5 shrink-0 rounded-full', DOT[tone], app.status === 'starting' && 'animate-pulse motion-reduce:animate-none')} aria-hidden />
+          <h2 className="min-w-0 font-semibold">{app.name}</h2>
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <span className={cn('text-sm', WORD[tone])}>{statusWord(app.status)}</span>
+          {app.port ? <span className="font-mono text-xs text-muted-foreground">:{app.port}</span> : null}
+          {sections.toggle && (
+            <CollapsibleTrigger asChild>
+              <Button variant="ghost" size="icon-sm" className="group" aria-label={`${cardLabel(app)} details`}>
+                <ChevronDownIcon className="transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none" aria-hidden />
+              </Button>
+            </CollapsibleTrigger>
+          )}
+        </div>
       </div>
       {meta.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -156,9 +160,9 @@ export function AppCard({ app, worktrees = [], subcard = false }: { app: App; wo
 export function OrphanCard({ project, worktrees }: { project: string; worktrees: App[] }) {
   return (
     <CardShell id={project} label={project}>
-      <div className="flex items-center gap-2">
-        <h2 className="min-w-0 flex-1 truncate font-semibold">{project}</h2>
-        <span className="text-sm text-muted-foreground">no main checkout</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="min-w-0 flex-auto font-semibold">{project}</h2>
+        <span className="ml-auto shrink-0 text-sm text-muted-foreground">no main checkout</span>
       </div>
       <Worktrees project={project} worktrees={worktrees} />
     </CardShell>

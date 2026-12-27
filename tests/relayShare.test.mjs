@@ -12,6 +12,7 @@ import * as hostRelay from '../src/hostRelay.js';
 import * as relayStore from '../src/relayStore.js';
 import { _setEnvironmentProbe, _setBridgeProbe } from '../src/net.js';
 import { storeRoot } from '../src/projects.js';
+import { qrSvg } from '../src/qr.js';
 import { startFakeRelay } from './fixtures/fake-relay.mjs';
 import {
   requirePython, startRelay, canConnect, waitFor, relaySecret, RELAY_PROTOCOL as P,
@@ -25,7 +26,7 @@ const BRIDGE_ONLY = { eth0: [{ family: 'IPv4', address: '172.17.0.5', internal: 
 
 // A code-hub in a container with running fake apps `ids`, served over HTTP,
 // its relay client started like server.js does: { root, base }.
-async function boot(t, { ids = ['app'], interfaces, env = 'container' } = {}) {
+async function boot(t, { ids = ['app'], interfaces, env = 'container', routes } = {}) {
   process.env.CODEHUB_CLOUDFLARED_BIN = fakeCloudflaredBin;
   process.env.CODEHUB_TAILSCALE_BIN = fakeTailscaleBin;
   if (interfaces) t.mock.method(os, 'networkInterfaces', () => interfaces);
@@ -34,7 +35,7 @@ async function boot(t, { ids = ['app'], interfaces, env = 'container' } = {}) {
   hostRelay._setLoopbackDialHost('127.0.0.1');
   relayStore._setHostPollMs(50);
   const root = await mkRoot();
-  for (const id of ids) await mkProject(root, id, { start: fakeAppCmd() });
+  for (const id of ids) await mkProject(root, id, { start: fakeAppCmd(), routes });
   await appManager.init();
   await hostRelay.init();
   const server = createServer();
@@ -100,7 +101,7 @@ test('W1: zero-config — a TLS LAN share serves host URLs with the gate intact'
   assert.equal(s.url, tunnel.url, 'the share answer already carries the host URL');
 
   assert.equal((await hit(tunnel.url)).status, 401);
-  const exchanged = await hit(s.authUrl);
+  const exchanged = await hit(s.links[0].openUrl);
   assert.equal(exchanged.status, 302);
   const cookie = exchanged.headers['set-cookie'][0].split(';')[0];
   assert.equal((await hit(tunnel.url, { Cookie: cookie })).status, 200);
@@ -142,7 +143,7 @@ for (const env of ['container', 'wsl']) {
 test('W2: a relay started after the share picks it up, SAN included', async (t) => {
   if (!requirePython(t)) return;
   if (!(await altLoopbackBindable())) { t.skip(`${ALT_LOOPBACK} is not bindable on this host (no loopback alias)`); return; }
-  const { root, base } = await boot(t);
+  const { root, base } = await boot(t, { routes: [{ name: 'Main', path: '/' }, { name: 'Editor', path: '/edit' }] });
   const s = (await share(base, {})).body;
   assert.equal(s.relay, null, 'no relay yet');
   assert.equal(portOf(s.url), s.proxyPort);
@@ -152,6 +153,14 @@ test('W2: a relay started after the share picks it up, SAN included', async (t) 
   assert.ok(Date.now() - startedAt < 3000);
   const tunnel = await tunnelOf(base);
   assert.equal(tunnel.url, `https://${ALT_LOOPBACK}:${tunnel.relay.port}`);
+  // Every route's link and QR follow the share to its new address.
+  for (const [i, path] of ['', '/edit'].entries()) {
+    const { urls, openUrl, qrSvg: svg } = tunnel.links[i];
+    assert.deepEqual(urls, [`${tunnel.url}${path}`]);
+    assert.ok(openUrl.startsWith(`${tunnel.url}${path}?__hubauth=`), openUrl);
+    assert.equal(svg, await qrSvg(openUrl));
+    assert.notEqual(svg, s.links[i].qrSvg);
+  }
   const san = await new Promise((resolve, reject) => {
     const sock = tls.connect({ host: ALT_LOOPBACK, port: tunnel.relay.port, rejectUnauthorized: false }, () => { resolve(sock.getPeerCertificate().subjectaltname); sock.destroy(); });
     sock.on('error', reject);

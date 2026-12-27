@@ -27,7 +27,7 @@ export function AppControls({ app }: { app: App }) {
           </Button>
         )}
         {openActions(app).map((o) => (
-          <Button key={o.key} asChild variant="outline" size="sm">
+          <Button key={o.key} asChild variant="outline" size="sm" className="h-auto min-h-8 max-w-full shrink py-1 text-left whitespace-normal">
             <ExternalLink url={o.url} fallback="none">
               {o.label}
               <ExternalLinkIcon aria-hidden />

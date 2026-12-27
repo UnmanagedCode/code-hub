@@ -16,6 +16,7 @@ import * as loopbackMirror from './loopbackMirror.js';
 import * as bridgeForward from './bridgeForward.js';
 import * as hubSettings from './hubSettings.js';
 import { appUrls } from './appUrls.js';
+import { shareLinks } from './shareLinks.js';
 import { qrSvg } from './qr.js';
 import { headSha, currentBranch, lastCommitAt } from './git.js';
 import { startAuthProxy } from './authproxy.js';
@@ -364,34 +365,35 @@ function urlsFor(id, port, routePath = '/') {
   return appUrls({ port, routePath, lanIps: localIPv4s(), hostLoopbackPort: loopbackMirror.hostPort(id), bridgeHost: bridgeForward.urlHost(id) });
 }
 
-// Append the share token as a query param so opening/scanning the link
-// exchanges it for an httpOnly cookie server-side (see authproxy.js) — no
-// credentials ever appear in the URL or QR. Handles a URL that may already
-// carry a query string.
-function withToken(url, token) {
-  const sep = url.includes('?') ? '&' : '?';
-  return `${url}${sep}__hubauth=${encodeURIComponent(token)}`;
+// The routes an app is opened at: the manifest's, else a single implicit one at `/`.
+function routeDefsOf(id, manifest) {
+  return manifest?.routes ?? [{ name: manifest?.name ?? id, path: '/' }];
 }
 
-// In-memory QR cache keyed by app id. The QR's only inputs are
-// { url, authUrl } (gated → the token URL via `withToken`; ungated/no-auth →
-// the plain `url`), so an entry is reused until one of them changes —
-// share()/creds-edit/auth-toggle — NOT on every list() call. Lives in memory
-// like the `proxies` map and is cleared in teardownShare. This is what lets
-// list() recover the QR after a UI refresh (state.share is gone) without
-// re-rendering a QR every few seconds. Used by
-// share()/updateShareCredentials()/setShareAuth() AND list(), so the QR served
-// to every client and returned by every PATCH comes from one place.
-const qrCache = new Map(); // id → { key, svg }
+// A share's `links` (see shareLinks.js), each with the QR of its `openUrl`. The
+// token in `openUrl` is exchanged for a cookie server-side (see authproxy.js) —
+// no credentials ever appear in a URL or QR.
+//
+// The set is cached per app and reused until one of the `openUrl`s changes, so a
+// listing renders no QR. Lives in memory like the `proxies` map and is cleared
+// in teardownShare. Used by share() and list(), so every client is served the
+// QRs from one place.
+const qrCache = new Map(); // id → { key, svgs }
 
-async function cachedQrSvg(id, { url, authUrl }) {
-  const key = JSON.stringify({ url, authUrl });
-  const hit = qrCache.get(id);
-  if (hit && hit.key === key) return hit.svg;
-  const svg = await qrSvg(authUrl ?? url);
-  qrCache.set(id, { key, svg });
-  return svg;
+async function linksFor(id, { bases, token, routes }) {
+  const links = shareLinks({ bases, token, routes });
+  const key = JSON.stringify(links.map((l) => l.openUrl));
+  let hit = qrCache.get(id);
+  if (hit?.key !== key) {
+    hit = { key, svgs: await Promise.all(links.map((l) => qrSvg(l.openUrl))) };
+    qrCache.set(id, hit);
+  }
+  return links.map((l, i) => ({ ...l, qrSvg: hit.svgs[i] }));
 }
+
+// The base addresses a share's links are built on, primary first: a LAN share's
+// every address, else its one public URL.
+const shareBases = (t) => (t.urls?.length ? t.urls : [t.url]);
 
 // Merge discoverable apps (main checkouts + worktrees with a `.hub.json`)
 // with running records. A running app whose source dir has since been removed
@@ -414,18 +416,17 @@ export async function list() {
     const manifestError = base.manifestError ?? null;
     let error = manifestError;
     let port, urls, startedSha, tunnelInfo = null;
+    const routeDefs = routeDefsOf(base.id, base.manifest);
 
     if (rec) {
       port = rec.port; urls = urlsFor(base.id, rec.port); startedSha = rec.startedSha;
       // username/password come from the live proxy (proxies map), never
       // from rec.tunnel — that's how the password persists across a page
       // reload (in-memory, for the share's lifetime) without ever touching
-      // state.json. rec.tunnel itself holds only non-secret fields. authUrl and
-      // qrSvg likewise recover from the live proxy: authUrl is rebuilt from the
-      // proxy token, and qrSvg is served from cachedQrSvg (regenerated only on
-      // share/creds-edit/auth-toggle, not per listing) — so a full UI refresh (which
-      // wipes the client's in-memory state.share) still shows the QR and Open's
-      // magic-link. Omitted for a no-auth share (no token path) or a gone proxy.
+      // state.json. rec.tunnel itself holds only non-secret fields. `links`
+      // likewise recover from the live proxy's token (see linksFor), so they
+      // survive a full UI refresh, which wipes the client's in-memory share
+      // response. Plain links for a gone proxy.
       // A tailscale funnel that died on its own (OOM kill, a stray kill) leaves
       // a record advertising a public URL that answers nothing — and keeps
       // refusing every other app's tailscale share on its Funnel port on behalf
@@ -442,8 +443,7 @@ export async function list() {
         const auth = rec.tunnel.auth !== false;
         const username = proxy ? proxy.username : null;
         const password = proxy ? proxy.password : null;
-        const authUrl = proxy && auth ? withToken(url, proxy.token) : null;
-        const svg = proxy ? await cachedQrSvg(base.id, { url, authUrl }) : null;
+        const links = await linksFor(base.id, { bases: shareBases(rec.tunnel), token: proxy && auth ? proxy.token : null, routes: routeDefs });
         tunnelInfo = {
           url, kind: rec.tunnel.kind, urls: rec.tunnel.urls ?? null,
           proxyPort: rec.tunnel.proxyPort ?? null,
@@ -456,8 +456,7 @@ export async function list() {
           // `password` is the real value (the UI's Copy needs it); this flag
           // only tells the UI to mask it on screen.
           username, password, passwordIsDefault: auth && defaultPasswordShares.has(base.id),
-          ...(authUrl ? { authUrl } : {}),
-          ...(svg ? { qrSvg: svg } : {}),
+          links,
         };
       } else {
         tunnelInfo = null;
@@ -491,9 +490,7 @@ export async function list() {
     const branch = base.isWorktree ? (sourceMissing ? (rec?.branch ?? null) : await currentBranch(base.path)) : null;
     const commitAt = sourceMissing ? null : await lastCommitAt(base.path);
 
-    // Named routes from the manifest, else a single implicit route at `/`.
-    // URLs are derived live from the running port and the loopback mirror.
-    const routeDefs = base.manifest?.routes ?? [{ name: base.manifest?.name ?? base.id, path: '/' }];
+    // Route URLs are derived live from the running port and the loopback mirror.
     const routes = routeDefs.map((r) => ({
       name: r.name, path: r.path,
       urls: port ? urlsFor(base.id, port, r.path) : [],
@@ -707,8 +704,8 @@ export async function restart(id) {
 // password are the app's stored default share login where set (see
 // appSettings.js — each field falls back independently to 'hub' / a random
 // password), all kept in memory only for the share (see the `proxies` map).
-// The QR/authUrl carries the token
-// (opening it exchanges the token for an httpOnly session cookie server-side
+// A share's links and their QRs carry the token
+// (opening one exchanges the token for an httpOnly session cookie server-side
 // — no credentials ever appear in the URL); username/password remain
 // available as a Basic-Auth fallback for curl/API clients, and persist
 // (in-memory) for the lifetime of the share — see `list()`.
@@ -793,6 +790,9 @@ async function shareRecord(id, op, { mode, auth, tls, funnelPort }) {
   // Read BEFORE the mode branches: the tailscale branch's slot claim must have
   // no await between its check and the claim.
   const creds = await appSettings.get(id);
+  // The manifest as discovery reads it now, else (the host conductor at an
+  // injected dir, a removed source) none, as list() sees it.
+  const routes = routeDefsOf(id, (await discoverApps()).find((a) => a.id === id)?.manifest);
   // Called right after each branch's proxies.set.
   const markDefault = () => { if (creds.password) defaultPasswordShares.add(id); };
 
@@ -900,7 +900,7 @@ async function shareRecord(id, op, { mode, auth, tls, funnelPort }) {
       rec.tunnel = tunnelRec;
       // A relay change (session up or lost, port bound, addresses changed)
       // re-points the share's URLs — only while this record still holds this
-      // share. The QR follows the URL through cachedQrSvg's key; a new
+      // share. The links and QRs follow them through linksFor's key; a new
       // advertised address joins the certificate's SAN.
       onRelayChange = () => {
         if (store.apps[id] !== rec || rec.tunnel !== tunnelRec) return;
@@ -922,13 +922,9 @@ async function shareRecord(id, op, { mode, auth, tls, funnelPort }) {
     await persist();
     const { url, urls, relay, containerInternal } = rec.tunnel;
     const common = { kind: 'lan', url, urls, tls: useTls, proxyPort: proxy.port, fixedPortFallback, fixedPortHolder, relay, containerInternal };
-    if (!auth) {
-      // Nothing to authenticate — but a QR of the plain URL is still a
-      // handy scan-to-open shortcut.
-      return { ...common, auth: false, qrSvg: await cachedQrSvg(id, { url, authUrl: null }) };
-    }
-    const authUrl = withToken(url, proxy.token);
-    return { ...common, auth: true, authUrl, username: proxy.username, password: proxy.password, passwordIsDefault: defaultPasswordShares.has(id), qrSvg: await cachedQrSvg(id, { url, authUrl }) };
+    const links = await linksFor(id, { bases: shareBases(common), token: auth ? proxy.token : null, routes });
+    if (!auth) return { ...common, auth: false, links };
+    return { ...common, auth: true, links, username: proxy.username, password: proxy.password, passwordIsDefault: defaultPasswordShares.has(id) };
   }
 
   if (mode === 'tailscale') {
@@ -995,8 +991,8 @@ async function shareRecord(id, op, { mode, auth, tls, funnelPort }) {
       committed = true;
       await persist();
 
-      const authUrl = withToken(url, proxy.token);
-      return { kind: 'tailscale', url, funnelPort, auth: true, authUrl, username: proxy.username, password: proxy.password, passwordIsDefault: defaultPasswordShares.has(id), qrSvg: await cachedQrSvg(id, { url, authUrl }) };
+      const links = await linksFor(id, { bases: [url], token: proxy.token, routes });
+      return { kind: 'tailscale', url, funnelPort, auth: true, links, username: proxy.username, password: proxy.password, passwordIsDefault: defaultPasswordShares.has(id) };
     } catch (e) {
       // Hand the slot back to whoever held it, if their funnel survived this
       // attempt: a refusal thrown BEFORE teardownShare (an unavailable daemon)
@@ -1040,8 +1036,8 @@ async function shareRecord(id, op, { mode, auth, tls, funnelPort }) {
   rec.tunnel = { kind: 'tunnel', url, pid, proxyPort: proxy.port, auth: true };
   await persist();
 
-  const authUrl = withToken(url, proxy.token);
-  return { kind: 'tunnel', url, auth: true, authUrl, username: proxy.username, password: proxy.password, passwordIsDefault: defaultPasswordShares.has(id), qrSvg: await cachedQrSvg(id, { url, authUrl }) };
+  const links = await linksFor(id, { bases: [url], token: proxy.token, routes });
+  return { kind: 'tunnel', url, auth: true, links, username: proxy.username, password: proxy.password, passwordIsDefault: defaultPasswordShares.has(id) };
 }
 
 // Edit the active share's Basic-Auth credentials in place — mutates the live
@@ -1070,25 +1066,17 @@ export async function updateShareCredentials(id, { username, password } = {}) {
   }
   proxy.setCredentials({ username: hasUsername ? username.trim() : undefined, password: hasPassword ? password.trim() : undefined });
   if (hasPassword) defaultPasswordShares.delete(id);
-  // The QR encodes the token URL, which is stable across a creds edit (the
-  // token/proxy/URL are untouched), so this is a cache hit — but the field is
-  // still returned so the caller can fold it back into its share state on the
-  // same shape as the auth-toggle response. `auth` is guaranteed true here
-  // (guarded above), so the token URL always exists.
-  const url = store.apps[id].tunnel.url;
-  const authUrl = withToken(url, proxy.token);
   return {
     id, username: proxy.username, password: proxy.password,
     passwordIsDefault: defaultPasswordShares.has(id),
-    qrSvg: await cachedQrSvg(id, { url, authUrl }),
   };
 }
 
 // Flip a live LAN share's auth gate in place — mutates the proxy (see
 // authproxy.js's setAuth), so the share URL/token/proxy port never change.
 // Tunnel and tailscale shares are always gated and reject this (mirrors the
-// same guard in share()); a token/authUrl handed out earlier stays valid
-// either way since the proxy never regenerates them on a toggle.
+// same guard in share()); a link handed out earlier stays valid either way
+// since the proxy never regenerates its token on a toggle.
 export async function setShareAuth(id, enabled) {
   if (typeof enabled !== 'boolean') { const e = new Error("'enabled' must be a boolean"); e.statusCode = 400; throw e; }
   const rec = store.apps[id];
@@ -1100,15 +1088,7 @@ export async function setShareAuth(id, enabled) {
   proxy.setAuth(enabled);
   rec.tunnel.auth = enabled;
   await persist();
-  // The QR tracks the gate: gated → the token URL (the proxy's stable token,
-  // available again now that auth is on); ungated → the plain URL (no token
-  // exists). Returned so the client can refresh the QR shown from the
-  // pre-toggle share response, which would otherwise be stale (a plain QR
-  // scanned after re-gating would 401).
-  const url = rec.tunnel.url;
-  const authUrl = enabled ? withToken(url, proxy.token) : null;
-  const qr = await cachedQrSvg(id, { url, authUrl });
-  return { id, auth: enabled, qrSvg: qr };
+  return { id, auth: enabled };
 }
 
 // Also cancels a share of the current record still in flight: it would

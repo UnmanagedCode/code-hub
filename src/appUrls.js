@@ -15,5 +15,10 @@ export function appUrls({ port, routePath = '/', lanIps = [], hostLoopbackPort =
     primary,
     ...lanIps.filter((ip) => !(bridgePrimary && ip === bridgeHost)).map((ip) => `http://${ip}:${port}`),
   ];
-  return routePath === '/' ? bases : bases.map((b) => b + routePath);
+  return bases.map((b) => joinRoute(b, routePath));
+}
+
+// A route's address under `base`; the root keeps the bare base form.
+export function joinRoute(base, routePath) {
+  return routePath === '/' ? base : base + routePath;
 }

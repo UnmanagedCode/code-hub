@@ -1,6 +1,6 @@
 // App builders and a fetch stub for the component tests.
 import { vi } from 'vitest';
-import type { App, AppsResponse } from '@/lib/types';
+import type { App, AppsResponse, ShareLink } from '@/lib/types';
 
 export const app = (over: Partial<App> = {}): App => ({
   id: 'demo',
@@ -25,6 +25,11 @@ export const app = (over: Partial<App> = {}): App => ({
   manifestError: null,
   alwaysOn: false,
   ...over,
+});
+
+/** A share's link for one route: plain (`openUrl` is the address) and QR-less unless `over` says otherwise. */
+export const link = (url: string, over: Partial<ShareLink> = {}): ShareLink => ({
+  name: 'Main', path: '/', urls: [url], openUrl: url, qrSvg: '', ...over,
 });
 
 export const listing = (apps: App[], over: Partial<AppsResponse> = {}): AppsResponse => ({
