@@ -1,11 +1,13 @@
 import express from 'express';
 import * as appManager from './appManager.js';
 import * as mcp from './mcp.js';
+import { refuseForeignWrites } from './requestOrigin.js';
 
 // Thin HTTP layer over appManager. Error convention matches code-conductor:
 // a thrown error with an optional `statusCode` becomes `{ error }`.
 export function buildRoutes() {
   const r = express.Router();
+  r.use(refuseForeignWrites);
   r.use(express.json({ limit: '256kb' }));
 
   const wrap = (fn) => async (req, res) => {

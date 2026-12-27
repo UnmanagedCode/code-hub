@@ -162,6 +162,16 @@ Surfaces the projects code-conductor knows about that code-hub's own filesystem 
 
 ## HTTP API (`/api`, JSON)
 
+**Writes from another website are refused.** Every method but `GET`, `HEAD` and `OPTIONS`, on every path under `/api` (`refuseForeignWrites` in `src/requestOrigin.js`, before the body is read):
+
+| `Origin` header | Answer |
+|---|---|
+| absent (a worker, the MCP bridge, curl) | passes |
+| an exact `http(s)` origin whose host and port equal `Host`'s, read under `Origin`'s scheme (so a default port may be left out) | passes |
+| anything else, `null` included | `403 { error }`, nothing runs |
+
+A proxy in front of code-hub must therefore forward `Host` and `Origin` unchanged, as code-conductor's proxy, the share proxy and `npm run dev` do. A host name that an attacker points at code-hub's own address (DNS rebinding) passes: code-hub keeps no list of its own names.
+
 | Method + path | Body | Response |
 |---|---|---|
 | `GET /api/health` | — | `{ ok: true }` — cheap liveness probe, independent of `appManager` |
@@ -295,7 +305,7 @@ A failed bind never fails or delays a start, and is **never retried** while the 
 
 ### Errors
 
-Non-2xx responses are `{ error: string }`. Status codes: `400` (the app cannot start — its manifest source failed to parse or validate, and the reason is the app's `manifestError`; a main checkout's stored Settings `port` is not a valid fixed port (start/restart); an invalid `share` `mode`/`auth`/`tls`/`funnelPort`; `auth:false` with `mode:"tunnel"` or `mode:"tailscale"`; a credentials-edit body that's empty/non-string, or targets a no-auth share; a settings `PUT` refused as described above; a non-boolean `enabled` on an auth-toggle, or one targeting a `mode:"tunnel"`/`mode:"tailscale"` share; pinning a worktree or the always-on host; a malformed pin-move body), `404` (unknown/not-running app), `409` (already running / a start or restart already under way, or stopped while one was / an old process group still alive after the stop wait / a declared fixed port already in use / not running for share, or between a restart's two processes / the requested Funnel port is already held by another app's tailscale share / a share of the same running app already in flight / an app stopped, restarted or unshared while its share was coming up, in any mode / no active share for a credentials edit or auth toggle / a pin move naming an unpinned id), `501` (`tunnel`-mode share when cloudflared is absent, `tailscale`-mode share when tailscale is unavailable — reported in preference to the tailscale `409` when both apply, since it is the more actionable of the two), `500` (unexpected, or a funnel tailscale refused — see `mode: "tailscale"`). **Exception: `POST /api/mcp`** replies `200` for every well-formed tool call, including tool-level failures — see below.
+Non-2xx responses are `{ error: string }`. Status codes: `403` (a write whose `Origin` isn't the hub's own, see the top of this section), `400` (the app cannot start — its manifest source failed to parse or validate, and the reason is the app's `manifestError`; a main checkout's stored Settings `port` is not a valid fixed port (start/restart); an invalid `share` `mode`/`auth`/`tls`/`funnelPort`; `auth:false` with `mode:"tunnel"` or `mode:"tailscale"`; a credentials-edit body that's empty/non-string, or targets a no-auth share; a settings `PUT` refused as described above; a non-boolean `enabled` on an auth-toggle, or one targeting a `mode:"tunnel"`/`mode:"tailscale"` share; pinning a worktree or the always-on host; a malformed pin-move body), `404` (unknown/not-running app), `409` (already running / a start or restart already under way, or stopped while one was / an old process group still alive after the stop wait / a declared fixed port already in use / not running for share, or between a restart's two processes / the requested Funnel port is already held by another app's tailscale share / a share of the same running app already in flight / an app stopped, restarted or unshared while its share was coming up, in any mode / no active share for a credentials edit or auth toggle / a pin move naming an unpinned id), `501` (`tunnel`-mode share when cloudflared is absent, `tailscale`-mode share when tailscale is unavailable — reported in preference to the tailscale `409` when both apply, since it is the more actionable of the two), `500` (unexpected, or a funnel tailscale refused — see `mode: "tailscale"`). **Exception: `POST /api/mcp`** replies `200` for every well-formed tool call, including tool-level failures — see below.
 
 ## Host relay protocol (`relay/protocol.json`)
 
