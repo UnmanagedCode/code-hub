@@ -32,7 +32,7 @@ function MayNotReach({ app, route }: { app: App; route: Route }) {
   const shared = app.tunnel && !app.tunnel.paused ? app.tunnel.links.find((l) => l.path === route.path) : undefined;
   return (
     <div className="flex flex-col gap-1">
-      <p>This device may not reach it{shared && ', except through its share:'}</p>
+      <p>This device may not reach it{shared ? ', except through its share:' : '.'}</p>
       {shared && <ExternalLink url={shared.openUrl} className="text-primary hover:underline">Open the shared link</ExternalLink>}
     </div>
   );
@@ -130,7 +130,7 @@ export function OpenPage({ link, goTo, onLeave }: { link: DirectLink; goTo: (url
   const controls = view.kind !== 'offline' && view.kind !== 'broken' && app && route;
   return (
     <section aria-labelledby="open-title" className="mx-auto flex w-full max-w-xl flex-1 flex-col gap-4 pt-4 wrap-anywhere">
-      <Button variant="ghost" size="sm" className="w-fit" onClick={onLeave}>
+      <Button variant="ghost" size="sm" className="-ml-2.5 w-fit" onClick={onLeave}>
         <ArrowLeftIcon aria-hidden />
         All apps
       </Button>
