@@ -4,6 +4,7 @@ import http from 'node:http';
 import net from 'node:net';
 import * as runner from '../src/runner.js';
 import { allocatePort } from '../src/net.js';
+import os from 'node:os';
 import path from 'node:path';
 import { promises as fs, existsSync, readFileSync, writeFileSync, statSync, openSync, closeSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -194,13 +195,13 @@ test('apps are spawned with code-hub\'s environment and PORT', async (t) => {
 });
 
 // Invariant (S10): every exit of a spawned child — a crash before readiness,
-// the app exiting on its own after it, a stop — calls the onExit listeners
+// the app exiting on its own after it, a stop — calls the onChange listeners
 // with its id, so the loopback mirror set can follow it without a persist.
-test('onExit listeners hear every child exit with the app id: crash, self-exit and stop', async (t) => {
+test('onChange listeners hear every child exit with the app id: crash, self-exit and stop', async (t) => {
   const root = await mkRoot();
   t.after(() => rmRoot(root));
   const heard = [];
-  runner.onExit((id) => heard.push(id));
+  runner.onChange((id) => heard.push(id));
   const dir = await mkProject(root, 'app', { start: fakeAppCmd() });
 
   const crash = await runner.start({ id: 'exit-crash', path: dir, manifest: { start: fakeAppCmd('crash'), healthPath: null, readyWhen: null } }, await allocatePort());
@@ -349,8 +350,9 @@ test('an asynchronous spawn failure settles crashed and releases the log claim a
 });
 
 // Pins: readiness setup that throws synchronously (an invalid readyWhen handed
-// straight to the runner) still settles crashed and releases claim and tail.
-test('a synchronous detectReady throw settles crashed and releases the log claim and fds', { skip: process.platform !== 'linux' && '/proc/self/fd is Linux-only' }, async (t) => {
+// straight to the runner) leaves the live app unconfirmed with that message,
+// releases the claim, and keeps the tail only until the app exits.
+test('a synchronous readiness setup throw settles unconfirmed and releases the log claim', { skip: process.platform !== 'linux' && '/proc/self/fd is Linux-only' }, async (t) => {
   const root = await mkRoot();
   t.after(() => rmRoot(root));
   const start = fakeAppCmd();
@@ -358,18 +360,19 @@ test('a synchronous detectReady throw settles crashed and releases the log claim
   const app = { id: 'badre', path: dir, manifest: { start, healthPath: null, readyWhen: '(' } };
   const rec = await runner.start(app, await allocatePort());
   t.after(() => runner.stop({ id: 'badre', pgid: rec.pgid }));
-  assert.equal(await rec.settled, 'crashed');
-  assert.match(runner.runtime('badre').error, /./);
+  assert.equal(await rec.settled, 'unconfirmed');
+  assert.match(runner.runtime('badre').error, /regular expression/i);
+  assert.equal(pidAlive(rec.pid), true);
   const file = appLog.logFile('badre');
   await waitFor(() => readFileSync(file, 'utf8').includes('listening'));
-  assert.deepEqual(openFdsOf(file), []);
   assert.equal(sweepable(file), true);
+  process.kill(-rec.pgid, 'SIGTERM');
+  await waitFor(() => openFdsOf(file).length === 0);
 });
 
-// Pins: readiness failing asynchronously (the readyWhen match deadline rejects
-// the readiness promise — the same settle handler a readiness timeout uses)
-// closes the tail fd and releases the claim.
-test('a readiness failure settles crashed and releases the log claim and fds', { skip: process.platform !== 'linux' && '/proc/self/fd is Linux-only' }, async (t) => {
+// Pins: a readiness check that fails (the readyWhen match deadline) leaves the
+// live app unconfirmed, naming the failure, and releases the claim.
+test('a failing readiness check settles unconfirmed and releases the log claim', { skip: process.platform !== 'linux' && '/proc/self/fd is Linux-only' }, async (t) => {
   const root = await mkRoot();
   t.after(() => rmRoot(root));
   const start = fakeAppCmd('backtrack');
@@ -377,11 +380,111 @@ test('a readiness failure settles crashed and releases the log claim and fds', {
   const app = { id: 'rdyfail', path: dir, manifest: { start, healthPath: null, readyWhen: '(a|a)+$' } };
   const rec = await runner.start(app, await allocatePort());
   t.after(() => runner.stop({ id: 'rdyfail', pgid: rec.pgid }));
-  assert.equal(await rec.settled, 'crashed');
+  assert.equal(await rec.settled, 'unconfirmed');
   assert.match(runner.runtime('rdyfail').error, /deadline/);
+  assert.equal(pidAlive(rec.pid), true);
   const file = appLog.logFile('rdyfail');
-  assert.deepEqual(openFdsOf(file), []);
   assert.equal(sweepable(file), true);
+  process.kill(-rec.pgid, 'SIGTERM');
+  await waitFor(() => openFdsOf(file).length === 0);
+});
+
+// A short readiness limit and late poll for starts made in this test.
+function shortReadiness(t) {
+  runner._setReadyTiming({ limitMs: 300, lateMs: 30 });
+  t.after(() => runner._setReadyTiming());
+}
+
+// Start a fake app as `id` in a fresh project; stopped at test end.
+async function startShort(t, id, start, manifest = {}) {
+  const root = await mkRoot();
+  const dir = await mkProject(root, 'app', { start });
+  const port = await allocatePort();
+  const rec = await runner.start({ id, path: dir, manifest: { start, healthPath: null, readyWhen: null, ...manifest } }, port);
+  t.after(async () => {
+    runner.stop({ id, pgid: rec.pgid });
+    await runner.waitGone(rec.pgid, runner.STOP_WAIT_MS);
+    await rmRoot(root);
+  });
+  return { root, rec, port };
+}
+
+// Pins: a live app past the readiness limit is unconfirmed, never crashed, with
+// a reason naming the check that did not pass; its log may then be rotated.
+test('the readiness limit leaves a live app unconfirmed, naming what was waited for', async (t) => {
+  shortReadiness(t);
+  const gate = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'codehub-gate-')), 'never');
+  t.after(() => rmRoot(path.dirname(gate)));
+  const cases = [
+    ['lim-tcp', {}, (port) => `nothing is listening on port ${port} after 0.3s`],
+    ['lim-http', { healthPath: '/up' }, () => 'no answer from /up after 0.3s'],
+    ['lim-re', { readyWhen: 'NEVER' }, () => 'no output matched readyWhen /NEVER/ within 0.3s'],
+  ];
+  for (const [id, manifest, reason] of cases) {
+    const { rec, port } = await startShort(t, id, fakeAppCmd('gated', gate), manifest);
+    assert.equal(await rec.settled, 'unconfirmed');
+    assert.equal(runner.runtime(id).status, 'unconfirmed');
+    assert.equal(runner.runtime(id).error, reason(port));
+    assert.equal(pidAlive(rec.pid), true);
+    assert.equal(sweepable(appLog.logFile(id)), true);
+  }
+});
+
+// Pins: an unconfirmed app that answers later turns ready, its reason cleared,
+// and tells the onChange listeners; `settled` keeps its first answer.
+test('readiness after the limit promotes an unconfirmed app to ready', async (t) => {
+  shortReadiness(t);
+  const heard = [];
+  runner.onChange((id) => heard.push(id));
+  const gate = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'codehub-gate-')), 'go');
+  t.after(() => rmRoot(path.dirname(gate)));
+  const { rec } = await startShort(t, 'late', fakeAppCmd('gated', gate));
+  assert.equal(await rec.settled, 'unconfirmed');
+  assert.ok(!heard.includes('late'));
+  writeFileSync(gate, 'go');
+  await waitFor(() => runner.runtime('late').status === 'ready');
+  assert.equal(runner.runtime('late').error, null);
+  assert.ok(heard.includes('late'));
+  assert.equal(await rec.settled, 'unconfirmed');
+});
+
+// Pins: an app exiting while unconfirmed is crashed, with the exit reason and
+// its output, the part written past the limit included, and no fd left open.
+test('an exit while unconfirmed is a crash with its output', { skip: process.platform !== 'linux' && '/proc/self/fd is Linux-only' }, async (t) => {
+  shortReadiness(t);
+  const gate = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'codehub-gate-')), 'go');
+  t.after(() => rmRoot(path.dirname(gate)));
+  const { rec } = await startShort(t, 'lateexit', `echo before-limit; while [ ! -e '${gate}' ]; do sleep 0.02; done; echo after-limit; exit 3`);
+  assert.equal(await rec.settled, 'unconfirmed');
+  writeFileSync(gate, 'go');
+  await waitFor(() => runner.runtime('lateexit').status === 'crashed');
+  const rt = runner.runtime('lateexit');
+  assert.equal(rt.reason, 'start command exited (code=3, signal=null)');
+  assert.match(rt.error, /before-limit\nafter-limit/);
+  assert.deepEqual(openFdsOf(appLog.logFile('lateexit')), []);
+});
+
+// Pins: `listening` says whether an unconfirmed app's port accepts a
+// connection — false while nothing is bound, true (and announced) once it is,
+// whether that happens before or after the limit.
+test('listening follows an unconfirmed app\'s port', async (t) => {
+  shortReadiness(t);
+  const heard = [];
+  runner.onChange((id) => heard.push(id));
+  const gate = path.join(await fs.mkdtemp(path.join(os.tmpdir(), 'codehub-gate-')), 'go');
+  t.after(() => rmRoot(path.dirname(gate)));
+
+  const bound = await startShort(t, 'bound', fakeAppCmd(), { readyWhen: 'NEVER' });
+  assert.equal(await bound.rec.settled, 'unconfirmed');
+  assert.equal(runner.runtime('bound').listening, true);
+
+  const gated = await startShort(t, 'unbound', fakeAppCmd('gated', gate), { readyWhen: 'NEVER' });
+  assert.equal(await gated.rec.settled, 'unconfirmed');
+  assert.equal(runner.runtime('unbound').listening, false);
+  writeFileSync(gate, 'go');
+  await waitFor(() => runner.runtime('unbound').listening === true);
+  assert.ok(heard.includes('unbound'));
+  assert.equal(runner.runtime('unbound').status, 'unconfirmed');
 });
 
 // Pins: openFdsOf finds a writable fd on a known file, so narrowing the helper

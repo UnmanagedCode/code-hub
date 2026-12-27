@@ -7,6 +7,7 @@ test('isTransitional: starting, or an auto-share pending', () => {
   expect(isTransitional(app({ status: 'running', autoShareStatus: 'pending' }))).toBe(true);
   expect(isTransitional(app({ status: 'running', autoShareStatus: 'failed' }))).toBe(false);
   expect(isTransitional(app({ status: 'crashed' }))).toBe(false);
+  expect(isTransitional(app({ status: 'unconfirmed' }))).toBe(false);
 });
 
 // Invariant: a transition episode opens exactly one wait, however many listings show it; once it settles the id

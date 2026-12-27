@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { autoStartNotice, controlsFor, groupApps, listView, metaItems, openActions, relativeTime, routeRows, shortSha, sortApps, statusTone, statusWord } from './appView';
+import { autoStartNotice, controlsFor, errorText, groupApps, isUp, listView, metaItems, openActions, readinessNotice, relativeTime, routeRows, shortSha, sortApps, statusTone, statusWord, stopWarning } from './appView';
 import { app } from '@/test/fixtures';
 
 const ids = (list: { id: string }[]) => list.map((a) => a.id);
@@ -28,6 +28,11 @@ describe('sortApps', () => {
   // Invariant: Status ranks running/ready, starting, crashed, stopped; name within a rank.
   it('status: running/ready, starting, crashed, stopped; name within a rank', () => {
     expect(ids(sortApps([a, b, c, d, e], 'status'))).toStrictEqual(['e', 'c', 'd', 'b', 'a']);
+  });
+  // Invariant: an unconfirmed app is live, so Status ranks it with the running ones.
+  it('status: unconfirmed ranks with running', () => {
+    const u = app({ id: 'u', name: 'Zz', status: 'unconfirmed' });
+    expect(ids(sortApps([b, d, u], 'status'))).toStrictEqual(['u', 'd', 'b']);
   });
   // Invariant: sorting never reorders the caller's array.
   it('does not mutate its input', () => {
@@ -127,16 +132,16 @@ describe('controlsFor', () => {
   // Invariant: Share waits out a start and an auto-share in flight (one share per app at a time), while Stop and
   // Restart stay available.
   it('starting or auto-share pending: Share disabled, Stop and Restart enabled', () => {
-    for (const over of [{ status: 'starting' as const }, { status: 'running' as const, autoShareStatus: 'pending' as const }]) {
+    for (const [over, start] of [[{ status: 'starting' as const }, { disabled: true }], [{ status: 'running' as const, autoShareStatus: 'pending' as const }, null]] as const) {
       expect(controlsFor(app(over), false)).toStrictEqual({
-        start: null, stop: { disabled: false }, restart: { disabled: false }, share: { label: 'Share', disabled: true },
+        start, stop: { disabled: false }, restart: { disabled: false }, share: { label: 'Share', disabled: true },
       });
     }
     expect(controlsFor(app({ status: 'running', autoShareStatus: 'failed' }), false).share).toStrictEqual({ label: 'Share', disabled: false });
   });
   // Invariant: a running app offers Stop, Restart and Share; Restart is off with the source gone; busy disables all.
   it('running: Stop, Restart, Share', () => {
-    for (const status of ['ready', 'running'] as const) {
+    for (const status of ['ready', 'running', 'unconfirmed'] as const) {
       expect(controlsFor(app({ status }), false)).toStrictEqual({
         start: null, stop: { disabled: false }, restart: { disabled: false }, share: { label: 'Share', disabled: false },
       });
@@ -167,6 +172,7 @@ describe('routeRows', () => {
   it('null unless ready or running', () => {
     for (const status of ['stopped', 'starting', 'crashed'] as const) expect(routeRows(app({ status, routes }))).toBe(null);
     expect(routeRows(app({ status: 'running', routes: [] }))).toBe(null);
+    expect(routeRows(app({ status: 'unconfirmed', routes }))).toStrictEqual(routeRows(app({ status: 'ready', routes })));
   });
   // Invariant: each route splits into its primary URL and the rest; names show only when there are several.
   it('primary/rest split; a single route has no name', () => {
@@ -234,6 +240,31 @@ it('statusWord and statusTone', () => {
   expect(statusTone('starting')).toBe('warning');
   expect(statusTone('crashed')).toBe('destructive');
   expect(statusTone('stopped')).toBe('muted');
+  expect(statusWord('unconfirmed')).toBe('running');
+  expect(statusTone('unconfirmed')).toBe('warning');
+});
+
+// Invariant: up means a live process past starting.
+it('isUp: ready, running and unconfirmed only', () => {
+  for (const s of ['ready', 'running', 'unconfirmed'] as const) expect(isUp(s)).toBe(true);
+  for (const s of ['stopped', 'starting', 'crashed'] as const) expect(isUp(s)).toBe(false);
+});
+
+// Invariant: an unconfirmed app's reason is said once, in its notice; its error text keeps only a manifest error.
+it('readinessNotice and errorText', () => {
+  const unsure = app({ status: 'unconfirmed', error: 'nothing is listening on port 5000 after 30s' });
+  expect(readinessNotice(unsure)).toBe('Running, but not confirmed ready: nothing is listening on port 5000 after 30s. It may still work.');
+  expect(errorText(unsure)).toBe(null);
+  expect(errorText({ ...unsure, manifestError: 'bad json' })).toBe('bad json');
+  const crashed = app({ status: 'crashed', error: 'exited' });
+  expect(readinessNotice(crashed)).toBe(null);
+  expect(errorText(crashed)).toBe('exited');
+});
+
+// Invariant: only a shared app's Stop carries a warning, and it names the link.
+it('stopWarning: null when unshared, else the share URL', () => {
+  expect(stopWarning(app({ status: 'running' }))).toBe(null);
+  expect(stopWarning(app({ tunnel: { url: 'https://x.trycloudflare.com' } }))).toContain('https://x.trycloudflare.com');
 });
 
 it('shortSha: seven characters, empty for none', () => {

@@ -4,12 +4,17 @@ import { visiblePins } from './pins';
 import type { App, AppStatus, SortKey } from './types';
 
 export const shortSha = (sha: string | null | undefined): string => (sha ? sha.slice(0, 7) : '');
-export const statusWord = (s: AppStatus): string => (s === 'ready' ? 'running' : s);
+/** The app's process is up and past `starting`: it can be opened, shared and stopped. */
+export const isUp = (s: AppStatus): boolean => s === 'ready' || s === 'running' || s === 'unconfirmed';
+
+// An unconfirmed app reads "running" too: its amber tone and notice tell it apart, and the longer word would
+// squeeze out the name in a narrow pane.
+export const statusWord = (s: AppStatus): string => (isUp(s) ? 'running' : s);
 
 export type StatusTone = 'success' | 'warning' | 'destructive' | 'muted';
 export function statusTone(s: AppStatus): StatusTone {
   if (s === 'running' || s === 'ready') return 'success';
-  if (s === 'starting') return 'warning';
+  if (s === 'starting' || s === 'unconfirmed') return 'warning';
   if (s === 'crashed') return 'destructive';
   return 'muted';
 }
@@ -33,7 +38,7 @@ export function relativeTime(iso: string | null | undefined, now: number): strin
 }
 
 function statusRank(s: AppStatus): number {
-  if (s === 'running' || s === 'ready') return 0;
+  if (isUp(s)) return 0;
   if (s === 'starting') return 1;
   if (s === 'crashed') return 2;
   return 3;
@@ -99,22 +104,24 @@ export interface Controls {
   share: (Control & { label: 'Share' | 'Shared' }) | null;
 }
 
+// While starting, Start stays in its place, disabled, so a second tap lands on it
+// and not on another control.
 // Stop and Restart are absent on an always-on app (the host conductor). Share
 // waits while the app is starting — it isn't listening yet, so a share would
 // hand out a dead link — and while its auto-share is running: the backend runs
 // one share operation per app at a time, and the auto-share is about to be it.
 export function controlsFor(app: App, busy: boolean): Controls {
-  const running = app.status === 'starting' || app.status === 'ready' || app.status === 'running';
-  if (!running) {
+  const starting = app.status === 'starting';
+  if (!starting && !isUp(app.status)) {
     return { start: { disabled: busy || !!app.manifestError || app.sourceMissing }, stop: null, restart: null, share: null };
   }
   return {
-    start: null,
+    start: starting ? { disabled: true } : null,
     stop: app.alwaysOn ? null : { disabled: busy },
     restart: app.alwaysOn ? null : { disabled: busy || app.sourceMissing },
     share: {
       label: app.tunnel ? 'Shared' : 'Share',
-      disabled: busy || !!app.tunnel || app.status === 'starting' || app.autoShareStatus === 'pending',
+      disabled: busy || !!app.tunnel || starting || app.autoShareStatus === 'pending',
     },
   };
 }
@@ -129,7 +136,7 @@ export interface RouteRow {
 }
 
 export function routeRows(app: App): RouteRow[] | null {
-  if ((app.status !== 'ready' && app.status !== 'running') || !app.routes?.length) return null;
+  if (!isUp(app.status) || !app.routes?.length) return null;
   const single = app.routes.length === 1;
   return app.routes.map((r) => {
     const [primary = null, ...rest] = r.urls;
@@ -180,6 +187,21 @@ export const cardLabel = (app: Pick<App, 'isWorktree' | 'name' | 'branch' | 'id'
 /** The card's notice for a failed boot auto-start, or null. */
 export function autoStartNotice(app: Pick<App, 'autoStartError'>): string | null {
   return app.autoStartError ? `Auto-start failed: ${app.autoStartError}` : null;
+}
+
+/** The card's notice for a live app whose readiness was not confirmed, or null. */
+export function readinessNotice(app: Pick<App, 'status' | 'error'>): string | null {
+  return app.status === 'unconfirmed' ? `Running, but not confirmed ready: ${app.error}. It may still work.` : null;
+}
+
+/** The card's error text. An unconfirmed app's `error` is its reason, which the notice already says. */
+export function errorText(app: Pick<App, 'status' | 'error' | 'manifestError'>): string | null {
+  return app.status === 'unconfirmed' ? app.manifestError : app.error;
+}
+
+/** What Stop must say before it ends a share, or null when the app isn't shared. */
+export function stopWarning(app: Pick<App, 'tunnel'>): string | null {
+  return app.tunnel ? `This also ends its share: ${app.tunnel.url} stops working for everyone who has it.` : null;
 }
 
 export type ListState = 'loading' | 'error' | 'empty' | 'list';

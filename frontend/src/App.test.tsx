@@ -337,11 +337,13 @@ describe('actions', () => {
     render(<App />);
     const card = await screen.findByRole('article', { name: 'web' });
     await user.click(within(card).getByRole('button', { name: 'Share' }));
+    routes['GET api/apps'] = listing([running({ tunnel: TUNNEL })]); // the listing after the share
     await user.click(within(card).getByRole('button', { name: 'cloudflared' }));
     await within(card).findByText('https://x.trycloudflare.com');
     routes['POST api/apps/web/stop'] = { id: 'web', status: 'stopped' };
     routes['GET api/apps'] = listing([app({ id: 'web' })]);
     await user.click(within(card).getByRole('button', { name: 'Stop' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Stop and end share' }));
     await waitFor(() => expect(within(card).queryByText('https://x.trycloudflare.com')).toBeNull());
     expect(within(card).getByRole('button', { name: 'Start' })).toBeTruthy();
   });
@@ -450,6 +452,88 @@ function held<T>(reply: T) {
   const gate = new Promise<void>((r) => { release = r; });
   return { release, reply: async () => { await gate; return json(reply); } };
 }
+
+describe('Stop', () => {
+  // Invariant: a second tap where Start was can never stop or restart the app: the first control of Start's group is
+  // Start (disabled) until the app is up, then Open.
+  it('a second click where Start was sends no stop or restart in any phase', async () => {
+    const user = userEvent.setup();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const stopped = app({ id: 'web', routes: [{ name: 'web', path: '/', urls: [] }] });
+    const { routes, calls } = stubFetch({
+      'GET api/apps': listing([stopped]),
+      'POST api/apps/web/start': { id: 'web' },
+      'GET api/apps/web/settled': async () => { await gate; return json({ id: 'web', settled: true }); },
+    });
+    render(<App />);
+    const card = await screen.findByRole('article', { name: 'web' });
+    const first = () => within(card).getByRole('button', { name: 'Settings' }).parentElement!.firstElementChild as HTMLElement;
+    const after = held(listing([app({ id: 'web', status: 'starting' })]));
+    routes['GET api/apps'] = after.reply;
+    await user.click(first());
+    await user.click(first()); // the start is in flight
+    after.release();
+    await within(card).findByText('starting');
+    await user.click(first()); // starting
+    routes['GET api/apps'] = listing([running()]);
+    release();
+    await within(card).findByText('running');
+    expect(first().textContent).toBe('Open');
+    first().addEventListener('click', (e) => e.preventDefault()); // happy-dom would really fetch the app
+    await user.click(first()); // up
+    expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/web/start', body: undefined }]);
+  });
+
+  // Invariant: an unshared app stops in one tap.
+  it('Stop on an unshared app posts at once', async () => {
+    const user = userEvent.setup();
+    const { calls } = stubFetch({ 'GET api/apps': listing([running()]), 'POST api/apps/web/stop': { id: 'web', status: 'stopped' } });
+    render(<App />);
+    const card = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(card).getByRole('button', { name: 'Stop' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/web/stop', body: undefined }]);
+  });
+
+  // Invariant: stopping a shared app first names the link that will die; nothing is sent until confirmed, and
+  // Cancel sends nothing.
+  it('Stop on a shared app posts only once confirmed', async () => {
+    const user = userEvent.setup();
+    const { calls } = stubFetch({ 'GET api/apps': listing([running({ tunnel: TUNNEL })]), 'POST api/apps/web/stop': { id: 'web', status: 'stopped' } });
+    render(<App />);
+    const card = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(card).getByRole('button', { name: 'Stop' }));
+    let dialog = await screen.findByRole('dialog', { name: 'Stop web?' });
+    expect(dialog.textContent).toContain(TUNNEL.url);
+    expect(writes(calls)).toStrictEqual([]);
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(writes(calls)).toStrictEqual([]);
+
+    await user.click(within(card).getByRole('button', { name: 'Stop' }));
+    dialog = await screen.findByRole('dialog', { name: 'Stop web?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Stop and end share' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/web/stop', body: undefined }]);
+  });
+});
+
+describe('Stop dialog', () => {
+  // Invariant: the dialog asks about a share; once a listing shows that share gone, it closes and sends nothing.
+  it('closes by itself when the share ends while it is open', async () => {
+    const user = userEvent.setup();
+    const { routes, calls } = stubFetch({ 'GET api/apps': listing([running({ tunnel: TUNNEL })]) });
+    render(<App />);
+    const card = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(card).getByRole('button', { name: 'Stop' }));
+    await screen.findByRole('dialog', { name: 'Stop web?' });
+    routes['GET api/apps'] = listing([running()]);
+    await tabReturn();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(writes(calls)).toStrictEqual([]);
+  });
+});
 
 describe('busy state', () => {
   // Invariant: after an action, its controls stay disabled until the refreshed listing has landed, so a second

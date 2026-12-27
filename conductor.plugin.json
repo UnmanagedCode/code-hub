@@ -144,8 +144,10 @@
                       "starting",
                       "ready",
                       "running",
+                      "unconfirmed",
                       "crashed"
-                    ]
+                    ],
+                    "description": "unconfirmed: the process is alive but readiness was not confirmed; it may still turn ready. crashed: the start command exited or never spawned."
                   },
                   "port": {
                     "type": "integer"
@@ -399,7 +401,7 @@
                       "string",
                       "null"
                     ],
-                    "description": "Why the app is not running: a crashed app's reason line (null when it reached ready and then exited on its own, which leaves no reason), else a stopped app's manifestError."
+                    "description": "Why an app is unconfirmed or not running: an unconfirmed app's reason, a crashed app's reason line (null when it reached ready and then exited on its own, which leaves no reason), else a stopped app's manifestError."
                   },
                   "manifestError": {
                     "type": [

@@ -37,7 +37,8 @@ function appBlock(a) {
   if (a.alwaysOn) flags.push('alwaysOn');
   if (a.sourceMissing) flags.push('sourceMissing');
   if (a.outOfDate) flags.push('outOfDate');
-  const head = `${a.id} ("${a.name}") — ${a.status}${a.port != null ? ` on port ${a.port}` : ''}${flags.length ? ` [${flags.join('] [')}]` : ''}`;
+  const status = a.status === 'unconfirmed' ? 'unconfirmed (running, readiness not confirmed)' : a.status;
+  const head = `${a.id} ("${a.name}") — ${status}${a.port != null ? ` on port ${a.port}` : ''}${flags.length ? ` [${flags.join('] [')}]` : ''}`;
   const lines = [head];
   const meta = [`project ${a.project}`, `path ${a.path}`];
   if (a.source) meta.push(`source ${a.source}`);
@@ -84,7 +85,7 @@ export function listApps(d) {
 export function startApp(r) {
   const parts = [
     `Started '${r.id}' (project ${r.project}, pid ${r.pid}, pgid ${r.pgid}) on port ${r.port} (${r.fixedPort != null ? `fixed port ${r.fixedPort}` : 'allocated port'}) at ${r.startedAt}.`,
-    'Readiness is not confirmed yet: list_apps reports the settled status (ready, or crashed).',
+    'Readiness is not confirmed yet: list_apps reports the settled status (ready, unconfirmed or crashed).',
     `urls: ${list(r.urls)} · path ${r.path} · isWorktree ${r.isWorktree}`,
   ];
   if (r.branch) parts.push(`· branch ${r.branch}`);

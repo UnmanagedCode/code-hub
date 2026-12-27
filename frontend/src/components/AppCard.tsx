@@ -12,13 +12,13 @@ import { useHub } from '@/hub';
 import { accentClass } from '@/lib/accent';
 import { cardSections } from '@/lib/cardExpansion';
 import { sharePanelView } from '@/lib/shareState';
-import { autoStartNotice, cardLabel, metaItems, routeRows, statusTone, statusWord, type MetaItem, type StatusTone } from '@/lib/appView';
+import { autoStartNotice, cardLabel, errorText, metaItems, readinessNotice, routeRows, statusTone, statusWord, type MetaItem, type StatusTone } from '@/lib/appView';
 import { cn } from '@/lib/utils';
 import type { App } from '@/lib/types';
 
 const DOT: Record<StatusTone, string> = {
   success: 'bg-success',
-  warning: 'bg-warning animate-pulse motion-reduce:animate-none',
+  warning: 'bg-warning',
   destructive: 'bg-destructive',
   muted: 'bg-muted-foreground',
 };
@@ -86,6 +86,8 @@ export function AppCard({ app, worktrees = [], subcard = false }: { app: App; wo
   const meta = metaItems(app, Date.now());
   const actionError = hub.actionError[app.id];
   const startNotice = autoStartNotice(app);
+  const notReady = readinessNotice(app);
+  const error = errorText(app);
   const shareView = sharePanelView(hub.share[app.id], app, !!hub.credEdit[app.id], hub.data?.environment ?? 'host');
   const sections = cardSections({
     expanded: hub.expandedCards.has(app.id),
@@ -100,7 +102,7 @@ export function AppCard({ app, worktrees = [], subcard = false }: { app: App; wo
     <CardShell id={app.id} subcard={subcard} lifted={lifted} label={cardLabel(app)}>
       <Collapsible open={open} onOpenChange={() => hub.toggleCard(app.id)} className="flex flex-col gap-3">
       <div className="flex items-center gap-2">
-        <span className={cn('size-2.5 shrink-0 rounded-full', DOT[tone])} aria-hidden />
+        <span className={cn('size-2.5 shrink-0 rounded-full', DOT[tone], app.status === 'starting' && 'animate-pulse motion-reduce:animate-none')} aria-hidden />
         <h2 className="min-w-0 flex-1 truncate font-semibold">{app.name}</h2>
         <span className={cn('text-sm', WORD[tone])}>{statusWord(app.status)}</span>
         {app.port ? <span className="font-mono text-xs text-muted-foreground">:{app.port}</span> : null}
@@ -117,8 +119,13 @@ export function AppCard({ app, worktrees = [], subcard = false }: { app: App; wo
           {meta.map((item) => <Meta key={item.kind} item={item} />)}
         </div>
       )}
-      {app.error && (
-        <pre className="max-h-32 overflow-auto font-mono text-xs whitespace-pre-wrap text-destructive">{app.error}</pre>
+      {error && (
+        <pre className="max-h-32 overflow-auto font-mono text-xs whitespace-pre-wrap text-destructive">{error}</pre>
+      )}
+      {notReady && (
+        <Alert variant="warning">
+          <AlertDescription className="wrap-anywhere">{notReady}</AlertDescription>
+        </Alert>
       )}
       {startNotice && (
         <Alert variant="destructive">

@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { closeSync } from 'node:fs';
 import http from 'node:http';
-import { waitForPort, allocatePort } from './net.js';
+import { isListening, allocatePort } from './net.js';
 import { createReadyMatcher } from './readyWhen.js';
 import * as appLog from './appLog.js';
 
@@ -12,7 +12,9 @@ const GRACE_MS = 3000;       // SIGTERM → SIGKILL grace period
 const STOP_WAIT_MARGIN_MS = 1000;
 export const STOP_WAIT_MS = GRACE_MS + STOP_WAIT_MARGIN_MS;
 const GONE_POLL_MS = 20;
-const READY_TIMEOUT_MS = 30000;
+const READY_LIMIT_MS = 30000; // past it a live app is 'unconfirmed', and is still watched
+const READY_POLL_MS = 200;
+const LATE_POLL_MS = 2000; // the poll once the limit has passed
 export const OUTPUT_CAP = 16 * 1024; // per-app crash-tail ring, fed from the log file; also caps each read
 // Chars of a crashed app's output kept in `error` (the REST/UI crash message).
 export const CRASH_TAIL_CHARS = 2000;
@@ -22,19 +24,35 @@ const SPAWN_SETTLE_MS = 400; // window to catch a fast EADDRINUSE crash before c
 // In-memory runtime for children spawned by THIS code-hub process. Apps
 // adopted after a restart have no entry here and are treated as already-ready
 // by the app manager; their output is still in appLog.logFile(id).
-const children = new Map(); // id → { proc, pgid, status, error, output, total, tail }
+// status: 'starting' → 'ready' | 'unconfirmed' (alive, readiness not confirmed)
+// | 'crashed'; 'unconfirmed' → 'ready' | 'crashed'; 'ready' → 'exited'.
+const children = new Map(); // id → { proc, pgid, status, error, listening, output, total, tail }
 
-// Called with the app id whenever a child this process spawned exits, for any
-// reason — a crash, the app stopping on its own, or a kill.
-const exitListeners = new Set();
-export function onExit(listener) {
-  exitListeners.add(listener);
+// Called with the app id when something changes that `settled` doesn't report:
+// a child this process spawned exits (a crash, the app stopping on its own, or
+// a kill), an unconfirmed one becomes ready, or its port starts listening.
+const changeListeners = new Set();
+export function onChange(listener) {
+  changeListeners.add(listener);
+}
+
+function changed(id) {
+  for (const listener of changeListeners) {
+    try { listener(id); } catch (e) { console.error(`[runner] change listener failed: ${e.message}`); }
+  }
+}
+
+let readyTiming = { limitMs: READY_LIMIT_MS, lateMs: LATE_POLL_MS };
+// Test seam: shorten the readiness limit and the poll after it, for starts made
+// from now on; no argument restores both.
+export function _setReadyTiming(timing) {
+  readyTiming = { limitMs: READY_LIMIT_MS, lateMs: LATE_POLL_MS, ...timing };
 }
 
 export function runtime(id) {
   const c = children.get(id);
   if (!c) return null;
-  return { status: c.status, error: c.error, reason: c.reason, output: c.output, outputTruncated: c.total > c.output.length };
+  return { status: c.status, error: c.error, reason: c.reason, listening: c.listening, output: c.output, outputTruncated: c.total > c.output.length };
 }
 
 function appendOutput(c, chunk, skipped = 0) {
@@ -49,17 +67,21 @@ function pump(c) {
   appendOutput(c, text, skipped);
 }
 
-// The single exit from 'starting': resolves the child's `settled` promise
-// with the status it settled to, whichever path (readiness, an early exit,
-// a spawn error) got there first.
+const watching = (c) => c.status === 'starting' || c.status === 'unconfirmed';
+
+// Every move out of 'starting' or 'unconfirmed'. The first one resolves the
+// child's `settled` promise, whichever path (readiness, the limit, an early
+// exit, a spawn error) got there first, and releases the log claim so the
+// sweep may rotate it. The tail stays open while unconfirmed, so a later crash
+// still has its output.
 // `reason` is `error` without any output tail.
 function settle(c, status, error = null, reason = error) {
-  if (c.status !== 'starting') return;
+  if (!watching(c)) return;
   c.status = status;
   c.error = error;
   c.reason = reason;
   c.resolveSettled(status);
-  try { c.tail.close(); } finally { c.release(); } // the sweep may rotate this log again
+  try { if (status !== 'unconfirmed') c.tail.close(); } finally { c.release(); }
 }
 
 // Spawn the manifest's blocking start command in its OWN process group
@@ -83,19 +105,17 @@ function spawnChild(app, port) {
   } finally {
     closeSync(fd);
   }
-  const c = { proc, pgid: proc.pid, status: 'starting', error: null, reason: null, output: '', total: 0, tail, release };
+  const c = { proc, pgid: proc.pid, status: 'starting', error: null, reason: null, listening: false, output: '', total: 0, tail, release };
   c.settled = new Promise((resolve) => { c.resolveSettled = resolve; });
 
   proc.on('exit', (code, signal) => {
     // Exit before readiness = crash; after = the app stopped on its own.
-    if (c.status === 'starting') {
+    if (watching(c)) {
       pump(c); // drain the log first so the tail (and raceSettle's EADDRINUSE check) sees the app's last output
       const reason = `start command exited (code=${code}, signal=${signal})`;
       settle(c, 'crashed', `${reason}\n${c.output.slice(-CRASH_TAIL_CHARS)}`, reason);
     } else if (c.status === 'ready') c.status = 'exited';
-    for (const listener of exitListeners) {
-      try { listener(app.id); } catch (e) { console.error(`[runner] exit listener failed: ${e.message}`); }
-    }
+    changed(app.id);
   });
   proc.on('error', (e) => settle(c, 'crashed', e.message));
 
@@ -117,8 +137,9 @@ function raceSettle(c, ms) {
 }
 
 // Returns the record fields to persist, plus `settled` (never persisted): a
-// promise of the status the child leaves 'starting' with — 'ready', or
-// 'crashed' for an exit before readiness or an unconfirmed readiness.
+// promise of the status the child leaves 'starting' with — 'ready',
+// 'unconfirmed' once the readiness limit passes (or the check itself fails)
+// with the child alive, or 'crashed' for an exit before readiness.
 // Readiness runs in the background and updates the in-memory runtime status.
 // If the freshly spawned child dies almost immediately with EADDRINUSE — the free port `allocatePort()` handed
 // out got claimed by something else before this bind — retry on a new port
@@ -147,45 +168,71 @@ export async function start(app, port, { fixed = false } = {}) {
       console.error(`[runner] ${app.id}: still hitting EADDRINUSE after ${EADDRINUSE_RETRIES} retries — giving up`);
     }
 
-    if (c.status === 'starting') {
-      try {
-        detectReady(app, port, c).then(
-          () => settle(c, 'ready'),
-          (e) => settle(c, 'crashed', e.message),
-        );
-      } catch (e) {
-        settle(c, 'crashed', e.message); // a synchronous throw (e.g. an invalid readyWhen) must still release the claim
-      }
-    }
+    if (c.status === 'starting') watchReady(app, port, c);
     return { pid: c.proc.pid, pgid: c.proc.pid, port, startedAt: new Date().toISOString(), settled: c.settled };
   }
 }
 
-function detectReady(app, port, c) {
+// The one readiness check an app's manifest asks for, and what to say when the
+// limit passes without it succeeding.
+function readyCheck(app, port, c, within) {
   const { readyWhen, healthPath } = app.manifest;
   if (readyWhen) {
     const m = createReadyMatcher(readyWhen);
-    return poll(() => { pump(c); return m.scan(c.output, c.total); });
+    return {
+      check: () => { pump(c); return m.scan(c.output, c.total); },
+      missed: `no output matched readyWhen /${readyWhen}/ within ${within}`,
+    };
   }
   if (healthPath) {
-    return poll(() => httpOk(port, healthPath));
+    return { check: () => httpOk(port, healthPath), missed: `no answer from ${healthPath} after ${within}` };
   }
-  return waitForPort(port, { timeoutMs: READY_TIMEOUT_MS });
+  return { check: () => isListening(port), missed: `nothing is listening on port ${port} after ${within}` };
 }
 
-// Poll a (possibly async) predicate until truthy or timeout.
-function poll(pred, { timeoutMs = READY_TIMEOUT_MS, intervalMs = 200 } = {}) {
-  const deadline = Date.now() + timeoutMs;
-  return new Promise((resolve, reject) => {
-    const tick = async () => {
-      let ok;
-      try { ok = await pred(); } catch (e) { return reject(e); }
-      if (ok) return resolve();
-      if (Date.now() >= deadline) return reject(new Error('readiness not confirmed within timeout'));
-      setTimeout(tick, intervalMs);
-    };
-    tick();
-  });
+// Poll the check until the child is ready or gone. Past the limit a live child
+// is 'unconfirmed' and the poll slows down; `listening` follows whether its
+// port accepts a connection meanwhile. A check that throws ends the watch.
+async function watchReady(app, port, c) {
+  const { limitMs, lateMs } = readyTiming;
+  const deadline = Date.now() + limitMs;
+  let check, missed;
+  const tick = async () => {
+    if (!watching(c)) return;
+    try {
+      const ok = await check();
+      if (!watching(c)) return;
+      if (ok) {
+        const late = c.status === 'unconfirmed';
+        settle(c, 'ready');
+        if (late) changed(app.id);
+        return;
+      }
+      const late = c.status === 'unconfirmed';
+      if (!late && Date.now() < deadline) return void setTimeout(tick, READY_POLL_MS);
+      const listening = c.listening || await isListening(port);
+      if (!watching(c)) return;
+      const opened = listening && !c.listening;
+      c.listening = listening;
+      if (!late) settle(c, 'unconfirmed', missed);
+      else if (opened) changed(app.id);
+      setTimeout(tick, lateMs).unref();
+    } catch (e) {
+      const listening = c.listening || await isListening(port);
+      if (!watching(c)) return;
+      const opened = listening && !c.listening && c.status === 'unconfirmed';
+      c.listening = listening;
+      settle(c, 'unconfirmed', e.message);
+      c.error = c.reason = e.message; // also when the check only failed past the limit
+      if (opened) changed(app.id);
+    }
+  };
+  try {
+    ({ check, missed } = readyCheck(app, port, c, `${limitMs / 1000}s`));
+  } catch (e) {
+    check = () => { throw e; }; // an invalid readyWhen fails like a failing check
+  }
+  await tick();
 }
 
 function httpOk(port, path) {

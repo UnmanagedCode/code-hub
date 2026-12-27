@@ -113,6 +113,7 @@ test('portNote is present only while the app is up', () => {
   expect(portNote({ status: 'running', port: 41051 })).toBe('Applies on the next start or restart — running on :41051 now.');
   expect(portNote({ status: 'ready', port: 41051 })).toBe('Applies on the next start or restart — running on :41051 now.');
   expect(portNote({ status: 'starting', port: 41051 })).toBe('Applies on the next start or restart — starting on :41051 now.');
+  expect(portNote({ status: 'unconfirmed', port: 41051 })).toBe('Applies on the next start or restart — running on :41051 now.');
   expect(portNote({ status: 'running', port: undefined })).toBe('Applies on the next start or restart.');
   for (const status of ['stopped', 'crashed'] as const) expect(portNote({ status, port: undefined })).toBeNull();
 });
