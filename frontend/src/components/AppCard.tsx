@@ -47,12 +47,13 @@ function Meta({ item }: { item: MetaItem }) {
   }
 }
 
-function CardShell({ id, subcard, label, children }: { id: string; subcard?: boolean; label: string; children: ReactNode }) {
+function CardShell({ id, subcard, lifted, label, children }: { id: string; subcard?: boolean; lifted?: boolean; label: string; children: ReactNode }) {
   return (
     <Card
       aria-label={label}
       role="article"
-      className={cn('gap-3 border-l-4 px-4 py-3', accentClass(id), subcard && 'bg-muted/40 shadow-none')}
+      data-card={id}
+      className={cn('gap-3 border-l-4 px-4 py-3', accentClass(id), subcard && 'bg-muted/40 shadow-none', lifted && 'z-10 scroll-my-1 bg-accent shadow-xl ring-3 ring-primary')}
     >
       {children}
     </Card>
@@ -94,8 +95,9 @@ export function AppCard({ app, worktrees = [], subcard = false }: { app: App; wo
   });
   // Every body section is empty when `toggle` is false, so a stored-open card whose body has emptied renders collapsed.
   const open = sections.toggle && hub.expandedCards.has(app.id);
+  const lifted = hub.pinMove?.id === app.id && hub.pinMove.phase !== 'saving';
   return (
-    <CardShell id={app.id} subcard={subcard} label={cardLabel(app)}>
+    <CardShell id={app.id} subcard={subcard} lifted={lifted} label={cardLabel(app)}>
       <Collapsible open={open} onOpenChange={() => hub.toggleCard(app.id)} className="flex flex-col gap-3">
       <div className="flex items-center gap-2">
         <span className={cn('size-2.5 shrink-0 rounded-full', DOT[tone])} aria-hidden />

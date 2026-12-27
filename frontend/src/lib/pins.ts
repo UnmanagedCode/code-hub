@@ -1,29 +1,43 @@
-// What the pinned list means for the cards, as pure functions of the listing.
+// What the pinned list means for the cards, and what a move of one of them means for the list, as pure functions.
 
 import type { App } from './types';
 
-/** The ids of the pinned cards on screen, in pin order: project cards only, the always-on host's excluded. */
+/** Whether a card can be pinned: a project's main checkout, and not the always-on host. */
+export const canPin = (app: App): boolean => !app.isWorktree && !app.alwaysOn;
+
+/** The ids of the pinned cards on screen, in pin order. */
 export function visiblePins(apps: App[], pins: string[]): string[] {
-  return pins.filter((id) => apps.some((a) => a.id === id && !a.isWorktree && !a.alwaysOn));
+  return pins.filter((id) => apps.some((a) => a.id === id && canPin(a)));
 }
 
+/** The body of a move request: next to which other pin the card goes. */
 export type PinMove = { before: string } | { after: string };
 
-export interface PinControlState {
-  pinned: boolean;
-  /** The move one place earlier or later among the pinned cards on screen; null when there is none. */
-  up: PinMove | null;
-  down: PinMove | null;
+/** A card and the index it is to have among the pinned cards on screen. */
+export interface PinPlace {
+  id: string;
+  to: number;
 }
 
-/** A card's pin controls; null for a card that can't be pinned (a worktree, the always-on host). */
-export function pinControls(app: App, apps: App[], pins: string[]): PinControlState | null {
-  if (app.isWorktree || app.alwaysOn) return null;
-  const shown = visiblePins(apps, pins);
-  const at = shown.indexOf(app.id);
-  return {
-    pinned: pins.includes(app.id),
-    up: at > 0 ? { before: shown[at - 1] } : null,
-    down: at >= 0 && at < shown.length - 1 ? { after: shown[at + 1] } : null,
-  };
+/** `order` with the card at its place; a place past the end is the last one. Unchanged when the card is not in it. */
+export function withMove(order: string[], { id, to }: PinPlace): string[] {
+  if (!order.includes(id)) return order;
+  const next = order.filter((x) => x !== id);
+  next.splice(to, 0, id);
+  return next;
 }
+
+/**
+ * The request that takes the stored visible `order` to `withMove(order, place)`; null when nothing moves. It names the
+ * last card passed, so a pin with no card on screen keeps its place among the cards that stay.
+ */
+export function dropMove(order: string[], place: PinPlace): PinMove | null {
+  const from = order.indexOf(place.id);
+  const to = withMove(order, place).indexOf(place.id);
+  if (from === to) return null;
+  return to > from ? { after: order[to] } : { before: order[to] };
+}
+
+/** What a screen reader hears about a move; `to` is the card's index. */
+export const moveStatus = (label: string, to: number, count: number, saving: boolean): string =>
+  `${label}${saving ? ' dropped at' : ':'} place ${to + 1} of ${count}`;

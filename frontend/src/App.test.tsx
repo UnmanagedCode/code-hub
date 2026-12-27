@@ -1,10 +1,10 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent, { type UserEvent } from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { EXPANDED_CARDS_KEY } from '@/lib/cardExpansion';
 import type { App as AppT, Tunnel } from '@/lib/types';
-import { app, json, listing, stubFetch } from '@/test/fixtures';
+import { app, fakeGrid, json, listing, stubFetch, type FakeGrid } from '@/test/fixtures';
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); Reflect.deleteProperty(document, 'visibilityState'); });
 
@@ -832,61 +832,6 @@ describe('pinned cards', () => {
     expect(writes(calls).map((c) => `${c.method} ${c.url}`)).toStrictEqual(['PUT api/apps/c/pin', 'DELETE api/apps/c/pin']);
   });
 
-  // Invariant: a move names the neighbouring pinned card, and the cards reorder with the new listing.
-  it('Move down posts { after: next pin } and the cards reorder', async () => {
-    const { user, routes, calls } = await mount({ 'GET api/apps': pinned('a', 'gone', 'b'), 'POST api/apps/a/pin/move': { pins: [] } });
-    routes['GET api/apps'] = pinned('gone', 'b', 'a');
-    await user.click(button('a', 'Move a down'));
-    await waitFor(() => expect(names()).toStrictEqual(['b', 'a', 'c']));
-    expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/a/pin/move', body: { after: 'b' } }]);
-  });
-
-  // Invariant: a keyboard move leaves focus on the button that made it.
-  it('a move by keyboard keeps focus on the same button', async () => {
-    const { user, routes } = await mount({ 'GET api/apps': pinned('a', 'b', 'c'), 'POST api/apps/c/pin/move': { pins: [] } });
-    routes['GET api/apps'] = pinned('a', 'c', 'b');
-    const up = button('c', 'Move c up');
-    up.focus();
-    await user.keyboard('{Enter}');
-    await waitFor(() => expect(names()).toStrictEqual(['a', 'c', 'b']));
-    expect(button('c', 'Move c up')).toBe(up);
-    expect(document.activeElement).toBe(up);
-  });
-
-  // Invariant: a pin button with nothing to do, or on a busy card, is aria-disabled (never disabled) and sends
-  // nothing.
-  it('Move up on the first pin, and any pin button while busy, send nothing', async () => {
-    const post = held({ pins: [] });
-    const { user, calls } = await mount({ 'GET api/apps': pinned('a', 'b'), 'POST api/apps/a/pin/move': post.reply });
-    const off = (name: string) => {
-      const b = button('a', name) as HTMLButtonElement;
-      expect(b.getAttribute('aria-disabled'), name).toBe('true');
-      expect(b.disabled, name).toBe(false);
-      return b;
-    };
-    await user.click(off('Move a up'));
-    expect(writes(calls)).toStrictEqual([]);
-    await user.click(button('a', 'Move a down'));
-    for (const name of ['Move a up', 'Move a down', 'Pin a']) await user.click(off(name));
-    expect(writes(calls)).toHaveLength(1);
-    post.release();
-    await waitFor(() => expect(button('a', 'Pin a').getAttribute('aria-disabled')).toBe('false'));
-  });
-
-  // Invariant: a refused move shows inline on its card, and the list reloads.
-  it('a 409 move shows the error on the card and reloads', async () => {
-    const { user, routes } = await mount({
-      'GET api/apps': pinned('a', 'b'),
-      'POST api/apps/a/pin/move': () => json({ error: "'b' is not pinned" }, 409),
-    });
-    routes['GET api/apps'] = pinned('a');
-    await user.click(button('a', 'Move a down'));
-    const card = screen.getByRole('article', { name: 'a' });
-    expect((await within(card).findByRole('alert')).textContent).toContain("'b' is not pinned");
-    await waitFor(() => expect(button('b', 'Pin b').getAttribute('aria-pressed')).toBe('false'));
-    expect(within(screen.getByRole('article', { name: 'b' })).queryByRole('button', { name: 'Move b up' })).toBeNull();
-  });
-
   // Invariant: while another action of the card runs, its Pin button is aria-disabled and sends nothing.
   it('Pin is off while a Restart is in flight', async () => {
     const post = held({ id: 'web', status: 'starting' });
@@ -899,39 +844,641 @@ describe('pinned cards', () => {
     await waitFor(() => expect(button('web', 'Pin web').getAttribute('aria-disabled')).toBe('false'));
   });
 
-  // Invariant: after each move made here the pressed arrow is brought into view, as little as needed, once the cards
-  // have reordered; a refused move and a refresh that reorders them scroll nothing.
-  it('scrolls to the pressed arrow after every move, not on a refused move or a refresh', async () => {
-    const scrolls: { target: Element; options: unknown; order: (string | null)[] }[] = [];
-    const spy = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement, options) {
-      scrolls.push({ target: this, options, order: names() });
-    });
-    const { user, routes } = await mount({
-      'GET api/apps': pinned('a', 'b', 'c'),
-      'POST api/apps/a/pin/move': { pins: [] },
-      'POST api/apps/c/pin/move': () => json({ error: 'refused' }, 409),
-    });
-    await user.click(button('c', 'Move c up'));
-    await within(screen.getByRole('article', { name: 'c' })).findByRole('alert');
-    await waitFor(() => expect(button('c', 'Pin c').getAttribute('aria-disabled')).toBe('false'));
-    expect(scrolls).toStrictEqual([]);
+  // --- moving a card by its grip ---
+  // Pinned cards a, b and c of different heights, then d, unpinned. In one column a lands at 0, 170 and 240 px.
+  const HEIGHTS: Record<string, number> = { host: 130, a: 100, b: 160, c: 60, d: 220 };
+  const lay = (over: Partial<FakeGrid> = {}) => fakeGrid({ columns: 1, cardHeight: (id) => HEIGHTS[id] ?? 100, ...over });
+  const moves = (...pins: string[]) => listing([...apps(), app({ id: 'd' })], { pins });
+  const withHost = (...pins: string[]) => listing([app({ id: 'host', alwaysOn: true, status: 'running' }), ...apps(), app({ id: 'd' })], { pins });
+  const MOVE = (id: string) => `POST api/apps/${id}/pin/move`;
+  const sent = (id: string, body: object) => ({ method: 'POST', url: `api/apps/${id}/pin/move`, body });
 
-    const down = button('a', 'Move a down');
-    const orders = [['b', 'a', 'c'], ['b', 'c', 'a']];
-    for (const [i, order] of orders.entries()) {
-      routes['GET api/apps'] = pinned(...order);
-      await user.click(down);
-      await waitFor(() => expect(scrolls).toHaveLength(i + 1));
-      expect(scrolls[i].target).toBe(down);
-      expect(scrolls[i].options).toStrictEqual({ block: 'nearest' });
-      expect(scrolls[i].order).toStrictEqual(order);
+  const cardOf = (id: string) => document.querySelector<HTMLElement>(`[data-card="${id}"]`)!;
+  const grip = (id: string) => document.querySelector<HTMLButtonElement>(`[data-pin-grip="${id}"]`)!;
+  const order = () => [...document.querySelectorAll<HTMLElement>('[data-pin-grip]')].map((g) => g.dataset.pinGrip);
+  const shows = (...ids: string[]) => waitFor(() => expect(order()).toStrictEqual(ids));
+  const status = () => screen.getAllByRole('status', { hidden: true }).map((el) => el.textContent).join('');
+  const saved = () => waitFor(() => expect(status()).toBe(''));
+  /** Lets the drag's frame loop run, for asserting that nothing changes. */
+  const frames = (n = 4) => act(async () => { for (let i = 0; i < n; i++) await new Promise((r) => requestAnimationFrame(r)); });
+  /** Makes every frame a long one by its own clock, so that how far the page scrolls in a frame does not depend on the machine. */
+  const steadyFrames = () => {
+    const real = window.requestAnimationFrame.bind(window);
+    let now = performance.now();
+    vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => real(() => frame(now += 100)));
+  };
+  /** Frame by frame, each with its render. */
+  const eachFrame = async (n: number, check = () => {}) => { for (let i = 0; i < n; i++) { await frames(1); check(); } };
+
+  // One pointer, pressed in the middle of a grip; it then goes to a distance from there.
+  let from = { x: 0, y: 0 };
+  const at = (dx = 0, dy = 0) => ({ pointerId: 1, isPrimary: true, button: 0, clientX: from.x + dx, clientY: from.y + dy });
+  const press = (id: string, over = {}) => {
+    const box = grip(id).getBoundingClientRect();
+    from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    fireEvent.pointerDown(grip(id), { ...at(), ...over });
+  };
+  const dragBy = (id: string, dx: number, dy: number, over = {}) => fireEvent.pointerMove(cardOf(id), { ...at(dx, dy), ...over });
+  const release = (id: string, dx = 0, dy = 0) => fireEvent.pointerUp(cardOf(id), at(dx, dy));
+  /** Where the card is on screen. */
+  const spot = (id: string) => { const { x, y } = cardOf(id).getBoundingClientRect(); return { x, y }; };
+  /** The values that animations hold on the card and the grid; glides are named and do not count. */
+  const holds = (id: string) => [cardOf(id), cardOf(id).parentElement!].flatMap((el) => el.getAnimations().filter((a) => !a.id)).length;
+  const glides = () => {
+    const spy = vi.spyOn(Element.prototype, 'animate');
+    return () => spy.mock.calls.filter(([, options]) => typeof options === 'object' && options.id).length;
+  };
+  const reveals = () => {
+    const seen: { target: Element; order: (string | undefined)[] }[] = [];
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) { seen.push({ target: this, order: order() }); });
+    return seen;
+  };
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  // Invariant: the cards make room while the card is held, with nothing sent; the release sends one request, naming the
+  // last card passed and not a pin with no card.
+  it('a drag past two cards reorders them at once and sends one move on release', async () => {
+    lay();
+    const { routes, calls } = await mount({ 'GET api/apps': moves('a', 'gone', 'b', 'c'), [MOVE('a')]: { pins: [] } });
+    press('a');
+    dragBy('a', 0, 100);
+    await shows('b', 'a', 'c');
+    dragBy('a', 0, 230);
+    await shows('b', 'c', 'a');
+    expect(writes(calls)).toStrictEqual([]);
+    routes['GET api/apps'] = moves('gone', 'b', 'c', 'a');
+    release('a', 0, 230);
+    await saved();
+    expect(order()).toStrictEqual(['b', 'c', 'a']);
+    expect(writes(calls)).toStrictEqual([sent('a', { after: 'c' })]);
+  });
+
+  // Invariant: the place changes halfway to the next landing, which the heights of the other pinned cards set: not the
+  // held card's own height, and not an unpinned card's.
+  it.each([
+    ['a', 80, ['a', 'b', 'c']],
+    ['a', 90, ['b', 'a', 'c']],
+    ['a', 200, ['b', 'a', 'c']],
+    ['a', 210, ['b', 'c', 'a']],
+    ['c', -75, ['a', 'b', 'c']],
+    ['c', -90, ['a', 'c', 'b']],
+  ] as const)('%s dragged by %i px over uneven heights', async (id, dy, want) => {
+    lay();
+    await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    press(id);
+    dragBy(id, 0, dy);
+    await frames();
+    expect(order()).toStrictEqual(want);
+  });
+
+  // Invariant: in two columns a drag sideways and down takes the place it is over, a middle one included, and the held
+  // card stays under the pointer all the way, whichever slot the layout gives it.
+  it('a two-column drag goes sideways and down', async () => {
+    lay({ columns: 2 });
+    const { calls } = await mount({ 'GET api/apps': moves('a', 'b', 'c'), [MOVE('a')]: { pins: [] } });
+    const start = spot('a');
+    press('a');
+    for (const [dx, dy, ...want] of [[90, 30, 'a', 'b', 'c'], [150, 40, 'b', 'a', 'c'], [40, 130, 'b', 'c', 'a'], [170, 20, 'b', 'a', 'c']] as const) {
+      dragBy('a', dx, dy);
+      await shows(...want);
+      await frames();
+      expect(spot('a')).toStrictEqual({ x: start.x + dx, y: start.y + dy });
     }
+    release('a', 170, 20);
+    await waitFor(() => expect(writes(calls)).toStrictEqual([sent('a', { after: 'b' })]));
+  });
 
-    routes['GET api/apps'] = pinned('c', 'a', 'b');
+  // Invariant: the always-on card's cell and height count: beside it in two columns, the first pinned place is the
+  // second cell.
+  it('a two-column drag beside the always-on card', async () => {
+    lay({ columns: 2 });
+    await mount({ 'GET api/apps': withHost('a', 'b', 'c') });
+    const start = spot('b');
+    press('b');
+    dragBy('b', 200, 10);
+    await shows('a', 'c', 'b');
+    await frames();
+    expect(spot('b')).toStrictEqual({ x: start.x + 200, y: start.y });
+    dragBy('b', 200, -90);
+    await shows('b', 'a', 'c');
+    dragBy('b', 200, -400);
+    await frames();
+    expect(spot('b')).toStrictEqual({ x: spot('host').x + 200, y: spot('host').y });
+  });
+
+  // Invariant: the stale alert above the cards shifts neither the held card nor the place it takes.
+  it('a drag with the stale alert showing', async () => {
+    lay();
+    const { user, routes } = await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    routes['GET api/apps'] = () => json({ error: 'down' }, 502);
+    await user.click(screen.getByRole('button', { name: 'Refresh' }));
+    await screen.findByText(/^Can't reach code-hub/);
+    const start = spot('a');
+    press('a');
+    dragBy('a', 0, 80);
+    await frames();
+    expect(order()).toStrictEqual(['a', 'b', 'c']);
+    dragBy('a', 0, 100);
+    await shows('b', 'a', 'c');
+    await frames();
+    expect(spot('a')).toStrictEqual({ x: start.x, y: start.y + 100 });
+  });
+
+  // Invariant: the held card goes with the pointer, but never out of the area of the pinned places; after the release or
+  // Escape nothing holds it, or the grid's height, any more.
+  it.each([
+    ['a release', () => release('a', 300, 480)],
+    ['Escape', () => { fireEvent.keyDown(window, { key: 'Escape' }); }],
+  ])('the held card stays within the pinned places, and %s lets it go', async (_, end) => {
+    lay();
+    await mount({ 'GET api/apps': moves('a', 'b', 'c'), [MOVE('a')]: { pins: [] } });
+    const start = spot('a');
+    press('a');
+    dragBy('a', 0, 60);
+    await frames();
+    expect(spot('a')).toStrictEqual({ x: start.x, y: start.y + 60 });
+    dragBy('a', 300, 480);
+    await shows('b', 'c', 'a');
+    await frames();
+    expect(spot('a')).toStrictEqual({ x: start.x, y: start.y + 240 });
+    expect(holds('a')).toBeGreaterThan(0);
+    end();
+    await saved();
+    expect(holds('a')).toBe(0);
+  });
+
+  // Invariant: near the page's end, a reorder that makes the grid shorter does not scroll the page: with the pointer
+  // still, the place settles and the card stays under it.
+  it('a reorder that shortens the grid does not move the page', async () => {
+    const heights: Record<string, number> = { a: 100, b: 400, c: 100, d: 220 };
+    const page = lay({ columns: 2, cardHeight: (id) => heights[id], viewport: 500, below: 0 });
+    await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    page.scrollTo(1000);
+    const end = page.scrolled();
+    expect(end).toBeGreaterThan(0);
+    const start = spot('c');
+    press('c');
+    dragBy('c', 0, -215);
+    await shows('c', 'a', 'b');
+    for (let i = 0; i < 5; i++) {
+      await frames(1);
+      expect(order()).toStrictEqual(['c', 'a', 'b']);
+      expect(page.scrolled()).toBe(end);
+      expect(spot('c')).toStrictEqual({ x: start.x, y: start.y - 215 });
+    }
+  });
+
+  // Invariant: the same for a grid that has grown during the drag: it keeps the height it grew to. With the page
+  // scrolled to its new end, going back to the shorter order moves neither the page nor, with the pointer still, the place.
+  it('a grid that grew during the drag keeps its height when the order goes back', async () => {
+    steadyFrames();
+    // Next to each other a and b share a row; with c first they take one each.
+    const heights: Record<string, number> = { a: 400, b: 400, c: 100, d: 100 };
+    const page = lay({ columns: 2, cardHeight: (id) => heights[id], viewport: 500, below: 0 });
+    await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    page.scrollTo(1000);
+    const shortEnd = page.scrolled();
+    press('c');
+    dragBy('c', 0, -400);
+    await shows('c', 'a', 'b');
+    page.scrollTo(1000);
+    const end = page.scrolled();
+    expect(end).toBeGreaterThan(shortEnd);
+    await shows('a', 'b', 'c');
+    const under = spot('c');
+    await eachFrame(5, () => {
+      expect(order()).toStrictEqual(['a', 'b', 'c']);
+      expect(page.scrolled()).toBe(end);
+      expect(spot('c')).toStrictEqual(under);
+    });
+  });
+
+  // Invariant: a held card that reaches below the grid makes the grid taller, for the rest of the drag: with the page
+  // scrolled to its new end, neither a reorder nor pulling the card back up moves the page.
+  it('a held card that reaches below the grid keeps the page as long', async () => {
+    steadyFrames();
+    const heights: Record<string, number> = { a: 200, b: 200, c: 20, d: 20 };
+    const page = lay({ columns: 2, cardHeight: (id) => heights[id], viewport: 300, below: 120 });
+    await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    page.scrollTo(1000);
+    const shortEnd = page.scrolled();
+    const start = spot('a');
+    press('a');
+    dragBy('a', 0, 100);
+    await eachFrame(2);
+    expect(order()).toStrictEqual(['a', 'b', 'c']);
+    page.scrollTo(1000);
+    const end = page.scrolled();
+    expect(end).toBeGreaterThan(shortEnd);
+    // The pointer stays clear of the edges, where the page would scroll by itself.
+    for (const [dx, dy, ...want] of [[0, 30, 'a', 'b', 'c'], [150, 30, 'b', 'a', 'c'], [150, -40, 'b', 'a', 'c']] as const) {
+      dragBy('a', dx, dy);
+      await shows(...want);
+      await eachFrame(3, () => {
+        expect(order()).toStrictEqual(want);
+        expect(page.scrolled()).toBe(end);
+        expect(spot('a')).toStrictEqual({ x: start.x + dx, y: start.y + dy });
+      });
+    }
+  });
+
+  // Invariant: the grid is marked with `data-moving`, by which the page turns its scroll anchoring off, from the start of
+  // a move by pointer or keyboard until its drop is saved or it is cancelled.
+  it.each([
+    ['a drag', 'the drop', () => press('a'), () => release('a', 0, 240)],
+    ['a drag', 'Escape', () => press('a'), () => { fireEvent.keyDown(window, { key: 'Escape' }); }],
+    ['a keyboard move', 'the drop', () => { fireEvent.click(grip('a'), { detail: 0 }); }, () => { fireEvent.keyDown(grip('a'), { key: 'ArrowDown' }); fireEvent.click(grip('a'), { detail: 0 }); }],
+    ['a keyboard move', 'Escape', () => { fireEvent.click(grip('a'), { detail: 0 }); }, () => { fireEvent.keyDown(window, { key: 'Escape' }); }],
+  ])('the grid is marked during %s, until %s', async (_, _end, start, end) => {
+    lay();
+    await mount({ 'GET api/apps': moves('a', 'b', 'c'), [MOVE('a')]: { pins: [] } });
+    const marked = () => cardOf('a').parentElement!.hasAttribute('data-moving');
+    expect(marked()).toBe(false);
+    start();
+    expect(marked()).toBe(true);
+    end();
+    await waitFor(() => expect(marked()).toBe(false));
+  });
+
+  // Invariant: a press that does not really move, wherever the grip is on screen, scrolls nothing, reorders nothing and
+  // sends nothing.
+  it.each([
+    ['bottom', 24, 0], ['bottom', 24, 5], ['bottom', 5, -5],
+    ['top', 24, 0], ['top', 24, -5], ['top', 5, 5],
+  ] as const)('a press near the %s edge, %i px from it, that wanders %i px does nothing', async (edge, off, wander) => {
+    const page = lay({ viewport: 300 });
+    const { calls } = await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    const { y } = grip('b').getBoundingClientRect();
+    page.scrollTo(edge === 'bottom' ? y + 12 - 300 + off : y + 12 - off);
+    const before = page.scrolled();
+    expect(before).toBeGreaterThan(0);
+    press('b');
+    await frames();
+    dragBy('b', 0, wander);
+    await frames(8);
+    release('b', 0, wander);
+    await frames();
+    expect(page.scrolled()).toBe(before);
+    expect(order()).toStrictEqual(['a', 'b', 'c']);
+    expect(grip('b').getAttribute('aria-pressed')).toBe('false');
+    expect(writes(calls)).toStrictEqual([]);
+  });
+
+  // Invariant: from a press inside an edge zone, only a move toward that edge scrolls, and that way: away from it or
+  // sideways does not. Once the pointer has left the zone, coming back to the edge scrolls too.
+  it.each([
+    ['bottom', '20 px away from it', [-20], 0],
+    ['bottom', '20 px away and most of the way back', [-20, -4], 0],
+    ['bottom', 'toward it', [14], 1],
+    ['bottom', 'out of the zone and back', [-60, 0], 1],
+    ['top', '20 px away from it', [20], 0],
+    ['top', '20 px away and most of the way back', [20, 4], 0],
+    ['top', 'toward it', [-14], -1],
+    ['top', 'out of the zone and back', [60, 0], -1],
+  ] as const)('a press near the %s edge that moves %s', async (edge, _, path, way) => {
+    steadyFrames();
+    // Card a is so tall that its grip is 22 px from the bottom, or from the top once the page is scrolled.
+    const page = lay({ viewport: 300, cardHeight: (id) => (id === 'a' ? 240 : HEIGHTS[id]) });
+    await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    if (edge === 'top') page.scrollTo(256);
+    const before = page.scrolled();
+    press('a');
+    expect(from.y).toBe(edge === 'top' ? 22 : 278);
+    for (const dy of path) {
+      dragBy('a', 30, dy);
+      await frames();
+    }
+    expect(Math.sign(page.scrolled() - before)).toBe(way);
+  });
+
+  // Invariant: held at an edge, the page scrolls until the card shows whole at its last or first place, and rests there.
+  it('edge scrolling ends with the whole card in view at both ends', async () => {
+    steadyFrames();
+    const page = lay({ viewport: 260 });
+    await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    press('a');
+    for (const [y, last] of [[258, ['b', 'c', 'a']], [2, ['a', 'b', 'c']]] as const) {
+      const before = page.scrolled();
+      dragBy('a', 0, y - from.y);
+      await eachFrame(20);
+      const rest = page.scrolled();
+      expect(rest).not.toBe(before);
+      await eachFrame(3, () => {
+        expect(page.scrolled()).toBe(rest);
+        expect(order()).toStrictEqual(last);
+        const { top, bottom } = cardOf('a').getBoundingClientRect();
+        expect(top).toBeGreaterThanOrEqual(0);
+        expect(bottom).toBeLessThanOrEqual(260);
+      });
+    }
+  });
+
+  // Invariant: from the release until the save's own listing is in, the dropped order shows, also when a listing with
+  // the old order arrives in between.
+  it('a refresh during the save does not bring the old order back', async () => {
+    lay();
+    const post = held({ pins: [] });
+    const { routes, calls } = await mount({ 'GET api/apps': moves('a', 'b', 'c'), [MOVE('a')]: post.reply });
+    const seen = new Set<string>();
+    press('a');
+    release('a', 0, 240);
+    await shows('b', 'c', 'a');
+    const watch = new MutationObserver(() => seen.add(order().join()));
+    watch.observe(document.body, { childList: true, subtree: true, attributes: true });
+    const before = gets(calls);
     await tabReturn();
-    await waitFor(() => expect(names()).toStrictEqual(['c', 'a', 'b']));
-    expect(scrolls).toHaveLength(orders.length);
-    spy.mockRestore();
+    await waitFor(() => expect(gets(calls)).toBe(before + 1));
+    await frames();
+    expect(order()).toStrictEqual(['b', 'c', 'a']);
+    routes['GET api/apps'] = moves('b', 'c', 'a');
+    post.release();
+    await saved();
+    watch.disconnect();
+    expect([...seen]).toStrictEqual(['b,c,a']);
+  });
+
+  // Invariant: a refused move brings the stored order back, shows its error on the card, and scrolls to that card.
+  it('a 409 move restores the order, shows the error on the card and reveals it', async () => {
+    lay();
+    const seen = reveals();
+    await mount({ 'GET api/apps': moves('a', 'b', 'c'), [MOVE('a')]: () => json({ error: "'c' is not pinned" }, 409) });
+    press('a');
+    release('a', 0, 240);
+    expect((await within(cardOf('a')).findByRole('alert')).textContent).toContain("'c' is not pinned");
+    await shows('a', 'b', 'c');
+    await waitFor(() => expect(seen.map((r) => r.target)).toContain(cardOf('a')));
+    expect(seen[0].order).toStrictEqual(['a', 'b', 'c']);
+  });
+
+  // Invariant: Escape, a lost capture and a release where the card came from each leave the stored order and send
+  // nothing.
+  it.each([
+    ['Escape', () => { fireEvent.keyDown(window, { key: 'Escape' }); }],
+    ['a lost capture', () => { fireEvent.lostPointerCapture(cardOf('a'), { pointerId: 1 }); }],
+    ['a release at the start', () => { release('a'); }],
+  ])('%s ends a drag with nothing sent', async (_, end) => {
+    lay();
+    const { calls } = await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    press('a');
+    dragBy('a', 0, 240);
+    await shows('b', 'c', 'a');
+    end();
+    await shows('a', 'b', 'c');
+    release('a', 0, 240);
+    await frames();
+    expect(order()).toStrictEqual(['a', 'b', 'c']);
+    expect(writes(calls)).toStrictEqual([]);
+  });
+
+  // Invariant: only the primary pointer's main button starts a drag, and during one another pointer moves nothing.
+  it('a right-click or a second pointer neither starts nor steers a drag', async () => {
+    lay();
+    await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    for (const over of [{ button: 2 }, { pointerId: 2, isPrimary: false }]) {
+      press('a', over);
+      expect(grip('a').getAttribute('aria-pressed')).toBe('false');
+    }
+    press('a');
+    const second = { pointerId: 2, isPrimary: false };
+    dragBy('a', 0, 240, second);
+    fireEvent.pointerUp(cardOf('a'), { ...at(0, 240), ...second });
+    await frames();
+    expect(order()).toStrictEqual(['a', 'b', 'c']);
+    expect(grip('a').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  // Invariant: the browser's own drag, of text that is selected under the grip, does not start during a card's drag; at
+  // any other time it is left alone.
+  it('a native drag is prevented only while a card is held', async () => {
+    lay();
+    await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    expect(fireEvent.dragStart(grip('a'))).toBe(true);
+    press('a');
+    expect(fireEvent.dragStart(grip('a'))).toBe(false);
+    release('a');
+    expect(fireEvent.dragStart(grip('a'))).toBe(true);
+  });
+
+  // Invariant: a listing that reorders the other cards leaves the held card at its place, and the drop is a move in the
+  // new order.
+  it('a refresh that reorders the others keeps the held card in place', async () => {
+    lay({ cardHeight: () => 100 });
+    const { routes, calls } = await mount({ 'GET api/apps': moves('a', 'b', 'c'), [MOVE('a')]: { pins: [] } });
+    press('a');
+    dragBy('a', 0, 110);
+    await shows('b', 'a', 'c');
+    routes['GET api/apps'] = moves('a', 'c', 'b');
+    await tabReturn();
+    await shows('c', 'a', 'b');
+    release('a', 0, 110);
+    await waitFor(() => expect(writes(calls)).toStrictEqual([sent('a', { after: 'c' })]));
+  });
+
+  // Invariant: when the held card is unpinned elsewhere the move is over, and the release sends nothing.
+  it('unpinning the held card elsewhere ends the move', async () => {
+    lay();
+    const { routes, calls } = await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    press('a');
+    dragBy('a', 0, 100);
+    await shows('b', 'a', 'c');
+    routes['GET api/apps'] = moves('b', 'c');
+    await tabReturn();
+    await shows('b', 'c');
+    expect(status()).toBe('');
+    expect(holds('a')).toBe(0);
+    release('a', 0, 100);
+    await frames();
+    expect(writes(calls)).toStrictEqual([]);
+  });
+
+  // Invariant: by keyboard, any number of steps make one request on the drop. Every step keeps the focus on the grip,
+  // scrolls to it in its new place, and says the place. Beside the always-on card, Up goes to the first pinned place.
+  it.each([
+    { columns: 1, list: moves, id: 'a', keys: ['{ArrowDown}', '{ArrowDown}', '{ArrowUp}'], orders: ['b,a,c', 'b,c,a', 'b,a,c'], body: { after: 'b' } },
+    { columns: 2, list: moves, id: 'a', keys: ['{ArrowDown}', '{ArrowLeft}'], orders: ['b,c,a', 'b,a,c'], body: { after: 'b' } },
+    { columns: 2, list: withHost, id: 'b', keys: ['{ArrowUp}', '{ArrowDown}', '{ArrowLeft}', '{ArrowUp}'], orders: ['b,a,c', 'a,c,b', 'a,b,c', 'b,a,c'], body: { before: 'a' } },
+  ])('keyboard: pick up $id, move, drop in $columns column(s), $list.name', async ({ columns, list, id, keys, orders, body }) => {
+    lay({ columns });
+    const seen = reveals();
+    const { user, calls } = await mount({ 'GET api/apps': list('a', 'b', 'c'), [MOVE(id)]: { pins: [] } });
+    const handle = grip(id);
+    handle.focus();
+    await user.keyboard(' ');
+    expect(handle.getAttribute('aria-pressed')).toBe('true');
+    for (const [i, key] of keys.entries()) {
+      await user.keyboard(key);
+      const want = orders[i].split(',');
+      expect(order()).toStrictEqual(want);
+      expect(document.activeElement).toBe(handle);
+      expect(grip(id)).toBe(handle);
+      expect(seen.at(-1)).toStrictEqual({ target: handle, order: want });
+      expect(status()).toBe(`${id}: place ${want.indexOf(id) + 1} of 3`);
+    }
+    expect(writes(calls)).toStrictEqual([]);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(writes(calls)).toStrictEqual([sent(id, body)]));
+    await saved();
+    expect(document.activeElement).toBe(handle);
+  });
+
+  // Invariant: the arrow keys scroll the page as usual until a card is picked up, and then only move it, at the ends too.
+  it('keyboard: the arrows are taken from the page only while a card is picked up', async () => {
+    lay();
+    const { user } = await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    expect(fireEvent.keyDown(grip('a'), { key: 'ArrowUp' })).toBe(true);
+    grip('a').focus();
+    await user.keyboard(' ');
+    for (const key of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) expect(fireEvent.keyDown(grip('a'), { key }), key).toBe(false);
+    expect(fireEvent.keyDown(grip('a'), { key: 'PageDown' })).toBe(true);
+  });
+
+  // Invariant: Escape and moving the focus away each cancel a keyboard move, with nothing sent. The page goes back to the
+  // card when the focus stays in it, and stays where the user went when it leaves.
+  it.each([
+    ['Escape', (user: UserEvent) => user.keyboard('{Escape}'), true],
+    ['Tab, to the card\'s pin', (user: UserEvent) => user.keyboard('{Tab}'), true],
+    ['focus on another card', async () => { act(() => grip('c').focus()); }, false],
+  ] as const)('keyboard: %s cancels', async (_, leave, returns) => {
+    lay();
+    const seen = reveals();
+    const { user, calls } = await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    grip('a').focus();
+    await user.keyboard(' {ArrowDown}');
+    expect(order()).toStrictEqual(['b', 'a', 'c']);
+    seen.length = 0;
+    await leave(user);
+    expect(order()).toStrictEqual(['a', 'b', 'c']);
+    expect(grip('a').getAttribute('aria-pressed')).toBe('false');
+    expect(seen.map((r) => r.target)).toStrictEqual(returns ? [cardOf('a'), grip('a')] : []);
+    for (const r of seen) expect(r.order).toStrictEqual(['a', 'b', 'c']);
+    expect(writes(calls)).toStrictEqual([]);
+  });
+
+  // Invariant: when a refresh leaves the picked-up card as the only pin, its keys still work: Space, Tab and Escape end
+  // the move with nothing sent, and the arrows stay with it.
+  it.each([' ', '{Tab}', '{Escape}'])('keyboard: with one pin left, "%s" still ends the move', async (key) => {
+    lay();
+    const { user, routes, calls } = await mount({ 'GET api/apps': moves('a', 'b') });
+    grip('a').focus();
+    await user.keyboard(' ');
+    routes['GET api/apps'] = moves('a');
+    await tabReturn();
+    await shows('a');
+    expect(grip('a').getAttribute('aria-pressed')).toBe('true');
+    expect(fireEvent.keyDown(grip('a'), { key: 'ArrowDown' })).toBe(false);
+    await user.keyboard(key);
+    await waitFor(() => expect(grip('a').getAttribute('aria-pressed')).toBe('false'));
+    expect(writes(calls)).toStrictEqual([]);
+  });
+
+  // Invariant: a held Enter picks the card up once; its repeats do not drop it again.
+  it('keyboard: a repeating Enter is ignored', async () => {
+    await mount({ 'GET api/apps': moves('a', 'b') });
+    expect(fireEvent.keyDown(grip('a'), { key: 'Enter' })).toBe(true);
+    expect(fireEvent.keyDown(grip('a'), { key: 'Enter', repeat: true })).toBe(false);
+  });
+
+  // Invariant: a grip that can do nothing now (its card is busy, a drop is saving, or it is the only pin) is
+  // aria-disabled, never disabled, and neither a drag nor a key starts a move with it.
+  it.each([
+    ['its card is busy', ['a', 'b'], 'a', async () => { fireEvent.click(button('a', 'Restart')); }],
+    ['a drop is saving', ['a', 'b', 'c'], 'c', async () => { press('b'); release('b', 0, -110); }],
+    ['it is the only pin', ['a'], 'a', async () => {}],
+  ] as const)('the grip is off while %s', async (_, pins, id, arrange) => {
+    lay();
+    const restart = held({ id: 'a', status: 'starting' });
+    const move = held({ pins: [] });
+    const { calls } = await mount({
+      'GET api/apps': listing([running({ id: 'a' }), app({ id: 'b' }), app({ id: 'c' })], { pins: [...pins] }),
+      'POST api/apps/a/restart': restart.reply,
+      [MOVE('b')]: move.reply,
+    });
+    await arrange();
+    const before = writes(calls).length;
+    const shown = order();
+    expect(grip(id).getAttribute('aria-disabled')).toBe('true');
+    expect(grip(id).disabled).toBe(false);
+    press(id);
+    dragBy(id, 0, 200);
+    await frames();
+    fireEvent.click(grip(id), { detail: 0 });
+    expect(grip(id).getAttribute('aria-pressed')).toBe('false');
+    expect(order()).toStrictEqual(shown);
+    expect(writes(calls)).toHaveLength(before);
+    restart.release();
+    move.release();
+    await waitFor(() => expect(button('b', 'Pin b').getAttribute('aria-disabled')).toBe('false'));
+  });
+
+  // Invariant: a drag moves the cards without remounting them: an open Edit form and an open Settings dialog keep the
+  // same input with the typed value.
+  it.each([
+    ['Edit form', 'Edit', () => within(cardOf('web')).getByLabelText('user')],
+    ['Settings draft', 'Settings', () => within(screen.getByRole('form', { name: 'App settings' })).getByLabelText('user')],
+  ])('an open %s survives a drag', async (_, open, input) => {
+    lay();
+    seedExpanded('web');
+    const cards = [app({ id: 'api' }), running({ tunnel: TUNNEL })];
+    const { user, routes, calls } = await mount({ 'GET api/apps': listing(cards, { pins: ['web', 'api'] }), [MOVE('web')]: { pins: [] } });
+    await user.click(button('web', open));
+    const field = input() as HTMLInputElement;
+    await user.clear(field);
+    await user.type(field, 'alice');
+    press('web');
+    dragBy('web', 0, 110);
+    await shows('api', 'web');
+    routes['GET api/apps'] = listing(cards, { pins: ['api', 'web'] });
+    release('web', 0, 110);
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    await saved();
+    expect(input()).toBe(field);
+    expect(field.value).toBe('alice');
+  });
+
+  // Invariant: the cards that make room glide, unless the user asks for reduced motion.
+  it.each([false, true])('cards glide unless motion is reduced (%s)', async (reduced) => {
+    lay();
+    const count = glides();
+    const real = window.matchMedia.bind(window);
+    vi.spyOn(window, 'matchMedia').mockImplementation((q) => (q.includes('reduced-motion') ? { ...real(q), matches: reduced } : real(q)));
+    await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    press('a');
+    dragBy('a', 0, 100);
+    await shows('b', 'a', 'c');
+    expect(count() > 0).toBe(!reduced);
+  });
+
+  // Invariant: the card let go glides from under the pointer to its slot, on a drop and on a cancel.
+  it.each([
+    ['a drop', () => release('a', 0, 110)],
+    ['Escape', () => { fireEvent.keyDown(window, { key: 'Escape' }); }],
+  ])('the card glides to its slot on %s', async (_, end) => {
+    lay();
+    await mount({ 'GET api/apps': moves('a', 'b', 'c'), [MOVE('a')]: held({ pins: [] }).reply });
+    press('a');
+    dragBy('a', 0, 110);
+    await shows('b', 'a', 'c');
+    await frames();
+    const under = spot('a');
+    const spy = vi.mocked(Element.prototype.animate);
+    spy.mockClear();
+    end();
+    const glide = spy.mock.calls[spy.mock.contexts.indexOf(cardOf('a'))][0] as PropertyIndexedKeyframes;
+    const slot = spot('a');
+    expect(glide.transform).toStrictEqual([`translate(${under.x - slot.x}px, ${under.y - slot.y}px)`, 'none']);
+  });
+
+  // Invariant: only a move made here glides or scrolls; a listing that reorders the cards does neither.
+  it('a refresh that reorders the cards neither glides nor scrolls', async () => {
+    lay();
+    const count = glides();
+    const seen = reveals();
+    const { routes } = await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    routes['GET api/apps'] = moves('c', 'a', 'b');
+    await tabReturn();
+    await shows('c', 'a', 'b');
+    expect(count()).toBe(0);
+    expect(seen).toStrictEqual([]);
   });
 
   // Invariant: pinning a card leaves its open Edit form in place: the same input, with the typed value.

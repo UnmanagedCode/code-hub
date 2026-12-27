@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react';
-import { ArrowDownIcon, ArrowUpIcon, PinIcon } from 'lucide-react';
+import { GripVerticalIcon, PinIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useHub } from '@/hub';
 import { cardLabel } from '@/lib/appView';
-import { pinControls, type PinMove } from '@/lib/pins';
+import { canPin } from '@/lib/pins';
 import { cn } from '@/lib/utils';
 import type { App } from '@/lib/types';
 
@@ -11,51 +10,48 @@ import type { App } from '@/lib/types';
 // user off the card after every move. Only the icon dims, so the focus ring keeps its strength.
 const OFF = 'aria-disabled:[&_svg]:opacity-50';
 
-/** A project card's pin toggle, with the move arrows while it is pinned. The group wraps as a whole. */
+/** A project card's pin toggle, with the grip that moves the card while it is pinned. The group wraps as a whole. */
 export function PinControls({ app }: { app: App }) {
   const hub = useHub();
-  const c = pinControls(app, hub.data?.apps ?? [], hub.data?.pins ?? []);
-  // The arrow of a move just made here. A move can carry its card off screen; the effect runs after the reload that
-  // follows the move, whether that brought the new order or failed and left the old one. Nothing else (a refresh,
-  // another browser's move) scrolls the page.
-  const [moved, setMoved] = useState<HTMLElement | null>(null);
-  useEffect(() => {
-    if (!moved) return;
-    moved.scrollIntoView({ block: 'nearest' });
-    setMoved(null);
-  }, [moved]);
-  if (!c) return null;
+  if (!canPin(app)) return null;
+  const pinned = hub.pinOrder.includes(app.id);
   const busy = !!hub.busy[app.id];
+  const saving = hub.pinMove?.phase === 'saving';
+  const moving = hub.pinMove?.id === app.id && !saving;
   const label = cardLabel(app);
-  const arrow = (word: 'up' | 'down', move: PinMove | null) => (
-    <Button
-      variant="ghost"
-      size="icon-sm"
-      className={cn(OFF, 'scroll-my-1')} // room for the focus ring at the edge scrolled to
-      aria-label={`Move ${label} ${word}`}
-      aria-disabled={busy || !move}
-      onClick={async (e) => {
-        const button = e.currentTarget;
-        if (!busy && move && await hub.movePin(app.id, move)) setMoved(button);
-      }}
-    >
-      {word === 'up' ? <ArrowUpIcon aria-hidden /> : <ArrowDownIcon aria-hidden />}
-    </Button>
-  );
   return (
-    <div className="ml-auto flex gap-2" role="group" aria-label="Pinning">
-      {c.pinned && arrow('up', c.up)}
-      {c.pinned && arrow('down', c.down)}
+    <div className="ml-auto flex gap-6" role="group" aria-label="Pinning">
+      {pinned && (
+        // The card grid handles its events (lib/usePinDrag.ts).
+        <Button
+          variant={moving ? 'default' : 'ghost'}
+          size="icon-sm"
+          className={cn(
+            OFF,
+            'touch-none cursor-grab aria-disabled:cursor-default',
+            'scroll-my-1', // room for the focus ring at the edge scrolled to
+            // A larger target, mostly towards the pin: a grab that just misses must not unpin the card.
+            "relative before:absolute before:-inset-y-1 before:-right-3 before:-left-1 before:content-['']",
+          )}
+          data-pin-grip={app.id}
+          aria-label={`Move ${label}`}
+          aria-pressed={moving}
+          aria-disabled={busy || saving || hub.pinOrder.length < 2}
+          title="Drag to move. Or press Space, use the arrow keys, and press Space again; Escape cancels."
+        >
+          <GripVerticalIcon aria-hidden />
+        </Button>
+      )}
       <Button
-        variant={c.pinned ? 'secondary' : 'ghost'}
+        variant={pinned ? 'secondary' : 'ghost'}
         size="icon-sm"
         className={OFF}
         aria-label={`Pin ${label}`}
-        aria-pressed={c.pinned}
+        aria-pressed={pinned}
         aria-disabled={busy}
-        onClick={() => { if (!busy) void (c.pinned ? hub.unpin : hub.pin)(app.id); }}
+        onClick={() => { if (!busy) void (pinned ? hub.unpin : hub.pin)(app.id); }}
       >
-        <PinIcon className={cn(c.pinned && 'fill-current')} aria-hidden />
+        <PinIcon className={cn(pinned && 'fill-current')} aria-hidden />
       </Button>
     </div>
   );

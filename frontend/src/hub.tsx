@@ -7,13 +7,16 @@ import { applyCredSave, planCredSave, stepRequest, type SaveStep } from '@/lib/s
 import { credDraftFor, pruneDrafts } from '@/lib/shareState';
 import type { HubSettingsPatch } from '@/lib/hubSettingsForm';
 import type { SettingsPatch } from '@/lib/settingsForm';
-import type { PinMove } from '@/lib/pins';
+import { dropMove, visiblePins, withMove, type PinPlace } from '@/lib/pins';
 import { useApps, type AppsFeed } from '@/lib/useApps';
 import { useExpandedCards } from '@/lib/useExpandedCards';
 import type { CredDraft, ShareKind, ShareState, Tunnel } from '@/lib/types';
 
 /** The control an app's in-flight action belongs to (its button shows the spinner; the pin buttons only dim). */
 export type BusyAction = 'start' | 'stop' | 'restart' | 'unshare' | 'save' | 'pin';
+
+/** A pinned card being moved: by pointer, by keyboard, or dropped and not yet in a listing. */
+export type OpenPinMove = PinPlace & { phase: 'drag' | 'keys' | 'saving' };
 
 export interface Hub extends AppsFeed {
   share: Record<string, ShareState>;
@@ -29,8 +32,15 @@ export interface Hub extends AppsFeed {
   restart: (id: string) => Promise<void>;
   pin: (id: string) => Promise<void>;
   unpin: (id: string) => Promise<void>;
-  /** Moves a pinned card next to another pinned card; resolves to whether the server made the move. */
-  movePin: (id: string, move: PinMove) => Promise<boolean>;
+  pinMove: OpenPinMove | null;
+  /** The pinned cards on screen, in the order to show: the listing's, with the open move on top. */
+  pinOrder: string[];
+  /** Opens a move, or takes the open one to another place. Nothing is sent. */
+  placePin: (id: string, to: number, phase: 'drag' | 'keys') => void;
+  /** Ends the open move; the listing's order shows again. */
+  cancelPin: () => void;
+  /** Drops a pinned card at a place and closes the move once the new listing is in; false when the server refused it. */
+  movePin: (id: string, to: number) => Promise<boolean>;
   chooseShare: (id: string) => void;
   /** Opens the picker's Funnel port row (tailscale picked, port not yet). */
   chooseFunnelPort: (id: string) => void;
@@ -80,6 +90,13 @@ export function HubProvider({ children }: { children: ReactNode }) {
   const { expandedCards, toggleCard, expandCard } = useExpandedCards(data?.apps.map((a) => a.id) ?? []);
   const [busy, setBusy] = useState<Record<string, BusyAction>>({});
   const [actionError, setActionError] = useState<Record<string, string>>({});
+  const [pinMove, setPinMove] = useState<OpenPinMove | null>(null);
+  const storedPins = useMemo(() => (data ? visiblePins(data.apps, data.pins) : []), [data]);
+  // The moved card was unpinned, or left the listing.
+  if (pinMove && !storedPins.includes(pinMove.id)) setPinMove(null);
+  // The stored order as of the last render, for a drop to start from.
+  const storedPinsRef = useRef(storedPins);
+  storedPinsRef.current = storedPins;
   // The share state and drafts as of the last render, for Save to start from.
   const shareRef = useRef(share);
   shareRef.current = share;
@@ -140,12 +157,22 @@ export function HubProvider({ children }: { children: ReactNode }) {
     unpin: (id: string) => action(id, 'pin', async () => {
       await api(appPath(id, 'pin'), json('DELETE'));
     }),
-    movePin: async (id: string, move: PinMove) => {
+    placePin: (id: string, to: number, phase: 'drag' | 'keys') => setPinMove({ id, to, phase }),
+    cancelPin: () => setPinMove(null),
+    movePin: async (id: string, to: number) => {
+      const move = dropMove(storedPinsRef.current, { id, to });
+      if (!move) {
+        setPinMove(null);
+        return true;
+      }
+      setPinMove({ id, to, phase: 'saving' });
       let made = false;
       await action(id, 'pin', async () => {
         await api(appPath(id, 'pin/move'), json('POST', move));
         made = true;
       });
+      // A listing without the card has ended this move already, and another may be open.
+      setPinMove((m) => (m?.id === id && m.phase === 'saving' ? null : m));
       return made;
     },
     chooseShare: (id: string) => setShareFor(id, { choosing: true }),
@@ -197,6 +224,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
     }),
   }), [action, clearShare, expandCard, refresh, setShareFor]);
 
-  const hub: Hub = { ...feed, share, credEdit, worktreesOpen, expandedCards, busy, actionError, toggleCard, expandCard, ...actions };
+  const pinOrder = pinMove ? withMove(storedPins, pinMove) : storedPins;
+  const hub: Hub = { ...feed, share, credEdit, worktreesOpen, expandedCards, busy, actionError, pinMove, pinOrder, toggleCard, expandCard, ...actions };
   return <HubContext.Provider value={hub}>{children}</HubContext.Provider>;
 }

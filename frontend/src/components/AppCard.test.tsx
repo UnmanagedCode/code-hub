@@ -498,11 +498,11 @@ describe('pin controls', () => {
     expect(pinNames()).toStrictEqual([]);
   });
 
-  // Invariant: the move arrows appear only on a pinned card.
-  it('arrows appear only when pinned', async () => {
+  // Invariant: the grip appears only on a pinned card.
+  it('the grip appears only when pinned', async () => {
     const web = app({ id: 'web' });
     stubFetch({ 'GET api/apps': listing([web, app({ id: 'api' })], { pins: ['web'] }) });
     render(<HubProvider><AppCard app={web} /><AppCard app={app({ id: 'api' })} /></HubProvider>);
-    await waitFor(() => expect(pinNames()).toStrictEqual(['Move web up', 'Move web down', 'Pin web', 'Pin api']));
+    await waitFor(() => expect(pinNames()).toStrictEqual(['Move web', 'Pin web', 'Pin api']));
   });
 });

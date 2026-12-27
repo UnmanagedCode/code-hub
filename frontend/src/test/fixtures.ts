@@ -64,3 +64,88 @@ export function stubFetch(routes: Record<string, Reply>) {
   vi.stubGlobal('fetch', fn);
   return { fn, calls, routes };
 }
+
+const GRID_AT = { left: 30, top: 60 };
+const COLUMN = 200;
+const ALERT_HEIGHT = 50;
+
+export interface FakeGrid {
+  columns: number;
+  /** A card's height by its id. */
+  cardHeight?: (id: string) => number;
+  gap?: number;
+  /** The viewport's height, and that of the page below the grid. */
+  viewport?: number;
+  below?: number;
+}
+
+/**
+ * Lays the card grid out, which happy-dom does not: equal columns with `gap` between the cards, below and to the right
+ * of the viewport's corner, each grip near the bottom right of its card. It honours the transform that floats a card
+ * and the least height that a drag gives the grid, and scrolls the page no further than its end, as a browser does:
+ * `scrollTo` and `scrolled` set and read the position. Undo with `vi.restoreAllMocks()`.
+ */
+export function fakeGrid({ columns, cardHeight = () => 100, gap = 10, viewport = 768, below = 2000 }: FakeGrid) {
+  let scroll = 0;
+  const isCard = (el: Element): el is HTMLElement =>
+    el instanceof HTMLElement && el.dataset.card !== undefined && !el.parentElement?.closest('[data-card]');
+  const isGrid = (el: Element) => [...el.children].some(isCard);
+  // The value an unnamed animation holds; the named ones are glides.
+  const held = (el: Element, property: string): string | undefined => {
+    const animation = el.getAnimations().find((a) => !a.id);
+    return animation && ((animation.effect as KeyframeEffect).getKeyframes()[0][property] as string | undefined);
+  };
+  const layout = (grid: Element) => {
+    const first = [...grid.children].some((el) => !isCard(el)) ? ALERT_HEIGHT + gap : 0;
+    const cards = [...grid.children].filter(isCard);
+    const heights = cards.map((c) => cardHeight(c.dataset.card!));
+    const tops = [first];
+    for (let row = 0; row * columns < cards.length; row++) tops.push(tops[row] + Math.max(...heights.slice(row * columns, (row + 1) * columns)) + gap);
+    return { cards, heights, tops, height: Math.max(tops.at(-1)! - gap, parseFloat(held(grid, 'minHeight') ?? '0')) };
+  };
+  /** An element's box in the page, without its transform. */
+  const boxOf = (el: Element) => {
+    if (isGrid(el)) return { ...GRID_AT, width: columns * (COLUMN + gap) - gap, height: layout(el).height };
+    if (!isCard(el)) return { left: 0, top: 0, width: 0, height: 0 };
+    const { cards, heights, tops } = layout(el.parentElement!);
+    const cell = cards.indexOf(el);
+    return { left: GRID_AT.left + (cell % columns) * (COLUMN + gap), top: GRID_AT.top + tops[Math.floor(cell / columns)], width: COLUMN, height: heights[cell] };
+  };
+  const position = () => {
+    const grid = [...document.querySelectorAll('[data-card]')].find(isCard)?.parentElement;
+    if (grid) scroll = Math.max(0, Math.min(scroll, GRID_AT.top + layout(grid).height + below - viewport));
+    return scroll;
+  };
+  const stub = (name: 'offsetLeft' | 'offsetTop' | 'offsetHeight', key: 'left' | 'top' | 'height') =>
+    vi.spyOn(HTMLElement.prototype, name, 'get').mockImplementation(function (this: HTMLElement) { return boxOf(this)[key]; });
+  stub('offsetLeft', 'left');
+  stub('offsetTop', 'top');
+  stub('offsetHeight', 'height');
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const card = this.closest('[data-pin-grip]') === this ? this.closest('[data-card]') : null;
+    const el = card ?? this;
+    const box = boxOf(el);
+    const [x = 0, y = 0] = (isCard(el) && held(el, 'transform')?.match(/-?[\d.]+(?:e-?\d+)?/g)?.map(Number)) || [];
+    const at = { left: box.left + x, top: box.top + y - position() };
+    return card ? new DOMRect(at.left + 130, at.top + box.height - 34, 24, 24) : new DOMRect(at.left, at.top, box.width, box.height);
+  });
+  vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(viewport);
+  vi.spyOn(window, 'scrollBy').mockImplementation(((_: number, y: number) => { scroll += y; position(); }) as typeof window.scrollBy);
+  // Two gaps in happy-dom: an animation does not take its `id` from the options, and a cancelled one's `finished` is
+  // reported as an unhandled rejection, which the platform marks handled.
+  const animate = Element.prototype.animate;
+  vi.spyOn(Element.prototype, 'animate').mockImplementation(function (this: Element, ...args) {
+    const animation = animate.apply(this, args);
+    if (typeof args[1] === 'object') animation.id = args[1].id ?? '';
+    animation.finished.catch(() => {});
+    return animation;
+  });
+  const real = window.getComputedStyle.bind(window);
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+    const style = real(el, pseudo);
+    if (!isGrid(el)) return style;
+    const own: Record<string, string> = { gridTemplateColumns: Array(columns).fill(`${COLUMN}px`).join(' '), columnGap: `${gap}px`, rowGap: `${gap}px` };
+    return new Proxy(style, { get: (s, k) => own[k as string] ?? Reflect.get(s, k) });
+  });
+  return { scrollTo: (y: number) => { scroll = y; position(); }, scrolled: position };
+}
