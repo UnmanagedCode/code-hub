@@ -279,6 +279,18 @@ describe('share links per route', () => {
   });
 });
 
+describe('share links of an unconfirmed app', () => {
+  // Invariant: a shared app that is alive but unconfirmed hands out its links as a ready one does.
+  it('the panel offers the route picker and the chosen link', () => {
+    const links = ['/app/', '/edit'].map((path) => link(`https://h.example${path}`, { name: path, path, openUrl: `https://h.example${path}?__hubauth=T` }));
+    renderCard(app({ id: 'web', status: 'unconfirmed', error: 'no answer from /up after 30s', tunnel: { kind: 'tunnel', url: 'https://h.example', auth: true, links } }), [], ['web']);
+    const share = screen.getByRole('region', { name: 'Share' });
+    expect(within(share).getByRole('combobox', { name: 'route' })).toBeTruthy();
+    expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('https://h.example/app/?__hubauth=T');
+    expect(within(share).getByRole('button', { name: 'Copy link' })).toBeTruthy();
+  });
+});
+
 describe('control states', () => {
   const btn = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
 

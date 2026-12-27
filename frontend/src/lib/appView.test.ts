@@ -264,7 +264,7 @@ it('readinessNotice and errorText', () => {
 // Invariant: only a shared app's Stop carries a warning, and it names the link.
 it('stopWarning: null when unshared, else the share URL', () => {
   expect(stopWarning(app({ status: 'running' }))).toBe(null);
-  expect(stopWarning(app({ tunnel: { url: 'https://x.trycloudflare.com' } }))).toContain('https://x.trycloudflare.com');
+  expect(stopWarning(app({ tunnel: { url: 'https://x.trycloudflare.com', links: [] } }))).toContain('https://x.trycloudflare.com');
 });
 
 it('shortSha: seven characters, empty for none', () => {
