@@ -1,0 +1,194 @@
+import { describe, expect, it } from 'vitest';
+import type { ActionError, BusyAction } from '@/hub';
+import { app, link } from '@/test/fixtures';
+import { keepPlan, linkHits, linksShown, planList, rowStatus, rowTitle, sectionCounts, sectionTitle, type Plan } from './appList';
+import type { App, Route } from './types';
+
+const HOUR = 3_600_000;
+const NOW = Date.parse('2026-05-01T12:00:00Z');
+const ago = (hours: number) => new Date(NOW - hours * HOUR).toISOString();
+const wt = (project: string, key: string, over: Partial<App> = {}) =>
+  app({ id: `${project}:${key}`, project, name: project, isWorktree: true, branch: `code-conductor/${key}`, ...over });
+const tunnel = { url: 'https://s.example', links: [link('https://s.example')] };
+const refused = (text = 'port 3000 is busy', action: BusyAction = 'start'): ActionError => ({ action, text });
+const show = (plan: Plan) => plan.map((s) => `${s.id}: ${s.ids.join(' ')}`);
+const plan = (apps: App[], pins: string[] = [], find = '', errors: Record<string, ActionError> = {}) => show(planList(apps, pins, find, errors));
+const named = (...names: string[]): Route[] => names.map((name) => ({ name, path: `/${name}`, urls: [`http://127.0.0.1:5000/${name}`] }));
+
+describe('planList', () => {
+  // Invariant: pinned apps come first in pin order, whatever their state, and appear nowhere else.
+  it('pinned: in pin order, running or not', () => {
+    const apps = [app({ id: 'a', status: 'running' }), app({ id: 'b' }), app({ id: 'c', status: 'crashed', error: 'x' }), app({ id: 'd' })];
+    expect(plan(apps, ['c', 'gone', 'a'])).toStrictEqual(['pinned: c a', 'rest: b d']);
+  });
+
+  // Invariant: whatever is up, on its way up, crashed, refused its start or failed its auto-start is listed before the rest.
+  it('running: every app or worktree that is live or failed to start', () => {
+    const live = [
+      app({ id: 'crash', status: 'crashed', error: 'x' }), app({ id: 'auto', autoStartError: 'busy' }), app({ id: 'no' }),
+      app({ id: 'slow', status: 'unconfirmed', error: 'x' }), app({ id: 'start', status: 'starting' }),
+      app({ id: 'up', status: 'ready' }), wt('idle', 'k', { status: 'running' }),
+    ];
+    const [running, rest] = planList([app({ id: 'idle' }), ...live], [], '', { no: refused(), idle: refused('no such app', 'pin') });
+    expect(new Set(running.ids)).toStrictEqual(new Set(live.map((a) => a.id)));
+    expect(rest).toStrictEqual({ id: 'rest', ids: ['idle'] });
+  });
+
+  // Invariant: failed, slow, starting and running apps follow each other, each by last edit; the always-on app is last.
+  it('running: the order', () => {
+    const apps = [
+      app({ id: 'host', alwaysOn: true, status: 'running', lastCommitAt: ago(0) }),
+      app({ id: 'up-old', status: 'running', lastCommitAt: ago(9) }), app({ id: 'up-new', status: 'ready', lastCommitAt: ago(1) }),
+      app({ id: 'starting', status: 'starting' }), app({ id: 'slow', status: 'unconfirmed', error: 'x' }),
+      app({ id: 'crash-old', status: 'crashed', error: 'x', lastCommitAt: ago(5) }), app({ id: 'refused', lastCommitAt: ago(2) }),
+    ];
+    expect(plan(apps, [], '', { refused: refused() })).toStrictEqual(['running: refused crash-old slow starting up-new up-old host']);
+  });
+
+  // Invariant: the rest is by last edit, newest first; without a date last; the name breaks ties.
+  it('rest: by last edit', () => {
+    const apps = [app({ id: 'zed' }), app({ id: 'old', lastCommitAt: ago(9) }), app({ id: 'b', lastCommitAt: ago(1) }), app({ id: 'alpha' }), app({ id: 'a', lastCommitAt: ago(1) })];
+    expect(plan(apps)).toStrictEqual(['rest: a b old alpha zed']);
+  });
+
+  // Invariant: a stopped worktree is left out, unless its project has no main checkout to lead to it.
+  it('stopped worktrees: only the parentless ones', () => {
+    expect(plan([app({ id: 'web' }), wt('web', 'k'), wt('lost', 'k', { lastCommitAt: ago(1) })])).toStrictEqual(['rest: lost:k web']);
+  });
+
+  // Invariant: a broken manifest is no reason to leave Other apps.
+  it('a broken manifest stays in the rest', () => {
+    expect(plan([app({ id: 'bad', manifestError: 'bad json' }), app({ id: 'up', status: 'running' })])).toStrictEqual(['running: up', 'rest: bad']);
+  });
+
+  // Invariant: a search looks in names, whole branch names and link names, ignoring case and surrounding space, and
+  // gives one section in list order, the stopped worktrees after it.
+  it('find: name, branch or link', () => {
+    const apps = [
+      app({ id: 'x', name: 'Field Notes', routes: named('Main', 'Editor') }), app({ id: 'y', name: 'Other', status: 'running' }),
+      wt('x', 'fix-paste', { name: 'Field Notes' }), app({ id: 'z', name: 'field day' }),
+    ];
+    expect(plan(apps, ['z'], ' FIELD ')).toStrictEqual(['found: z x x:fix-paste']);
+    expect(plan(apps, [], 'edit')).toStrictEqual(['found: x']);
+    expect(plan(apps, [], 'conductor/fix')).toStrictEqual(['found: x:fix-paste']);
+    expect(plan(apps, [], 'nothing')).toStrictEqual([]);
+    expect(plan(apps, [], '  ')).toStrictEqual(['running: y', 'rest: z x']);
+  });
+});
+
+describe('keepPlan', () => {
+  const at = (...apps: App[]) => ({ apps, fresh: planList(apps, [], '', {}) });
+  const first = at(app({ id: 'a' }), app({ id: 'b' }), app({ id: 'c', status: 'running' }));
+
+  // Invariant: an app that changes state keeps its place, and an unchanged plan stays the same object.
+  it('a state change moves nothing', () => {
+    const next = at(app({ id: 'a' }), app({ id: 'b', status: 'running' }), app({ id: 'c' }));
+    expect(show(next.fresh)).not.toStrictEqual(show(first.fresh));
+    expect(keepPlan(first.fresh, next.fresh, next.apps)).toBe(first.fresh);
+  });
+  // Invariant: an app gone from the listing goes, with its section when that is empty then.
+  it('a gone app goes', () => {
+    const next = at(app({ id: 'b' }));
+    expect(show(keepPlan(first.fresh, next.fresh, next.apps))).toStrictEqual(['rest: b']);
+  });
+  // Invariant: a newcomer goes to the end of its section, which is added in its place when it wasn't there.
+  it('a newcomer goes last in its section', () => {
+    const next = at(app({ id: '0' }), app({ id: 'a' }), app({ id: 'b' }), app({ id: 'c', status: 'running' }), wt('a', 'k', { status: 'crashed', error: 'x' }));
+    expect(show(keepPlan(first.fresh, next.fresh, next.apps))).toStrictEqual(['running: c a:k', 'rest: a b 0']);
+    const only = at(app({ id: 'a' }));
+    expect(show(keepPlan(only.fresh, next.fresh, next.apps))).toStrictEqual(['running: a:k c', 'rest: a 0 b']);
+  });
+});
+
+describe('sections', () => {
+  const apps = [
+    app({ id: 'a', status: 'running', tunnel }), app({ id: 'b', status: 'unconfirmed', error: 'x' }), app({ id: 'c', tunnel }),
+    app({ id: 'd', status: 'crashed', error: 'x' }), app({ id: 'e', manifestError: 'bad' }), app({ id: 'f' }), app({ id: 'g' }), app({ id: 'h', status: 'starting' }),
+  ];
+  // Invariant: every app that is up, every share, a paused one too, and every failure is counted, a broken manifest included.
+  it('sectionCounts', () => {
+    expect(sectionCounts(apps, { f: refused() })).toStrictEqual({ running: 2, shared: 2, failed: 3 });
+  });
+  // Invariant: the second section says whether a pinned one is above it and whether anything in it failed.
+  it('sectionTitle', () => {
+    const [p, r, o] = [{ id: 'pinned', ids: ['a'] }, { id: 'running', ids: ['b'] }, { id: 'rest', ids: ['c'] }] as const as unknown as Plan;
+    expect([p, r, o].map((s) => sectionTitle([p, r, o], s, 0))).toStrictEqual(['Pinned', 'Also running', 'Other apps']);
+    expect(sectionTitle([p, r], r, 1)).toBe('Also running or failed');
+    expect(sectionTitle([r, o], r, 0)).toBe('Running now');
+    expect(sectionTitle([r, o], r, 2)).toBe('Running now or failed');
+    expect(sectionTitle([r, o], o, 2)).toBe('Other apps');
+  });
+});
+
+// Invariant: a worktree is titled by its branch without cc's own prefix, a detached one by its key.
+it('rowTitle', () => {
+  expect(rowTitle(app({ id: 'web', name: 'Web' }))).toBe('Web');
+  expect(rowTitle(wt('web', 'fix'))).toBe('fix');
+  expect(rowTitle(wt('web', 'k', { branch: 'feat/x' }))).toBe('feat/x');
+  expect(rowTitle(wt('web', 'k', { branch: null }))).toBe('k');
+});
+
+describe('rowStatus', () => {
+  const several = named('Main', 'Editor', 'Admin');
+  type Case = [string, Partial<App>, string, string, { error?: ActionError; busy?: BusyAction }?];
+  // Invariant: what each state reads as, and the dot it has.
+  it.each<Case>([
+    ['stopped', { lastCommitAt: ago(9) }, 'stopped', 'Edited 9h ago'],
+    ['stopped, no commit', {}, 'stopped', 'Not running'],
+    ['stopped, several links', { lastCommitAt: ago(9), routes: several }, 'stopped', 'Edited 9h ago · 3 links'],
+    ['stopped, share kept', { lastCommitAt: ago(9), tunnel }, 'stopped', 'Not running, shared'],
+    ['start asked', {}, 'starting', 'Starting', { busy: 'start' }],
+    ['restart asked', { status: 'running' }, 'starting', 'Starting', { busy: 'restart' }],
+    ['asked again after a crash', { status: 'crashed', error: 'x' }, 'starting', 'Starting', { busy: 'start' }],
+    ['starting', { status: 'starting', startingForMs: 4000 }, 'starting', 'Starting'],
+    ['ready', { status: 'ready' }, 'running', 'Running'],
+    ['running, shared', { status: 'running', tunnel }, 'running', 'Running, shared'],
+    ['outdated', { status: 'running', outOfDate: true }, 'running', 'Running an older commit'],
+    ['outdated, shared', { status: 'running', outOfDate: true, tunnel }, 'running', 'Running an older commit, shared'],
+    ['auto-share pending', { status: 'running', autoShareStatus: 'pending' }, 'running', 'Running, making the link'],
+    ['auto-share failed', { status: 'running', autoShareStatus: 'failed', autoShareError: 'no answer' }, 'running', '[No link]: no answer'],
+    ['slow', { status: 'unconfirmed', error: 'no answer from /up after 30s' }, 'slow', '[Slow]: no answer from /up after 30s'],
+    ['crashed', { status: 'crashed', error: 'exited with code 1\nthe log' }, 'failed', '[Failed]: exited with code 1'],
+    ['crashed, no reason', { status: 'crashed' }, 'failed', '[Failed]'],
+    ['start refused', { lastCommitAt: ago(1) }, 'failed', '[Failed]: port 3000 is busy', { error: refused('port 3000 is busy\nmore') }],
+    ['another refusal', { lastCommitAt: ago(1) }, 'stopped', 'Edited 1h ago', { error: refused('nope', 'pin') }],
+    ['auto-start failed', { autoStartError: 'port busy' }, 'failed', '[Failed]: port busy'],
+    ['broken manifest', { manifestError: 'bad json', error: 'bad json' }, 'failed', '[Failed]: bad json'],
+    ['source gone, up', { status: 'running', sourceMissing: true }, 'running', 'Running, source removed'],
+    ['source gone, down', { status: 'crashed', error: 'x', sourceMissing: true }, 'failed', '[Failed]: its source was removed'],
+  ])('%s', (_, over, state, text, { error, busy } = {}) => {
+    const s = rowStatus(app(over), { error, busy, now: NOW });
+    expect([s.state, [s.mark && `[${s.mark}]`, s.text].filter(Boolean).join(': ')]).toStrictEqual([state, text]);
+  });
+});
+
+describe('links', () => {
+  const shown = (n: number, find = '', all = false) => {
+    const { links, more } = linksShown(app({ routes: named('One', 'Two', 'Three', 'Four', 'Five', 'Six').slice(0, n) }), find, all);
+    return [links.map((r) => r.name).join(' '), more];
+  };
+  // Invariant: up to four links all show; of more, the first three until the rest is asked for.
+  it('four show, of five three do', () => {
+    expect(shown(4)).toStrictEqual(['One Two Three Four', 0]);
+    expect(shown(5)).toStrictEqual(['One Two Three', 2]);
+    expect(shown(5, '', true)).toStrictEqual(['One Two Three Four Five', 2]);
+  });
+  // Invariant: a search shows the links it matched instead, and never hides just one.
+  it('a search shows its matches', () => {
+    expect(shown(6, 'fi')).toStrictEqual(['Five', 5]);
+    expect(shown(6, 'none')).toStrictEqual(['One Two Three', 3]);
+    expect(shown(5, 'o')).toStrictEqual(['One Two Four', 2]);
+    expect(shown(6, 'e')).toStrictEqual(['One Three Five', 3]);
+    expect(shown(4, 'one')).toStrictEqual(['One Two Three Four', 0]);
+  });
+  it('one link left over shows too', () => {
+    const a = app({ routes: named('ax', 'bx', 'cx', 'dx', 'e') });
+    expect(linksShown(a, 'x', false)).toStrictEqual({ links: a.routes, more: 0 });
+  });
+  // Invariant: the names a search matched are those of links only, and none without a search.
+  it('linkHits', () => {
+    const a = app({ name: 'Editor', routes: named('Main', 'Editor') });
+    expect(linkHits(a, ' edit').map((r) => r.name)).toStrictEqual(['Editor']);
+    expect(linkHits(a, '')).toStrictEqual([]);
+  });
+});
