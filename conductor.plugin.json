@@ -298,7 +298,7 @@
                       },
                       "paused": {
                         "type": "boolean",
-                        "description": "The app is not serving, so the link forwards nothing until it is. The link and login stay the same."
+                        "description": "The app is not serving, so the link forwards nothing until it is."
                       },
                       "urls": {
                         "type": [
@@ -593,7 +593,7 @@
       },
       {
         "name": "restart_app",
-        "description": "Restart an app by id on its current code, keeping its share's link and login. Answers like start_app.",
+        "description": "Restart an app by id on its current code, keeping an established share's link and login. Answers like start_app.",
         "inputSchema": {
           "type": "object",
           "properties": {

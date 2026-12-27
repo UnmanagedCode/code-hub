@@ -184,7 +184,7 @@ test('mergeSharePatch carries passwordIsDefault', () => {
 
 const LIVE: Tunnel = { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'pw', links: [link('https://x.trycloudflare.com', { openUrl: 'https://x.trycloudflare.com/?__hubauth=T', qrSvg: '<svg>live</svg>' })] };
 const appWith = (tunnel: Tunnel | null, port?: number, auto: Pick<App, 'autoShareStatus' | 'autoShareError'> = { autoShareStatus: null, autoShareError: null }, status: AppStatus = 'running') =>
-  ({ status, tunnel, port, ...auto });
+  ({ status, tunnel, port, manifestError: null, sourceMissing: false, ...auto });
 
 // Invariant: the share of an app that is down is the paused view, over every other state of the panel; an app that is
 // starting or up keeps the normal panel, and a down app without a share has no paused view.
@@ -192,11 +192,19 @@ test('sharePanelView: paused comes first, for a down app with a share only', () 
   const at = (status: AppStatus, tunnel: Tunnel | null = LIVE) => appWith(tunnel, undefined, undefined, status);
   const states: (ShareState | undefined)[] = [undefined, { choosing: true }, 'loading', { error: 'boom' }, LIVE];
   for (const status of ['stopped', 'crashed'] as const) {
-    for (const s of states) expect(sharePanelView(s, at(status), false, 'host')).toStrictEqual({ view: 'paused', url: LIVE.url });
+    for (const s of states) expect(sharePanelView(s, at(status), false, 'host')).toStrictEqual({ view: 'paused', url: LIVE.url, canStart: true });
     expect(sharePanelView(undefined, at(status, null), false, 'host').view).toBe('none');
   }
   for (const status of ['starting', 'ready', 'running', 'unconfirmed'] as const) {
     expect(sharePanelView(undefined, at(status), false, 'host').view).toBe('active');
+  }
+});
+
+// Invariant: a paused share of an app that can't be started says so, as its disabled Start does.
+test('sharePanelView: paused carries whether Start is possible', () => {
+  const down = appWith(LIVE, undefined, undefined, 'stopped');
+  for (const over of [{ sourceMissing: true }, { manifestError: 'bad json' }]) {
+    expect(sharePanelView(undefined, { ...down, ...over }, false, 'host')).toMatchObject({ view: 'paused', canStart: false });
   }
 });
 

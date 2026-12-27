@@ -307,6 +307,15 @@ describe('a paused share', () => {
     await waitFor(() => expect(calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.url}`)).toStrictEqual(['DELETE api/apps/web/share']));
   });
 
+  // Invariant: the panel promises that Start brings the link back exactly when Start is enabled.
+  it.each([[{}, true], [{ sourceMissing: true }, false], [{ manifestError: 'bad json' }, false]] as const)('with %o the promise of Start is there: %s', (over, promised) => {
+    renderCard(app({ id: 'web', status: 'stopped', tunnel, ...over }));
+    const share = screen.getByRole('region', { name: 'Share' });
+    expect(/\bStart\b/.test(share.textContent ?? '')).toBe(promised);
+    expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(!promised);
+    expect(within(share).getByRole('button', { name: 'Unshare' })).toBeTruthy();
+  });
+
   // Invariant: a starting app keeps the normal panel, with the reason its link forwards nothing yet.
   it('a starting card keeps the panel and says why the link is not live', () => {
     renderCard(app({ id: 'web', status: 'starting', tunnel }), [], ['web']);

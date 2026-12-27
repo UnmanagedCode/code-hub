@@ -114,6 +114,56 @@ function holdGap(t) {
   return { reached, release };
 }
 
+// Keep the app's process alive through a restart or stop: its signals are
+// swallowed until `release()` kills it, and a restart waits that long. `onSignal`
+// runs, and `asked` resolves, at the end of the tick that sends a signal.
+function holdOldProcess(t, onSignal = () => {}) {
+  const { pgid } = appManager._record('app');
+  const realKill = process.kill;
+  let held = true, signalled;
+  const asked = new Promise((r) => { signalled = r; });
+  process.kill = (pid, signal) => {
+    if (!held || pid !== -pgid || signal === 0) return realKill.call(process, pid, signal);
+    queueMicrotask(() => { onSignal(); signalled(); });
+    return true;
+  };
+  runner._setWaitGone(async (group) => {
+    while (runner.groupAlive(group)) await new Promise((r) => { setTimeout(r, 10); });
+    return true;
+  });
+  const release = () => {
+    if (!held) return;
+    held = false;
+    process.kill = realKill;
+    try { process.kill(-pgid, 'SIGKILL'); } catch { /* gone */ }
+  };
+  t.after(() => { release(); runner._setWaitGone(null); });
+  return { asked, release, alive: () => runner.groupAlive(pgid) };
+}
+
+// Hold a start between its spawn and its commit, where it runs `git`: `parked`
+// resolves there, and `release()` lets it go on.
+async function holdCommit(t, root) {
+  const bin = path.join(root, '.bin');
+  const [mark, gate] = [path.join(bin, 'parked'), path.join(bin, 'gate')];
+  await fs.mkdir(bin);
+  await fs.writeFile(path.join(bin, 'git'), `#!/bin/sh\necho x > '${mark}'\nwhile [ ! -e '${gate}' ]; do sleep 0.02; done\n`, { mode: 0o755 });
+  const { PATH } = process.env;
+  process.env.PATH = `${bin}${path.delimiter}${PATH}`;
+  const release = () => fs.writeFile(gate, '').catch(() => {});
+  t.after(async () => { process.env.PATH = PATH; await release(); });
+  return {
+    async parked() {
+      await waitFor(() => fs.access(mark).then(() => true, () => false));
+      process.env.PATH = PATH; // for every later git call
+    },
+    release,
+  };
+}
+const NEEDS_SH = { skip: process.platform === 'win32' && 'needs a shell script on PATH' };
+// A start command that writes its process group's id to `pidFile`.
+const recordingPid = (pidFile) => `echo $$ > '${pidFile}'; exec ${fakeAppCmd()}`;
+
 // An unrelated process's server on a port the app gave up, and what it is sent.
 async function squat(t, port, host = '127.0.0.1') {
   const seen = [];
@@ -155,6 +205,8 @@ for (const [name, mode] of Object.entries(MODES)) {
   test(`${name}: a restart keeps the share, and a squatter on the old port receives nothing`, async (t) => {
     const { base } = await boot(t);
     const before = await shared(base, mode);
+    // The old port has been forwarded to once, so a proxy that kept it would show.
+    assert.equal((await get(before.tunnel.proxyPort, { headers: before.visitor })).body, 'ok');
     const gap = holdGap(t);
     const restarting = restart(base);
     await gap.reached;
@@ -240,6 +292,61 @@ test('the gap: an open WebSocket and a streaming response end, and new upgrades 
   again.socket.destroy();
 });
 
+// Invariant: a restart cuts what is in flight in the very tick it signals the app,
+// not once the process is gone: an app slow to exit serves its visitors no longer.
+test('a restart drops connections while the old process is still alive', async (t) => {
+  const { base } = await boot(t, { start: fakeAppCmd('live') });
+  const { tunnel, port, visitor } = await shared(base);
+  // The proxy's connections to the app, as it opens them.
+  const toApp = [];
+  for (const [mod, name] of [[http, 'request'], [net, 'connect']]) {
+    const real = mod[name];
+    t.mock.method(mod, name, (...args) => {
+      const up = real.apply(mod, args);
+      if (args[0] === port || args[0]?.port === port) toApp.push(up);
+      return up;
+    });
+  }
+  const ws = await upgrade(tunnel.proxyPort, visitor);
+  assert.equal(ws.status, 101);
+  const [stream] = await once(http.get({ host: '127.0.0.1', port: tunnel.proxyPort, path: '/stream', headers: visitor, agent: false }), 'response');
+  stream.on('error', () => {});
+  await once(stream, 'data');
+  assert.deepEqual(toApp.map((up) => up.destroyed), [false, false]);
+
+  const closed = Promise.all([once(ws.socket, 'close'), new Promise((r) => { stream.once('close', r); })]);
+  let atSignal;
+  const old = holdOldProcess(t, () => { atSignal ??= toApp.map((up) => up.destroyed); });
+  const restarting = restart(base);
+  await old.asked;
+  assert.deepEqual(atSignal, [true, true]);
+  await closed;
+  assert.ok(old.alive());
+  assert.equal((await get(tunnel.proxyPort, { headers: visitor })).status, 503);
+  old.release();
+  assert.equal((await restarting).status, 200);
+});
+
+// Invariant: a new process that is ready before its record is in the store doesn't
+// make the old record's port reachable: whoever holds that port receives nothing.
+test('a new process that is not committed yet leaves the old port closed to visitors', NEEDS_SH, async (t) => {
+  const { root, base } = await boot(t);
+  const before = await shared(base);
+  const gap = holdGap(t);
+  const restarting = restart(base);
+  await gap.reached;
+  const squatter = await squat(t, before.port);
+  const commit = await holdCommit(t, root);
+  gap.release();
+  await commit.parked();
+  await waitFor(() => runner.runtime('app')?.status === 'ready');
+  assert.equal((await get(before.tunnel.proxyPort, { headers: before.visitor })).status, 503);
+  await commit.release();
+  assert.equal((await restarting).status, 200);
+  assert.equal((await get(before.tunnel.proxyPort, { headers: before.visitor })).body, 'ok');
+  assert.deepEqual(squatter.seen, []);
+});
+
 // Invariant: a crash with no restart pauses the share, so a squatter on the old
 // port is sent nothing; Start brings the same link back on a new port.
 test('a crash pauses the share, and Start resumes the same link', async (t) => {
@@ -278,6 +385,35 @@ for (const [name, end] of Object.entries({
     assert.ok(body.funnelPorts.every((f) => f.holder === null));
   });
 }
+
+// Invariant: the share a restart kept is still the app's to end: Unshare closes its proxy and kills its child.
+test('Unshare after a restart closes the proxy and ends the child', async (t) => {
+  const { base } = await boot(t);
+  const { tunnel, child } = await shared(base, MODES.tunnel);
+  assert.equal((await restart(base)).status, 200);
+  await settled(base);
+  assert.equal((await j(base, 'DELETE', '/api/apps/app/share')).status, 200);
+  await assert.rejects(get(tunnel.proxyPort), { code: 'ECONNREFUSED' });
+  await waitFor(() => !pidAlive(child));
+});
+
+// Invariant: Start on a shared app whose leader died waits for the rest of the old group before it spawns a new process.
+test('Start on a crashed shared app waits for its old process group', async (t) => {
+  const { base } = await boot(t, { start: fakeAppCmd('groupchild') });
+  const before = await shared(base);
+  const { pid, pgid } = appManager._record('app');
+  process.kill(pid, 'SIGKILL'); // the leader alone
+  await waitFor(async () => (await getApp(base)).status === 'crashed');
+  assert.ok(runner.groupAlive(pgid), 'the old listener is still up');
+  const gap = holdGap(t);
+  const starting = j(base, 'POST', '/api/apps/app/start');
+  assert.equal(await Promise.race([gap.reached.then(() => 'waited'), starting.then(() => 'started')]), 'waited');
+  assert.equal(runner.runtime('app'), null);
+  gap.release();
+  assert.equal((await starting).status, 200);
+  await settled(base);
+  assertSameShare(await getApp(base), before);
+});
 
 // Invariant: a share whose own tunnel child has died is not resumed: Start leaves the app unshared.
 test('Start after the tunnel child died too leaves the app unshared', async (t) => {
@@ -363,9 +499,9 @@ test('a restart whose old group outlives the wait leaves the share paused', asyn
   const before = await shared(base);
   t.after(() => runner._setWaitGone(null));
   runner._setWaitGone(async () => false);
-  const refused = await restart(base);
-  assert.equal(refused.status, 409);
-  assert.match(refused.body.error, /still alive.*share is paused/);
+  const refused = (await callTool(base, 'restart_app', { id: 'app' })).body;
+  assert.equal(refused.code, 'STOP_TIMEOUT');
+  assert.match(refused.error, /still alive.*share is paused/);
   const down = await getApp(base);
   assert.equal(down.status, 'stopped');
   assert.equal(down.tunnel.paused, true);
@@ -492,32 +628,43 @@ test('Stop in the gap ends the app and the share', async (t) => {
 
 // Invariant: a Stop that lands once the new process is spawned, before its record
 // is in the store, ends that process too. `git`, run in between, is held.
-test('Stop after the new process is spawned kills it', { skip: process.platform === 'win32' && 'needs a shell script on PATH' }, async (t) => {
+test('Stop after the new process is spawned kills it', NEEDS_SH, async (t) => {
   const { root, base } = await boot(t);
   await shared(base);
   const pidFile = path.join(root, '.app-pid');
-  await setManifest(root, { start: `echo $$ > '${pidFile}'; exec ${fakeAppCmd()}` });
+  await setManifest(root, { start: recordingPid(pidFile) });
   const gap = holdGap(t);
   const restarting = callTool(base, 'restart_app', { id: 'app' });
   await gap.reached;
-  const bin = path.join(root, '.bin');
-  const [parked, gate] = [path.join(bin, 'parked'), path.join(bin, 'gate')];
-  await fs.mkdir(bin);
-  await fs.writeFile(path.join(bin, 'git'), `#!/bin/sh\necho x > '${parked}'\nwhile [ ! -e '${gate}' ]; do sleep 0.02; done\n`, { mode: 0o755 });
-  const { PATH } = process.env;
-  process.env.PATH = `${bin}${path.delimiter}${PATH}`;
-  t.after(() => { process.env.PATH = PATH; });
+  const commit = await holdCommit(t, root);
   gap.release();
-  await waitFor(() => fs.access(parked).then(() => true, () => false));
-  process.env.PATH = PATH;
+  await commit.parked();
   const group = Number(await fs.readFile(pidFile, 'utf8'));
   assert.ok(runner.groupAlive(group), 'the new process is up');
   assert.equal((await j(base, 'POST', '/api/apps/app/stop')).status, 200);
-  await fs.writeFile(gate, '');
+  await commit.release();
   assert.equal((await restarting).body.code, 'STOPPED_MEANWHILE');
   assert.equal(runner.runtime('app'), null);
   assert.equal(appManager._record('app'), undefined);
   await waitFor(() => !runner.groupAlive(group));
+});
+
+// Invariant: Stop cancels a first Start that has no record yet: the Start answers that it was stopped and its process ends.
+test('Stop during a first Start cancels it', NEEDS_SH, async (t) => {
+  const { root, base } = await boot(t);
+  const pidFile = path.join(root, '.app-pid');
+  await setManifest(root, { start: recordingPid(pidFile) });
+  const commit = await holdCommit(t, root);
+  const starting = callTool(base, 'start_app', { id: 'app' });
+  await commit.parked();
+  const group = Number(await fs.readFile(pidFile, 'utf8'));
+  assert.ok(runner.groupAlive(group), 'the process is up');
+  assert.equal(appManager._record('app'), undefined);
+  assert.equal((await j(base, 'POST', '/api/apps/app/stop')).status, 200);
+  await commit.release();
+  assert.equal((await starting).body.code, 'STOPPED_MEANWHILE');
+  await waitFor(() => !runner.groupAlive(group));
+  assert.equal((await getApp(base)).status, 'stopped');
 });
 
 // --- LAN shares on the app's own port, and re-shares ---
@@ -546,18 +693,69 @@ test('a fixed-port app shared on the LAN at that port restarts', { skip: FIXED_P
   assert.equal((await get(port, { host: ALT_LOOPBACK })).status, 401);
 });
 
-// Invariant: when the app now binds every interface, the refusal names its own LAN share as the holder.
+const NAMES_OWN_SHARE = /own LAN share.*Unshare frees the port/;
+
+// Invariant: when the app now binds every interface and fails at once, the refusal names its own LAN share and Unshare.
 test('a fixed-port app that now binds every interface is refused, naming its own LAN share', { skip: FIXED_PORT_SKIP }, async (t) => {
   quiet(t);
   const booted = await fixedLanApp(t);
   if (!booted) return;
   const { root, base, port } = booted;
   await setManifest(root, { start: fakeAppCmd('wildcard'), port });
+  t.after(() => runner._setReadyTiming());
+  runner._setReadyTiming({ spawnSettleMs: 60_000 }); // ends at the crash, however slow the machine
   const refused = await restart(base);
   assert.equal(refused.status, 409);
-  assert.match(refused.body.error, /own LAN share/);
+  assert.match(refused.body.error, NAMES_OWN_SHARE);
   assert.equal((await getApp(base)).tunnel.paused, true);
 });
+
+// Invariant: an app slow to boot fails after its start has answered; its crash then names its own
+// LAN share and Unshare, over REST and MCP, and Unshare does let it start.
+test('a slow fixed-port app that fails on its own LAN share says so once crashed', { skip: FIXED_PORT_SKIP }, async (t) => {
+  quiet(t);
+  const booted = await fixedLanApp(t);
+  if (!booted) return;
+  const { root, base, port } = booted;
+  const marker = path.join(root, '.gate');
+  await setManifest(root, { start: fakeAppCmd('gatedwildcard', marker), port });
+  assert.equal((await restart(base)).status, 200);
+  await fs.writeFile(marker, '');
+  await settled(base);
+  const down = await getApp(base);
+  assert.equal(down.status, 'crashed');
+  assert.match(down.error, NAMES_OWN_SHARE);
+  assert.match(down.error, /EADDRINUSE/); // the output tail is still there
+  const { structured } = (await callTool(base, 'list_apps', {}, { format: 'json' })).body;
+  assert.match(structured.apps.find((a) => a.id === 'app').error, NAMES_OWN_SHARE);
+
+  assert.equal((await j(base, 'DELETE', '/api/apps/app/share')).status, 200);
+  await startApp(base);
+  assert.equal((await getApp(base)).status, 'ready');
+});
+
+for (const [name, mode] of Object.entries(MODES)) {
+  // Invariant: a re-share that goes on while the old process is still stopping, its record still
+  // in the store, is abandoned without touching the share the restart keeps.
+  test(`a ${name} re-share released while the app is stopping leaves the old share alive`, async (t) => {
+    const { base } = await boot(t);
+    const before = await shared(base, MODES.tunnel);
+    const hold = holdShareAtSettingsRead(t);
+    const reshare = j(base, 'POST', '/api/apps/app/share', mode);
+    await hold.parked;
+    const old = holdOldProcess(t);
+    const restarting = restart(base);
+    await old.asked;
+    hold.release();
+    assert.equal((await reshare).status, 409);
+    assertSameShare(await getApp(base), before);
+    old.release();
+    assert.equal((await restarting).status, 200);
+    await settled(base);
+    assertSameShare(await getApp(base), before);
+    assert.equal((await get(before.tunnel.proxyPort, { headers: before.visitor })).status, 200);
+  });
+}
 
 // Invariant: a re-share still coming up when the app restarts is abandoned without ending the share it was to replace.
 test('a re-share abandoned by a restart leaves the old share alive', async (t) => {

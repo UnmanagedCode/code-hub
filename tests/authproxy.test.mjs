@@ -730,7 +730,7 @@ test('no target is 503 behind the gate, and the target is read per request', asy
   const [first, second] = [await upstream(), await upstream()];
   let target = first.port;
   const proxy = await startAuthProxy(() => target);
-  t.after(() => { proxy.close(); first.server.close(); second.server.close(); });
+  t.after(() => { proxy.close(); first.server.close(() => {}); second.server.close(); });
   const auth = basic(proxy.username, proxy.password);
   const status = async (authorization) => (await fetch(`http://127.0.0.1:${proxy.port}/`, { headers: authorization ? { authorization } : {} })).status;
   assert.equal(await status(auth), 200);
@@ -742,6 +742,8 @@ test('no target is 503 behind the gate, and the target is read per request', asy
   assert.match((await rawUpgrade(proxy.port, auth)).statusLine, / 503 /);
 
   target = second.port;
+  first.server.closeAllConnections();
+  first.server.close();
   assert.equal(await status(auth), 200);
   assert.equal((await rawUpgrade(proxy.port, auth)).echoed, true);
   assert.deepEqual([first.seen.length, second.seen.length], [0, 1]);

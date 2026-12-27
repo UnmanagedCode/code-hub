@@ -425,6 +425,20 @@ async function linksFor(id, { bases, token, routes }) {
 // every address, else its one public URL.
 const shareBases = (t) => (t.urls?.length ? t.urls : [t.url]);
 
+// The app's own kept LAN share holds its fixed port on the LAN addresses, which
+// leaves loopback for the app.
+const ownShareOnPort = (rec, fixedPort) => rec?.tunnel?.kind === 'lan' && rec.tunnel.proxyPort === fixedPort;
+const OWN_SHARE_NOTE = "Its own LAN share is on that port, so an app that binds every interface can't start until it is unshared: Unshare frees the port";
+const hitBusyPort = (rt) => rt?.status === 'crashed' && /EADDRINUSE/.test(rt.output);
+
+// What a dead app's run left to show: its `reason`, and `error`, the reason with
+// the output tail.
+function crashText(rec, rt) {
+  if (!hitBusyPort(rt) || !ownShareOnPort(rec, rec?.fixedPort)) return { reason: rt.reason, error: rt.error };
+  const reason = `${rt.reason}, port ${rec.fixedPort} is already in use. ${OWN_SHARE_NOTE}`;
+  return { reason, error: reason + rt.error.slice(rt.reason.length) };
+}
+
 // An app's status as of now, with its `error` where the status sets one.
 // `down`: there is no process to show a port for.
 function statusOf(id, rec) {
@@ -437,7 +451,7 @@ function statusOf(id, rec) {
   }
   const op = lifecycles.get(id);
   if (op && !op.stopped) return { status: 'starting', down: true };
-  if (rec && rec.pid !== null && ended) return { status: 'crashed', error: rt.error };
+  if (rec && rec.pid !== null && ended) return { status: 'crashed', error: crashText(rec, rt).error };
   return { status: 'stopped', down: true };
 }
 
@@ -673,17 +687,14 @@ async function launch(id, op) {
     await endProcess(id, old);
     refuseIfStopped();
   }
-  // The app's own kept LAN share can hold the fixed port on the LAN addresses,
-  // which leaves loopback for the app.
-  const ownShareOnPort = () => old?.tunnel?.kind === 'lan' && old.tunnel.proxyPort === fixedPort;
-  const portBusy = (holder) => httpError(409, 'PORT_IN_USE',
+  const portBusy = ({ holder, note } = {}) => httpError(409, 'PORT_IN_USE',
     `port ${fixedPort} is already in use — '${id}' declares a fixed port and will not fall back to a free one${holder ? ` (held by '${holder}')` : ''}`
-      + (ownShareOnPort() ? '. Its own LAN share is on that port, so an app that binds every interface can only start once it is unshared' : ''),
+      + (note ? `. ${note}` : ''),
     { port: fixedPort, ...(holder ? { holder } : {}) });
   if (fixedPort !== null) {
     const holder = Object.values(store.apps).find((r) => r.port === fixedPort && state.pidAlive(r.pid));
-    if (holder) throw portBusy(holder.id);
-    if (!(await isPortFree(fixedPort, ownShareOnPort() ? '127.0.0.1' : undefined))) throw portBusy();
+    if (holder) throw portBusy({ holder: holder.id });
+    if (!(await isPortFree(fixedPort, ownShareOnPort(old, fixedPort) ? '127.0.0.1' : undefined))) throw portBusy();
   }
   let port = fixedPort ?? await allocatePort();
   refuseIfStopped();
@@ -695,10 +706,10 @@ async function launch(id, op) {
     // bind — and catches a child that failed to bind for a reason isPortFree
     // can't see. This is what makes "a fixed port never silently moves" true
     // rather than merely likely: refuse loudly instead of leaving a dead record.
-    const rt = runner.runtime(id);
-    if (rt?.status === 'crashed' && /EADDRINUSE/.test(rt.error ?? '')) {
+    // A child that fails later than this stays listed as crashed (see crashText).
+    if (hitBusyPort(runner.runtime(id))) {
       runner.stop({ id, pgid: proc.pgid });
-      throw portBusy();
+      throw portBusy({ note: ownShareOnPort(old, fixedPort) && OWN_SHARE_NOTE });
     }
   }
   // The run re-reads its config once ready, and reports a failed read on the card.
@@ -1365,7 +1376,7 @@ export function runDetail(id) {
   const rt = runner.runtime(id);
   return {
     logFile: appLog.logFile(id),
-    reason: rt?.reason ?? null,
+    reason: rt ? crashText(store.apps[id], rt).reason : null,
     output: rt ? rt.output : null,
     outputTruncated: rt ? rt.outputTruncated : null,
   };
