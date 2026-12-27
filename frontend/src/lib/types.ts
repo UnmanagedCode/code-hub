@@ -114,6 +114,8 @@ export interface AppsResponse {
   funnelPorts: FunnelPort[];
   hubSettings: HubSettings;
   environment: HubEnvironment;
+  /** Pinned app ids in pin order, those with no card included (see lib/pins.ts). */
+  pins: string[];
   apps: App[];
 }
 

@@ -44,7 +44,7 @@ export function AppList({ sort }: { sort: SortKey }) {
       {state === 'empty' ? (
         <p className="col-span-full py-8 text-center text-sm text-muted-foreground">No apps found. Add a .hub.json to a sibling project.</p>
       ) : (
-        groupApps(apps, sort).map((g) => (g.kind === 'app'
+        groupApps(apps, sort, hub.data?.pins ?? []).map((g) => (g.kind === 'app'
           ? <AppCard key={g.app.id} app={g.app} worktrees={g.worktrees} />
           : <OrphanCard key={`orphan:${g.project}`} project={g.project} worktrees={g.worktrees} />))
       )}

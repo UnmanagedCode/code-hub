@@ -212,6 +212,15 @@ test('GET /api/apps keeps its crash error string and gains no MCP-only keys', as
   for (const k of ['output', 'logFile', 'outputTruncated']) assert.ok(!(k in rest), k);
 });
 
+// Invariant: the card pins are on the REST listing and not on list_apps, whose reply still validates.
+test('list_apps leaves out the card pins', async (t) => {
+  const { base } = await boot(t, (r) => mkProject(r, 'app', { start: fakeAppCmd() }));
+  await appManager.pinApp('app');
+  assert.deepEqual((await (await fetch(`${base}/api/apps`)).json()).pins, ['app']);
+  const list = await listJson(base); // callTool validated it against the manifest schema
+  assert.ok(!('pins' in list));
+});
+
 // Invariant: text is prose that keeps the field names agents rely on and
 // declares its one omission (the QR).
 test('list_apps text is prose naming each app, its status and share credentials', async (t) => {
