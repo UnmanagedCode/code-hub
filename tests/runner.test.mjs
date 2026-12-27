@@ -216,12 +216,35 @@ test('onChange listeners hear every child exit with the app id: crash, self-exit
   assert.ok(!heard.includes('exit-self'));
   process.kill(self.pid, 'SIGTERM');
   await waitFor(() => heard.includes('exit-self'));
-  assert.equal(runner.runtime('exit-self').status, 'exited');
+  const rt = runner.runtime('exit-self');
+  assert.equal(rt.status, 'exited');
+  assert.equal(rt.reason, 'start command exited (code=0, signal=null)');
+  assert.ok(rt.error.startsWith(`${rt.reason}\n`), rt.error);
 
   const stopped = await runner.start({ id: 'exit-stop', path: dir, manifest: { start: fakeAppCmd(), healthPath: null, readyWhen: null } }, await allocatePort());
   assert.equal(await stopped.settled, 'ready');
   runner.stop({ id: 'exit-stop', pgid: stopped.pgid });
   await waitFor(() => heard.includes('exit-stop'));
+});
+
+// Invariant: an app that dies after it was ready reports its last output, not what it printed while starting.
+test('a child that exits after readiness carries the end of its log', async (t) => {
+  const root = await mkRoot();
+  t.after(() => rmRoot(root));
+  const dir = await mkProject(root, 'app', null);
+  const gate = path.join(root, 'gate');
+  const die = `while [ ! -e '${gate}' ]; do sleep 0.02; done; head -c ${runner.OUTPUT_CAP} /dev/zero | tr '\\0' x; echo LAST-WORDS; exit 7`;
+  const rec = await runner.start({ id: 'later', path: dir, manifest: { start: `echo up; ${die}`, healthPath: null, readyWhen: '^up' } }, await allocatePort());
+  t.after(() => runner.stop({ id: 'later', pgid: rec.pgid }));
+  assert.equal(await rec.settled, 'ready');
+  assert.equal(runner.runtime('later').error, null);
+  await fs.writeFile(gate, '');
+  await waitFor(() => runner.runtime('later').status === 'exited');
+  const rt = runner.runtime('later');
+  assert.equal(rt.reason, 'start command exited (code=7, signal=null)');
+  assert.equal(rt.error, `${rt.reason}\n${rt.output.slice(-runner.CRASH_TAIL_CHARS)}`);
+  assert.ok(rt.output.endsWith('LAST-WORDS\n'));
+  assert.equal(rt.outputTruncated, true);
 });
 
 // Pins: the app's output path depends on no code-hub process staying alive —

@@ -254,7 +254,7 @@ The TLS cert's SAN covers the relay's advertised addresses; one advertised after
   "path": "/abs/path",
   "isWorktree": false,
   "branch": null,              // worktree branch, else null
-  "status": "stopped",         // stopped | starting | ready | running (adopted: alive, readiness not tracked) | unconfirmed (alive, readiness not confirmed) | crashed (the start command exited or never spawned)
+  "status": "stopped",         // stopped | starting | ready | running (adopted: alive, readiness not tracked) | unconfirmed (alive, readiness not confirmed) | crashed (the start command never spawned, or exited on its own, before or after readiness)
   "startingForMs": null,       // while `starting`: whole ms since the start or restart was asked for (a restart's wait for its old process included), as of this answer; else null. An age, so the client's clock doesn't matter
   "port": 41051,               // when running
   "urls": ["http://localhost:41051", "..."],
@@ -425,7 +425,7 @@ The split is deliberate: only a malformed *request envelope* is a transport fail
 
 | Tool | Arguments | json result (beyond its `outputSchema`) |
 |---|---|---|
-| `list_apps` | none | `GET /api/apps` without `pins`, plus, per app, `logFile`, `output` and `outputTruncated`; a crashed app's `error` is its reason line only (REST's `error` embeds a short output tail); `error` is null for an app that reached ready and then exited on its own, which has no reason line. Text omits each link's `qrSvg` and shows only the last `CRASH_TAIL_CHARS` (`src/runner.js`) of a crashed app's output, and says so in-line. |
+| `list_apps` | none | `GET /api/apps` without `pins`, plus, per app, `logFile`, `output` and `outputTruncated`; a crashed app's `error` is its reason line only (REST's `error` embeds a short output tail). Text omits each link's `qrSvg` and shows only the last `CRASH_TAIL_CHARS` (`src/runner.js`) of a crashed app's output, and says so in-line. |
 | `start_app` | `{ id: string }` | the `POST /api/apps/:id/start` response; the reply is sent once the process is spawned, so the app may already have crashed — `list_apps` reports the settled status (`ready`, `unconfirmed` or `crashed`). A stored port that is a canonical integer string is read as that integer; see the settings `port` row for what is refused (main checkouts only: a worktree ignores the stored port). |
 | `restart_app` | `{ id: string }` | the `POST /api/apps/:id/restart` response, otherwise as `start_app` |
 | `stop_app` | `{ id: string }` | the `POST /api/apps/:id/stop` response |
