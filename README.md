@@ -106,7 +106,7 @@ When embedded, code-hub surfaces the host `code-conductor` checkout as an **alwa
 In a **bridge-networked container**, a LAN share's URL is the container's bridge address, which no other device can reach, and no app port is published to the host. The **host relay** (`relay/relay.py` + `relay/protocol.json`, Python ≥3.9, standard library only) runs on the Docker host and fixes both, with **no configuration**:
 
 - **LAN shares** appear on the host's LAN address; TLS and the auth gate stay end to end inside code-hub.
-- **Every running app is mirrored on the host's `127.0.0.1`** once it is ready, and its Start URL shows that address while mirrored.
+- **Every running app is mirrored on the host's `127.0.0.1`** once it is ready (or, not confirmed ready, once its port is listening), and its Start URL shows that address while mirrored.
 
 ```sh
 python3 relay/relay.py      # from the code-hub checkout, on the host (Windows: py -3 relay\relay.py)

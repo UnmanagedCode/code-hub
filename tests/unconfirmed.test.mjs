@@ -146,6 +146,32 @@ test('a listening unconfirmed app gets its forwarder', async (t) => {
   assert.equal(status, 200);
 });
 
+// Invariant: an app that binds only after the limit becomes reachable from
+// outside the container: the forwarder opens without a further action.
+test('a slow loopback app gets its forwarder once it binds after the limit', async (t) => {
+  if (!(await canForward())) return t.skip('no bindable loopback alias, or /proc is unavailable');
+  const { base, gate } = await boot(t, (g) => ({ app: { start: fakeAppCmd('gated', g) } }), { container: true });
+  const { port } = await startAndSettle(base);
+  assert.equal((await listed(base)).status, 'unconfirmed');
+  assert.equal(await holdsBridge(port), false);
+  await fs.writeFile(gate, 'go');
+  await waitFor(async () => (await listed(base)).status === 'ready');
+  await waitFor(() => holdsBridge(port));
+});
+
+// Invariant: a readiness check that fails does not hide a listening app: it is
+// still forwarded.
+test('an app whose readiness check failed is forwarded when its port is open', async (t) => {
+  if (!(await canForward())) return t.skip('no bindable loopback alias, or /proc is unavailable');
+  const { base } = await boot(t, () => ({ app: { start: fakeAppCmd('backtrack'), readyWhen: '(a|a)+$' } }), { container: true });
+  runner._setReadyTiming(); // the check fails long before the real limit
+  const { port } = await startAndSettle(base);
+  const app = await listed(base);
+  assert.equal(app.status, 'unconfirmed');
+  assert.match(app.error, /deadline/);
+  await waitFor(() => holdsBridge(port));
+});
+
 // Invariant: an app adopted after a restart reads running: the new hub has no
 // handle to check it with.
 test('an app adopted at init reads running', async (t) => {

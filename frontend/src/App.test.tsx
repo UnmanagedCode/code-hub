@@ -519,6 +519,22 @@ describe('Stop', () => {
   });
 });
 
+describe('Stop dialog', () => {
+  // Invariant: the dialog asks about a share; once a listing shows that share gone, it closes and sends nothing.
+  it('closes by itself when the share ends while it is open', async () => {
+    const user = userEvent.setup();
+    const { routes, calls } = stubFetch({ 'GET api/apps': listing([running({ tunnel: TUNNEL })]) });
+    render(<App />);
+    const card = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(card).getByRole('button', { name: 'Stop' }));
+    await screen.findByRole('dialog', { name: 'Stop web?' });
+    routes['GET api/apps'] = listing([running()]);
+    await tabReturn();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(writes(calls)).toStrictEqual([]);
+  });
+});
+
 describe('busy state', () => {
   // Invariant: after an action, its controls stay disabled until the refreshed listing has landed, so a second
   // click cannot repeat the action against the pre-action listing.

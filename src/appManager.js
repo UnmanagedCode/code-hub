@@ -312,8 +312,8 @@ function funnelOccupancy() {
 }
 
 // The loopback mirror set and the bridge forwarder set are derived from the
-// store each mutation persists: every ready app but the always-on host
-// conductor (code-hub never started it). Also run when a start's readiness
+// store each mutation persists: every app appMirrorable() accepts but the
+// always-on host conductor (code-hub never started it). Also run when a start's readiness
 // settles (see start()), on a runner change (see runner.onChange below: a child
 // exiting, so a crash drops its exposures without waiting for a persist, or an
 // unconfirmed one turning ready or starting to listen), when a host client

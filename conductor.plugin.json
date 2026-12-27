@@ -147,7 +147,7 @@
                       "unconfirmed",
                       "crashed"
                     ],
-                    "description": "unconfirmed: the process is alive but readiness was not confirmed (`error` says why); it may still turn ready. crashed: the start command exited or never spawned."
+                    "description": "unconfirmed: the process is alive but readiness was not confirmed; it may still turn ready. crashed: the start command exited or never spawned."
                   },
                   "port": {
                     "type": "integer"
