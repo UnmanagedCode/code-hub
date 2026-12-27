@@ -480,6 +480,7 @@ describe('Stop', () => {
     release();
     await within(card).findByText('running');
     expect(first().textContent).toBe('Open');
+    first().addEventListener('click', (e) => e.preventDefault()); // happy-dom would really fetch the app
     await user.click(first()); // up
     expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/web/start', body: undefined }]);
   });
