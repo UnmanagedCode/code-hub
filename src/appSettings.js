@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { storeRoot, isValidFixedPort, MIN_FIXED_PORT, MAX_FIXED_PORT } from './projects.js';
 import { validateShareOptions, withFunnelPortDefault } from './shareOptions.js';
+import { writePrivate } from './privateFile.js';
 
 // Per-app settings: the default login a NEW share of an app starts with (see
 // appManager.share), whether code-hub starts the app when it boots
@@ -63,16 +64,7 @@ export async function readAll() {
   return Object.assign(Object.create(null), obj);
 }
 
-async function write(obj) {
-  const dir = storeRoot();
-  await fs.mkdir(dir, { recursive: true });
-  const tmp = path.join(dir, `.${process.pid}.app-settings.tmp`);
-  await fs.writeFile(tmp, JSON.stringify(obj, null, 2), { mode: 0o600 });
-  // `mode` only applies when writeFile creates the file (and is masked by the
-  // umask), so pin it explicitly before the rename publishes it.
-  await fs.chmod(tmp, 0o600);
-  await fs.rename(tmp, appSettingsFile());
-}
+const write = (obj) => writePrivate(appSettingsFile(), JSON.stringify(obj, null, 2));
 
 // update/clear are read-modify-write on one file: run them one at a time, or
 // two concurrent PUTs for different apps would each drop the other's entry.
