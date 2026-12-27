@@ -20,18 +20,20 @@ export function allocatePort() {
   });
 }
 
-// True when `port` can be bound right now on every interface. Binding 0.0.0.0
-// is the strictest probe available: it fails if anything holds the port on any
-// single address (measured on Linux — a listener on 127.0.0.1:P makes
+// True when `port` can be bound right now on `host`, by default on every
+// interface. Binding 0.0.0.0 is the strictest probe available: it fails if
+// anything holds the port on any single address (measured on Linux — a listener on 127.0.0.1:P makes
 // 0.0.0.0:P EADDRINUSE, since SO_REUSEADDR does not permit overlapping listen
 // binds), which is exactly the question "is this fixed port free?". Same TOCTOU
 // caveat as allocatePort — the child's own bind is the real backstop (see
-// appManager.start, which re-checks after the spawn settles).
-export function isPortFree(port) {
+// appManager's launch, which re-checks after the spawn settles). A specific
+// `host` ignores a holder on any other address: for an app whose own LAN share
+// holds the port there.
+export function isPortFree(port, host = '0.0.0.0') {
   return new Promise((resolve) => {
     const srv = net.createServer();
     srv.on('error', () => resolve(false));
-    srv.listen(port, '0.0.0.0', () => srv.close(() => resolve(true)));
+    srv.listen(port, host, () => srv.close(() => resolve(true)));
   });
 }
 

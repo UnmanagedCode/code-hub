@@ -122,7 +122,7 @@ export function clearShareOutcome(id) {
   s.autoShareError = null;
 }
 
-// The app was stopped: drop everything, superseding any run in flight.
+// The app was stopped, or its process ended for a restart: drop everything, superseding any run in flight.
 export function forget(id) {
   states.delete(id);
 }

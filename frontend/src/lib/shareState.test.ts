@@ -1,10 +1,10 @@
 import { expect, test } from 'vitest';
 import {
-  mergeSharePatch, pickLink, resolveFixedPortNotice, resolveCredNote,
+  mergeSharePatch, pausedNotice, pickLink, resolveFixedPortNotice, resolveCredNote,
   PASSWORD_MASK, credRowValues, pruneDrafts, credDraftFor, credPasswordPlaceholder, credPatchBody, credFieldsShown,
   resolveTlsReshareNote, sharePanelView, shareModes, shareChooserModes, tlsChanging, qrImageSrc, resolveLanReachNotice, qrUseful,
 } from './shareState';
-import type { App, FunnelPort, RelayInfo, ShareState, Tunnel } from './types';
+import type { App, AppStatus, FunnelPort, RelayInfo, ShareState, Tunnel } from './types';
 import { app, link } from '@/test/fixtures';
 
 // These cover the client behaviors the server tests can't: how the share panel
@@ -183,8 +183,33 @@ test('mergeSharePatch carries passwordIsDefault', () => {
 // --- sharePanelView: what the panel shows, in the precedence the panel renders ---
 
 const LIVE: Tunnel = { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'pw', links: [link('https://x.trycloudflare.com', { openUrl: 'https://x.trycloudflare.com/?__hubauth=T', qrSvg: '<svg>live</svg>' })] };
-const appWith = (tunnel: Tunnel | null, port?: number, auto: Pick<App, 'autoShareStatus' | 'autoShareError'> = { autoShareStatus: null, autoShareError: null }) =>
-  ({ tunnel, port, ...auto });
+const appWith = (tunnel: Tunnel | null, port?: number, auto: Pick<App, 'autoShareStatus' | 'autoShareError'> = { autoShareStatus: null, autoShareError: null }, status: AppStatus = 'running') =>
+  ({ status, tunnel, port, ...auto });
+
+// Invariant: the share of an app that is down is the paused view, over every other state of the panel; an app that is
+// starting or up keeps the normal panel, and a down app without a share has no paused view.
+test('sharePanelView: paused comes first, for a down app with a share only', () => {
+  const at = (status: AppStatus, tunnel: Tunnel | null = LIVE) => appWith(tunnel, undefined, undefined, status);
+  const states: (ShareState | undefined)[] = [undefined, { choosing: true }, 'loading', { error: 'boom' }, LIVE];
+  for (const status of ['stopped', 'crashed'] as const) {
+    for (const s of states) expect(sharePanelView(s, at(status), false, 'host')).toStrictEqual({ view: 'paused', url: LIVE.url });
+    expect(sharePanelView(undefined, at(status, null), false, 'host').view).toBe('none');
+  }
+  for (const status of ['starting', 'ready', 'running', 'unconfirmed'] as const) {
+    expect(sharePanelView(undefined, at(status), false, 'host').view).toBe('active');
+  }
+});
+
+// Invariant: the panel says why a paused share forwards nothing, differently while starting, and nothing for a live one.
+test('pausedNotice: set exactly while the share is paused', () => {
+  const starting = pausedNotice({ status: 'starting' }, { paused: true });
+  const waiting = pausedNotice({ status: 'unconfirmed' }, { paused: true });
+  expect(starting).toBeTruthy();
+  expect(waiting).toBeTruthy();
+  expect(starting).not.toBe(waiting);
+  expect(pausedNotice({ status: 'running' }, { paused: false })).toBe(null);
+  expect(pausedNotice({ status: 'running' }, {})).toBe(null);
+});
 
 // Invariant: the picker beats everything, then a share in flight, then a failed share — even over a
 // live app.tunnel, so the failure is seen — then nothing, and only then the live share.

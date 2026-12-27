@@ -282,9 +282,15 @@ export function groupAlive(pgid) {
   }
 }
 
+let waitGoneOverride = null;
+// Test seam: replace waitGone (`null` restores it), so a test can hold a restart
+// in its gap or reach the timeout without waiting it out.
+export function _setWaitGone(fn) { waitGoneOverride = fn; }
+
 // Resolves true once no member of the group is left, false if some still live
 // after `timeoutMs`. It signals nothing — pair it with stop().
 export async function waitGone(pgid, timeoutMs) {
+  if (waitGoneOverride) return waitGoneOverride(pgid, timeoutMs);
   const deadline = Date.now() + timeoutMs;
   while (groupAlive(pgid)) {
     if (Date.now() >= deadline) return false;

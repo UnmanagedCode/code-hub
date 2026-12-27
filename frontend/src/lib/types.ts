@@ -32,9 +32,11 @@ export interface ShareLink {
   qrSvg: string;
 }
 
-/** A live share: `app.tunnel` from the listing, or the one-time `POST …/share` response. */
+/** A share: `app.tunnel` from the listing, or the one-time `POST …/share` response. */
 export interface Tunnel {
   url: string;
+  /** The app isn't serving, so the share answers visitors with a "not running" page; its link and login stay valid. Listing only. */
+  paused?: boolean;
   kind?: ShareKind;
   urls?: string[] | null;
   proxyPort?: number | null;

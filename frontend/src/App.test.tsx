@@ -597,13 +597,24 @@ describe('share lifecycle', () => {
     expect(within(card).queryByRole('form', { name: 'Edit share login' })).toBeNull();
   };
 
-  // Invariant: Restart posts `restart` and drops the app's share state and draft (the server tore the share down).
-  it('Restart posts restart and clears the share and the draft', async () => {
-    const { user, card, calls } = await sharedAndEditing({ 'POST api/apps/web/restart': { id: 'web', status: 'starting' } });
+  // Invariant: Restart posts `restart` and keeps the share panel and an open Edit form with what was typed.
+  it('Restart posts restart and keeps the share panel and the draft', async () => {
+    const { user, card, calls, routes } = await sharedAndEditing({ 'POST api/apps/web/restart': { id: 'web', status: 'starting' } });
+    routes['GET api/apps'] = listing([running({ tunnel: LAN })]);
+    const username = () => within(within(card).getByRole('form', { name: 'Edit share login' })).getByRole('textbox', { name: /user/i }) as HTMLInputElement;
+    await user.clear(username());
+    await user.type(username(), 'typed');
+    await user.click(within(card).getByRole('button', { name: 'Restart' }));
+    await waitFor(() => expect((within(card).getByRole('button', { name: 'Restart' }) as HTMLButtonElement).disabled).toBe(false));
+    expect(writes(calls).map((c) => `${c.method} ${c.url}`)).toStrictEqual(['POST api/apps/web/share', 'POST api/apps/web/restart']);
+    expect(username().value).toBe('typed');
+  });
+
+  // Invariant: a share the restart ended is not brought back by the reply still held from sharing it.
+  it('Restart drops the held share reply, so a listing without the share shows none', async () => {
+    const { user, card } = await sharedAndEditing({ 'POST api/apps/web/restart': { id: 'web', status: 'starting' } });
     await user.click(within(card).getByRole('button', { name: 'Restart' }));
     await waitFor(() => expect(within(card).queryByRole('region', { name: 'Share' })).toBeNull());
-    expect(writes(calls).map((c) => `${c.method} ${c.url}`)).toStrictEqual(['POST api/apps/web/share', 'POST api/apps/web/restart']);
-    await reshareOpensNoForm(user, card);
   });
 
   // Invariant: Unshare sends DELETE and drops the app's share state and draft.

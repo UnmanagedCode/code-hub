@@ -154,15 +154,16 @@ export function HubProvider({ children }: { children: ReactNode }) {
     start: (id: string) => action(id, 'start', async () => {
       await api(appPath(id, 'start'), json('POST'));
     }),
-    // Stop and Restart tear any share down server-side; clear it here too, or the
-    // panel would keep showing the defunct URL until a re-share overwrites it.
+    // Stop ends any share server-side; clear it here too, or the panel would keep
+    // showing the defunct URL until a re-share overwrites it.
     stop: (id: string) => action(id, 'stop', async () => {
       await api(appPath(id, 'stop'), json('POST'));
       clearShare(id);
     }),
     restart: (id: string) => action(id, 'restart', async () => {
       await api(appPath(id, 'restart'), json('POST'));
-      clearShare(id);
+      // The share is kept, or gone if it was still coming up: the listing decides, not a held reply.
+      setShareFor(id, undefined);
     }),
     pin: (id: string) => action(id, 'pin', async () => {
       await api(appPath(id, 'pin'), json('PUT'));

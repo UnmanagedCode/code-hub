@@ -908,14 +908,13 @@ const funnelPidOf = async (id) => {
   return JSON.parse(raw).apps[id]?.tunnel?.pid ?? null;
 };
 
-// The record is the ONLY place a funnel child's pid is written down. list()
-// dropping a dead app's record without tearing the share down first would
-// strand the funnel with nothing left able to kill it — its Funnel port
-// published in front of a proxy that just closed, and every later tailscale
-// share there refused by a holder that no longer exists. Driven through an ADOPTED record (live pid, no
-// runner runtime), which is what reaches that branch: an app started in this
-// process reports 'crashed'/'exited' instead.
-test('list() kills the funnel before dropping the record of an app that died unnoticed', async (t) => {
+// Invariant: a listing that notices a shared app has died keeps its record and
+// shows the share paused; Unshare then kills the funnel, frees its slot and lets
+// the record go. The record is the ONLY place a funnel child's pid is written
+// down, so dropping it with the share alive would strand the funnel. Driven
+// through an ADOPTED record (live pid, no runner runtime): an app started in
+// this process reports 'crashed'/'exited' instead.
+test('list() keeps a dead adopted app while it is shared, and Unshare kills its funnel', async (t) => {
   const root = await mkRoot();
   const appChild = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
   t.after(async () => {
@@ -936,15 +935,21 @@ test('list() kills the funnel before dropping the record of an app that died unn
   const fpid = await funnelPidOf('demo');
   assert.ok(pidAlive(fpid));
 
-  // The app dies on its own. The next listing notices and drops the record.
+  // The app dies on its own. The next listing notices.
   process.kill(-appChild.pid, 'SIGKILL');
   await waitFor(() => !pidAlive(appChild.pid));
-  const after = (await j(base, 'GET', '/api/apps')).body.apps.find((a) => a.id === 'demo');
-  assert.ok(!after || after.status === 'stopped', 'the dead app is no longer reported running');
-  await waitFor(() => !pidAlive(fpid)); // the funnel went with it
+  const demo = async () => (await j(base, 'GET', '/api/apps')).body.apps.find((a) => a.id === 'demo');
+  const after = await demo();
+  assert.equal(after.status, 'stopped');
+  assert.equal(after.tunnel.paused, true);
+  assert.ok(pidAlive(fpid));
 
-  // And the slot it held is free again, not wedged by a vanished holder.
-  assert.equal((await funnelPidOf('demo')), null);
+  assert.equal((await j(base, 'DELETE', '/api/apps/demo/share')).status, 200);
+  await waitFor(() => !pidAlive(fpid));
+  const listing = (await j(base, 'GET', '/api/apps')).body;
+  assert.equal(listing.apps.find((a) => a.id === 'demo')?.tunnel ?? null, null);
+  assert.ok(listing.funnelPorts.every((f) => f.holder === null));
+  assert.equal(appManager._record('demo'), undefined);
 });
 
 // reconcile drops a record whose APP pid is dead before init's sweep ever sees
@@ -1054,12 +1059,10 @@ test('a dead holder does not block the next share even with no poll in between',
   assert.equal((await j(base, 'POST', '/api/apps/other/share', { mode: 'tailscale' })).status, 200);
 });
 
-// start() replaces a record wholesale with `tunnel: null`, and is reached only
-// once the app's own pid is dead — but the SHARE child can still be alive. The
-// record is the only reference to it, so overwriting without tearing down
-// orphans a public funnel AND leaves the slot naming an app that has no share:
-// neither unshare (no rec.tunnel to act on) nor stop can ever release it.
-test('restarting an app whose process died kills its still-live funnel first', async (t) => {
+// Invariant: Start on a shared app whose process died hands the live funnel to
+// the new record, so the link is unchanged and Unshare still reaches the child
+// and frees its Funnel port.
+test('starting an app whose process died keeps its live funnel, which Unshare then ends', async (t) => {
   const root = await mkRoot();
   await mkProject(root, 'app', { start: fakeAppCmd() }, { git: true });
   await mkProject(root, 'other', { start: fakeAppCmd() }, { git: true });
@@ -1081,8 +1084,11 @@ test('restarting an app whose process died kills its still-live funnel first', a
   await waitFor(() => !pidAlive(appPid));
   assert.equal((await j(base, 'POST', '/api/apps/app/start')).status, 200);
 
-  await waitFor(() => !pidAlive(fpid)); // the orphan is gone, not stranded on its port
-  // ...and the slot it held is genuinely free, not merely unreferenced.
+  assert.equal(await funnelPidOf('app'), fpid);
+  assert.ok(pidAlive(fpid));
+  assert.equal((await j(base, 'POST', '/api/apps/other/share', { mode: 'tailscale' })).status, 409, 'the port is still held');
+  assert.equal((await j(base, 'DELETE', '/api/apps/app/share')).status, 200);
+  await waitFor(() => !pidAlive(fpid));
   assert.equal((await j(base, 'POST', '/api/apps/other/share', { mode: 'tailscale' })).status, 200);
 });
 

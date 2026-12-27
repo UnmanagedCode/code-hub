@@ -344,10 +344,10 @@ test('L3: unsharing reopens the forwarder', async (t) => {
   assert.equal((await listed(base)).urls[0], bridgeUrl(port));
 });
 
-// Invariant: displacement is decided per record — a restart drops the LAN
-// share and the new record gets its forwarder — and a LAN auto-share on the
-// restart takes the address whichever of it and the forwarder comes first.
-test('L4: a restart re-evaluates the displacement; a LAN auto-share still takes the address', async (t) => {
+// Invariant: a restart keeps the LAN share, so the bridge address stays gated and
+// no forwarder takes it; once unshared, a LAN auto-share on the next restart
+// takes the address back from the forwarder.
+test('L4: a restart keeps the LAN share on the bridge address; a LAN auto-share takes it from the forwarder', async (t) => {
   const booted = await fixedPortApp(t);
   if (!booted) return;
   const { base, port } = booted;
@@ -355,7 +355,9 @@ test('L4: a restart re-evaluates the displacement; a LAN auto-share still takes 
   assert.equal((await j(base, 'POST', '/api/apps/app/share', { mode: 'lan', tls: false })).status, 200);
   assert.equal((await j(base, 'POST', '/api/apps/app/restart')).status, 200);
   await j(base, 'GET', '/api/apps/app/settled');
-  assert.equal((await listed(base)).tunnel, null);
+  assert.equal((await listed(base)).tunnel?.proxyPort, port);
+  assert.equal(await get(port), 401);
+  assert.equal((await j(base, 'DELETE', '/api/apps/app/share')).status, 200);
   await waitFor(() => holdsBridge(port), { timeout: 2000 });
   assert.equal(await get(port), 200);
 

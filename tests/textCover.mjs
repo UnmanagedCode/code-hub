@@ -35,7 +35,7 @@ const LIST_APP = {
   'settings.autoStart': onOff('settings:', 'autoStart'),
   'settings.autoShare': (v) => [E('settings:', `autoShare ${typeof v === 'object' ? JSON.stringify(v) : v}`)],
   'settings.port': kv('settings:', 'port'),
-  'tunnel.url': (v, p) => [E('tunnel:', `${p.kind} ${v}`)], 'tunnel.kind': SKIP,
+  'tunnel.url': (v, p) => [E('tunnel:', `${p.kind} ${v}`)], 'tunnel.kind': SKIP, 'tunnel.paused': flag('tunnel:'),
   'tunnel.auth': onOff('tunnel:', 'auth'), 'tunnel.tls': onOff('tunnel:', 'tls'),
   'tunnel.username': kv('tunnel:', 'username'), 'tunnel.password': kv('tunnel:', 'password'),
   'tunnel.links': (ls) => ls.flatMap((l) => [E('share links:', `${l.name} ${l.path} → ${l.openUrl}`), ...l.urls.map((u) => E('share links:', u))]),
@@ -56,6 +56,7 @@ const START = {
   port: line('', (v) => `on port ${v}`), fixedPort: line('', (v) => `fixed port ${v}`), startedAt: line('', (v) => `at ${v}`),
   path: kv('', 'path'), isWorktree: line('', (v) => `isWorktree ${v}`), branch: kv('', 'branch'), startedSha: kv('', 'startedSha'),
   urls: urlsOf('', 'urls: '),
+  'tunnel.kind': SKIP, 'tunnel.url': (v, p) => [E('', `share kept: ${p.kind} ${v}`)], 'tunnel.paused': flag(''),
 };
 
 const REGISTER = {

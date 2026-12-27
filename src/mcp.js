@@ -34,6 +34,7 @@ async function listApps() {
 const tools = Object.assign(Object.create(null), {
   list_apps: { run: listApps, text: text.listApps },
   start_app: { run: (a) => appManager.start(requireId(a)), text: text.startApp },
+  restart_app: { run: (a) => appManager.restart(requireId(a)), text: text.startApp },
   stop_app: { run: (a) => appManager.stop(requireId(a)), text: text.stopApp },
   register_app: { run: (a) => appManager.registerApp(a), text: text.registerApp },
   unregister_app: { run: (a) => appManager.unregisterApp(requireId(a)), text: text.unregisterApp },
