@@ -182,6 +182,15 @@ test('isPortFree is a MACHINE-WIDE probe, not a loopback or connect check', asyn
   assert.equal(await isPortFree(port), false);
 });
 
+// Invariant: a probe given an address reports on that address alone: a holder on another one doesn't count.
+test('isPortFree with a host ignores a holder on another address and sees one on its own', async (t) => {
+  if (!(await altLoopbackBindable())) return t.skip(`${ALT_LOOPBACK} is not bindable on this host`);
+  const port = await allocatePort();
+  await hold(t, port, ALT_LOOPBACK);
+  assert.equal(await isPortFree(port, '127.0.0.1'), true);
+  assert.equal(await isPortFree(port, ALT_LOOPBACK), false);
+});
+
 test('probeWildcardHold separates a wildcard holder from an address-specific one', async (t) => {
   // This is what lets a fixed-port LAN share name the cause of its fallback
   // instead of guessing: only a bind covering every address can be the app's

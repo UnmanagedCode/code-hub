@@ -168,6 +168,22 @@ test('W2: a relay started after the share picks it up, SAN included', async (t) 
   assert.ok(san.split(', ').includes(`IP Address:${ALT_LOOPBACK}`), san);
 });
 
+// Invariant: a share kept through a restart still follows the relay: one that comes
+// up afterwards moves the share's addresses to the host's.
+test('W2b: a relay that comes up after a restart still re-points the kept share', async (t) => {
+  if (!requirePython(t)) return;
+  const { root, base } = await boot(t);
+  const { proxyPort } = (await share(base, {})).body;
+  assert.equal((await api(base, 'POST', '/api/apps/app/restart')).status, 200);
+  await appManager.awaitSettled('app');
+  await relayFor(t, { projectsRoot: root });
+  await upWithHostUrl(base);
+  const tunnel = await tunnelOf(base);
+  assert.equal(tunnel.proxyPort, proxyPort);
+  assert.equal(tunnel.url, `https://127.0.0.1:${tunnel.relay.port}`);
+  assert.equal((await hit(tunnel.url)).status, 401);
+});
+
 // Invariant (S2): any start order converges — relay first, a code-hub restart
 // (its listeners go and come back), and a relay restart (the share flips to
 // container URLs and back with no code-hub call).

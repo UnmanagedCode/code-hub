@@ -10,7 +10,7 @@ const list = (xs) => (xs && xs.length ? xs.join(', ') : 'none');
 const orNone = (v) => (v === null || v === undefined || v === '' ? 'none' : v);
 
 function tunnelLine(t) {
-  const parts = [`${t.kind} ${t.url}`, `auth ${t.auth ? 'on' : 'off'}`, `tls ${t.tls ? 'on' : 'off'}`];
+  const parts = [`${t.kind} ${t.url}`, ...(t.paused ? ['paused'] : []), `auth ${t.auth ? 'on' : 'off'}`, `tls ${t.tls ? 'on' : 'off'}`];
   if (t.username != null) parts.push(`username ${t.username}`);
   if (t.password != null) parts.push(`password ${t.password}`);
   if (t.passwordIsDefault) parts.push('passwordIsDefault');
@@ -94,6 +94,7 @@ export function startApp(r) {
   ];
   if (r.branch) parts.push(`· branch ${r.branch}`);
   if (r.startedSha) parts.push(`· startedSha ${r.startedSha}`);
+  if (r.tunnel) parts.push(`· share kept: ${r.tunnel.kind} ${r.tunnel.url}${r.tunnel.paused ? ' (paused until the app is serving)' : ''}`);
   return parts.join(' ');
 }
 

@@ -287,6 +287,33 @@ test('start_app and stop_app answer the live record in json and text', async (t)
   assert.equal(appManager._record('app2'), undefined);
 });
 
+// Invariant: restart_app replaces the process and answers like start_app, with the
+// kept share named in both formats; list_apps shows the share of a crashed app as paused.
+test('restart_app answers the new process and the kept share; a crash shows it paused', async (t) => {
+  const { base } = await boot(t, (r) => mkProject(r, 'app', { start: fakeAppCmd() }));
+  await json(base, 'start_app', { id: 'app' });
+  await waitFor(isReady(base, 'app'));
+  assert.equal((await json(base, 'restart_app', { id: 'app' })).body.structured.tunnel, null);
+  await waitFor(isReady(base, 'app'));
+  const { url } = await appManager.share('app', { mode: 'tunnel' });
+  const before = appManager._record('app').pid;
+
+  const s = (await json(base, 'restart_app', { id: 'app' })).body.structured;
+  assert.notEqual(s.pid, before);
+  assert.equal(s.pid, appManager._record('app').pid);
+  assert.deepEqual([s.tunnel.kind, s.tunnel.url], ['tunnel', url]);
+  const { text } = (await prose(base, 'restart_app', { id: 'app' })).body;
+  assert.ok(text.includes(`share kept: tunnel ${url}`), text);
+  await waitFor(isReady(base, 'app'));
+  assert.equal(appOf(await listJson(base), 'app').tunnel.paused, false);
+
+  process.kill(-appManager._record('app').pgid, 'SIGKILL');
+  await waitFor(async () => appOf(await listJson(base), 'app').status === 'crashed');
+  const list = await listJson(base);
+  assert.equal(appOf(list, 'app').tunnel.paused, true);
+  assertListText(list, (await prose(base, 'list_apps', {})).body.text);
+});
+
 // Invariant: typed write acks match the on-disk registry.
 test('register_app and unregister_app answer the registry state in json and text', async (t) => {
   const { base, root } = await boot(t, async (r) => { await mkProject(r, 'tool', null); await mkProject(r, 'tool2', null); await mkProject(r, 'tool3', null); });
@@ -348,11 +375,14 @@ test('refusals carry a stable code and details, the same in json and text', { sk
   await expectRefusal('nope', {}, 'TOOL_UNKNOWN');
   await expectRefusal('toString', {}, 'TOOL_UNKNOWN');
   await expectRefusal('start_app', {}, 'ARGS_INVALID', { error: /id is required/ });
+  await expectRefusal('restart_app', {}, 'ARGS_INVALID');
   await expectRefusal('stop_app', {}, 'ARGS_INVALID');
   await expectRefusal('unregister_app', { id: '' }, 'ARGS_INVALID');
   await expectRefusal('register_app', { id: '../x', start: 'x' }, 'ARGS_INVALID');
   await expectRefusal('start_app', { id: 'ghost' }, 'APP_UNKNOWN');
   await expectRefusal('start_app', { id: 'broken' }, 'MANIFEST_INVALID');
+  await expectRefusal('restart_app', { id: 'ghost' }, 'APP_UNKNOWN');
+  await expectRefusal('restart_app', { id: 'broken' }, 'MANIFEST_INVALID');
   await expectRefusal('register_app', { id: 'tool', start: 'x', port: 80 }, 'MANIFEST_INVALID', { error: /"port" must be an integer between 1024 and 65535/ });
   await expectRefusal('stop_app', { id: 'idle' }, 'NOT_RUNNING');
   await expectRefusal('register_app', { id: 'missing-dir', start: 'x' }, 'DIR_NOT_FOUND');
@@ -388,7 +418,7 @@ test('refusals carry a stable code and details, the same in json and text', { sk
 
 // Invariant: the host-conductor refusal has its own code, and the always-on row
 // fits the schema.
-test('the embedded host conductor: start and stop are APP_ALWAYS_ON, list_apps validates', async (t) => {
+test('the embedded host conductor: start, restart and stop are APP_ALWAYS_ON, list_apps validates', async (t) => {
   const { base } = await boot(t, async (r) => {
     await mkProject(r, 'code-conductor', { start: fakeAppCmd() });
     process.env.CONDUCTOR_PROJECT_DIR = path.join(r, 'code-conductor');
@@ -396,7 +426,7 @@ test('the embedded host conductor: start and stop are APP_ALWAYS_ON, list_apps v
   });
   t.after(() => { resetConductorOverlay(); unregisterInMemory('code-conductor'); delete process.env.CONDUCTOR_PROJECT_DIR; });
 
-  for (const tool of ['start_app', 'stop_app']) {
+  for (const tool of ['start_app', 'restart_app', 'stop_app']) {
     const res = await json(base, tool, { id: 'code-conductor' });
     assert.equal(res.body.code, 'APP_ALWAYS_ON');
   }

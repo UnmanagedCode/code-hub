@@ -270,6 +270,7 @@
                     "required": [
                       "url",
                       "kind",
+                      "paused",
                       "urls",
                       "proxyPort",
                       "funnelPort",
@@ -294,6 +295,10 @@
                           "tunnel",
                           "tailscale"
                         ]
+                      },
+                      "paused": {
+                        "type": "boolean",
+                        "description": "The app is not serving, so the link forwards nothing until it is."
                       },
                       "urls": {
                         "type": [
@@ -550,7 +555,143 @@
               "type": "string"
             },
             "tunnel": {
-              "type": "null"
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "url",
+                "paused"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "lan",
+                    "tunnel",
+                    "tailscale"
+                  ]
+                },
+                "url": {
+                  "type": "string"
+                },
+                "paused": {
+                  "type": "boolean"
+                }
+              },
+              "description": "The share kept from before this start, or null. A new auto-share shows only in list_apps."
+            },
+            "urls": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      {
+        "name": "restart_app",
+        "description": "Restart an app by id on its current code, keeping an established share's link and login. Answers like start_app.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "project",
+            "path",
+            "isWorktree",
+            "branch",
+            "port",
+            "fixedPort",
+            "startedSha",
+            "startedAt",
+            "tunnel",
+            "urls"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "project": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "isWorktree": {
+              "type": "boolean"
+            },
+            "branch": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pid": {
+              "type": "integer"
+            },
+            "pgid": {
+              "type": "integer"
+            },
+            "port": {
+              "type": "integer"
+            },
+            "fixedPort": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "startedSha": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "startedAt": {
+              "type": "string"
+            },
+            "tunnel": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "url",
+                "paused"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "lan",
+                    "tunnel",
+                    "tailscale"
+                  ]
+                },
+                "url": {
+                  "type": "string"
+                },
+                "paused": {
+                  "type": "boolean"
+                }
+              },
+              "description": "The share kept from before this start, or null. A new auto-share shows only in list_apps."
             },
             "urls": {
               "type": "array",
@@ -563,7 +704,7 @@
       },
       {
         "name": "stop_app",
-        "description": "Stop a running app by id, tearing down any share it has.",
+        "description": "Stop an app by id and end its share for good. To pick up new code, use restart_app.",
         "inputSchema": {
           "type": "object",
           "properties": {

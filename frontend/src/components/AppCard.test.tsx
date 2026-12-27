@@ -5,7 +5,7 @@ import { AppCard } from './AppCard';
 import { FEEDBACK_MS } from './CopyButton';
 import { HubProvider } from '@/hub';
 import { EXPANDED_CARDS_KEY } from '@/lib/cardExpansion';
-import { PASSWORD_MASK } from '@/lib/shareState';
+import { PASSWORD_MASK, pausedNotice } from '@/lib/shareState';
 import type { App, HubEnvironment, RelayInfo, Tunnel } from '@/lib/types';
 import { app, link, listing, stubFetch } from '@/test/fixtures';
 
@@ -287,6 +287,47 @@ describe('share links of an unconfirmed app', () => {
     const share = screen.getByRole('region', { name: 'Share' });
     expect(within(share).getByRole('combobox', { name: 'route' })).toBeTruthy();
     expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('https://h.example/app/?__hubauth=T');
+    expect(within(share).getByRole('button', { name: 'Copy link' })).toBeTruthy();
+  });
+});
+
+describe('a paused share', () => {
+  const url = 'https://h.example';
+  const tunnel: Tunnel = { kind: 'tunnel', url, paused: true, auth: true, links: [link(url)] };
+
+  // Invariant: a crashed app's share is visible on the collapsed card, offers no link to open, and Unshare ends it.
+  it('shows on a collapsed crashed card, where Unshare ends it', async () => {
+    const crashed = app({ id: 'web', status: 'crashed', error: 'boom', tunnel });
+    renderCard(crashed);
+    const { calls } = stubFetch({ 'GET api/apps': listing([crashed]), 'DELETE api/apps/web/share': { id: 'web', tunnel: null } });
+    const share = screen.getByRole('region', { name: 'Share' });
+    expect(share.textContent).toContain(url);
+    expect(within(share).queryByRole('link')).toBeNull();
+    await userEvent.setup().click(within(share).getByRole('button', { name: 'Unshare' }));
+    await waitFor(() => expect(calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.url}`)).toStrictEqual(['DELETE api/apps/web/share']));
+  });
+
+  // Invariant: the panel promises that Start brings the link back exactly when Start is enabled.
+  it.each([[{}, true], [{ sourceMissing: true }, false], [{ manifestError: 'bad json' }, false]] as const)('with %o the promise of Start is there: %s', (over, promised) => {
+    renderCard(app({ id: 'web', status: 'stopped', tunnel, ...over }));
+    const share = screen.getByRole('region', { name: 'Share' });
+    expect(/\bStart\b/.test(share.textContent ?? '')).toBe(promised);
+    expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(!promised);
+    expect(within(share).getByRole('button', { name: 'Unshare' })).toBeTruthy();
+  });
+
+  // Invariant: a LAN share on the app's fixed port may be what stops it, so no promise about Start, which stays enabled.
+  it('a LAN share on the fixed port promises nothing about Start', () => {
+    renderCard(app({ id: 'web', status: 'stopped', manifestPort: 3000, tunnel: { ...tunnel, kind: 'lan', proxyPort: 3000 } }));
+    expect(screen.getByRole('region', { name: 'Share' }).textContent).not.toMatch(/\bStart\b/);
+    expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  // Invariant: a starting app keeps the normal panel, with the reason its link forwards nothing yet.
+  it('a starting card keeps the panel and says why the link is not live', () => {
+    renderCard(app({ id: 'web', status: 'starting', tunnel }), [], ['web']);
+    const share = screen.getByRole('region', { name: 'Share' });
+    expect(within(share).getByText(pausedNotice({ status: 'starting' }, tunnel)!)).toBeTruthy();
     expect(within(share).getByRole('button', { name: 'Copy link' })).toBeTruthy();
   });
 });

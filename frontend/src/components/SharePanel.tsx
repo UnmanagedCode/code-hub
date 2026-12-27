@@ -75,6 +75,16 @@ function CredRow({ label, value, display }: { label: string; value: string; disp
   );
 }
 
+function UnshareButton({ app }: { app: App }) {
+  const hub = useHub();
+  return (
+    <Button size="sm" variant="destructive" disabled={!!hub.busy[app.id]} onClick={() => hub.unshare(app.id)}>
+      {hub.busy[app.id] === 'unshare' && <LoaderCircleIcon className="animate-spin" aria-hidden />}
+      Unshare
+    </Button>
+  );
+}
+
 export function SharePanel({ app, view: v }: { app: App; view: SharePanelView }) {
   const hub = useHub();
   const [qrOpen, setQrOpen] = useState(false);
@@ -114,6 +124,17 @@ export function SharePanel({ app, view: v }: { app: App; view: SharePanelView })
       </Alert>
     );
   }
+  if (v.view === 'paused') {
+    return (
+      <section className="flex flex-col gap-2 rounded-md border bg-muted/30 p-3" aria-label="Share">
+        <span className="font-mono text-sm break-all">{v.url}</span>
+        <p className="text-xs text-muted-foreground">
+          Not running, so visitors see a 'not running' page.{v.startResumes && ' Start brings the same link back.'}
+        </p>
+        <div><UnshareButton app={app} /></div>
+      </section>
+    );
+  }
 
   const { shared, kind, links } = v;
   const link = pickLink(links, route);
@@ -134,6 +155,7 @@ export function SharePanel({ app, view: v }: { app: App; view: SharePanelView })
         <span className="font-mono text-sm break-all">{link.url}</span>
         <span className="text-xs text-muted-foreground">{v.credNote}</span>
       </div>
+      {v.pausedNotice && <p className="text-xs text-muted-foreground">{v.pausedNotice}</p>}
       {v.fixedPortNotice && (v.fixedPortNotice.level === 'warn' ? (
         <Alert variant="warning">
           <AlertDescription>{v.fixedPortNotice.text}</AlertDescription>
@@ -187,10 +209,7 @@ export function SharePanel({ app, view: v }: { app: App; view: SharePanelView })
         {v.canEdit && !draft && (
           <Button size="sm" variant="outline" onClick={() => hub.beginEdit(app.id, shared, kind)}>Edit</Button>
         )}
-        <Button size="sm" variant="destructive" disabled={!!hub.busy[app.id]} onClick={() => hub.unshare(app.id)}>
-          {hub.busy[app.id] === 'unshare' && <LoaderCircleIcon className="animate-spin" aria-hidden />}
-          Unshare
-        </Button>
+        <UnshareButton app={app} />
       </div>
     </section>
   );

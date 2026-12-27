@@ -42,11 +42,12 @@ function changed(id) {
   }
 }
 
-let readyTiming = { limitMs: READY_LIMIT_MS, lateMs: LATE_POLL_MS };
-// Test seam: shorten the readiness limit and the poll after it, for starts made
-// from now on; no argument restores both.
+const READY_TIMING = { limitMs: READY_LIMIT_MS, lateMs: LATE_POLL_MS, spawnSettleMs: SPAWN_SETTLE_MS };
+let readyTiming = READY_TIMING;
+// Test seam: change the readiness limit, the poll after it, or the window for a
+// fast crash, for starts made from now on; no argument restores them.
 export function _setReadyTiming(timing) {
-  readyTiming = { limitMs: READY_LIMIT_MS, lateMs: LATE_POLL_MS, ...timing };
+  readyTiming = { ...READY_TIMING, ...timing };
 }
 
 export function runtime(id) {
@@ -154,7 +155,7 @@ export async function start(app, port, { fixed = false } = {}) {
     const c = spawnChild(app, port);
     children.set(app.id, c);
 
-    await raceSettle(c, SPAWN_SETTLE_MS);
+    await raceSettle(c, readyTiming.spawnSettleMs);
 
     const isPortRace = c.status === 'crashed' && /EADDRINUSE/.test(c.error ?? '');
     if (isPortRace && fixed) {
@@ -282,9 +283,15 @@ export function groupAlive(pgid) {
   }
 }
 
+let waitGoneOverride = null;
+// Test seam: replace waitGone (`null` restores it), so a test can hold a restart
+// in its gap or reach the timeout without waiting it out.
+export function _setWaitGone(fn) { waitGoneOverride = fn; }
+
 // Resolves true once no member of the group is left, false if some still live
 // after `timeoutMs`. It signals nothing — pair it with stop().
 export async function waitGone(pgid, timeoutMs) {
+  if (waitGoneOverride) return waitGoneOverride(pgid, timeoutMs);
   const deadline = Date.now() + timeoutMs;
   while (groupAlive(pgid)) {
     if (Date.now() >= deadline) return false;

@@ -2,6 +2,7 @@
 // and the PATCH-reply merge are unit-testable without rendering. No dependencies,
 // no DOM access.
 
+import { canStart, isUp } from './appView';
 import { funnelPortChoices } from './funnelPorts';
 import type { App, AppSettings, CredDraft, FunnelPort, HubEnvironment, ShareKind, SharePatch, ShareState, Tunnel } from './types';
 
@@ -260,7 +261,18 @@ export function pickLink(links: PanelLink[], key: string | undefined): PanelLink
   return links.find((l) => l.key === key) ?? links[0];
 }
 
+// Why the share of an app that is up or coming up forwards nothing yet, or null
+// when it does. An app that is down has the `paused` view instead.
+export function pausedNotice(app: Pick<App, 'status'>, shared: Pick<Tunnel, 'paused'>): string | null {
+  if (!shared.paused) return null;
+  return app.status === 'starting'
+    ? "Starting, so visitors see a 'not running' page until the app is up. The link stays the same."
+    : "Nothing is listening yet, so visitors see a 'not running' page. The link works once the app listens.";
+}
+
 export type SharePanelView =
+  /** The share of an app that is down: its link is kept, and only Unshare is offered. `startResumes`: whether to say that Start brings it back. */
+  | { view: 'paused'; url: string; startResumes: boolean }
   /** The mode picker; `funnel` when its Funnel port row is open. */
   | { view: 'choosing'; funnel: boolean }
   | { view: 'loading' }
@@ -277,6 +289,7 @@ export type SharePanelView =
       /** One per route of the app, the first declared route first. */
       links: PanelLink[];
       credNote: string;
+      pausedNotice: string | null;
       fixedPortNotice: FixedPortNotice | null;
       reachNotice: ReachNotice | null;
       /** Whether the creds area shows: the Edit form while editing, else the user/pass rows. */
@@ -285,11 +298,17 @@ export type SharePanelView =
       canEdit: boolean;
     };
 
-// What the share panel shows, in precedence order: the mode picker, a share in
-// flight, a failed share (over a live app.tunnel too, so the failure is seen),
+// Whether a down app's LAN share holds the port the app starts on, or crashed on:
+// the share may then be what keeps it from starting.
+const shareOnFixedPort = (app: Pick<App, 'port' | 'settings' | 'manifestPort'>, tunnel: Tunnel): boolean =>
+  tunnel.kind === 'lan' && tunnel.proxyPort != null && [app.settings.port ?? app.manifestPort, app.port].includes(tunnel.proxyPort);
+
+// What the share panel shows, in precedence order: the paused share of an app
+// that is down, the mode picker, a share in flight, a failed share (over a live app.tunnel too, so the failure is seen),
 // the live share, an auto-share in flight, a failed auto-share, or nothing.
 // `editing` is whether the app's Edit form is open.
-export function sharePanelView(s: ShareState | undefined, app: Pick<App, 'tunnel' | 'port' | 'autoShareStatus' | 'autoShareError'>, editing: boolean, environment: HubEnvironment): SharePanelView {
+export function sharePanelView(s: ShareState | undefined, app: Pick<App, 'status' | 'manifestError' | 'sourceMissing' | 'tunnel' | 'port' | 'settings' | 'manifestPort' | 'autoShareStatus' | 'autoShareError'>, editing: boolean, environment: HubEnvironment): SharePanelView {
+  if (app.tunnel && app.status !== 'starting' && !isUp(app.status)) return { view: 'paused', url: app.tunnel.url, startResumes: canStart(app) && !shareOnFixedPort(app, app.tunnel) };
   if (s && typeof s === 'object' && 'choosing' in s) return { view: 'choosing', funnel: !!s.funnel };
   if (s === 'loading') return { view: 'loading' };
   const shared = app.tunnel || (s && typeof s === 'object' && 'url' in s && s.url ? s : null);
@@ -314,6 +333,7 @@ export function sharePanelView(s: ShareState | undefined, app: Pick<App, 'tunnel
       qrSvg: qrUseful(shared) ? l.qrSvg : null,
     })),
     credNote: resolveCredNote(shared),
+    pausedNotice: pausedNotice(app, shared),
     fixedPortNotice: resolveFixedPortNotice(app, shared),
     reachNotice: resolveLanReachNotice(shared, environment),
     showCreds: editing || hasCreds,

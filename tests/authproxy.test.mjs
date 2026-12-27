@@ -108,7 +108,7 @@ function rawUpgrade(port, authHeader, payload = 'PING', cookieHeader = null, pat
 
 test('rejects HTTP without / with wrong credentials, forwards with correct', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => { proxy.close(); up.server.close(); });
 
   const bad = await fetch(`http://127.0.0.1:${proxy.port}/`);
@@ -125,7 +125,7 @@ test('rejects HTTP without / with wrong credentials, forwards with correct', asy
 
 test('gates and forwards WebSocket upgrades', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => { proxy.close(); up.server.close(); });
 
   const noauth = await rawUpgrade(proxy.port, null);
@@ -143,7 +143,7 @@ test('gates and forwards WebSocket upgrades', async (t) => {
 
 test('a valid __hubauth query token authenticates a WS upgrade and never reaches upstream', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => { proxy.close(); up.server.close(); });
 
   const res = await rawUpgrade(proxy.port, null, 'PING', null, `/ws?a=1&__hubauth=${proxy.token}&b=%20x`);
@@ -154,7 +154,7 @@ test('a valid __hubauth query token authenticates a WS upgrade and never reaches
 
 test('a query token that is the only param leaves no empty ?', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => { proxy.close(); up.server.close(); });
 
   assert.match((await rawUpgrade(proxy.port, null, 'PING', null, `/?__hubauth=${proxy.token}`)).statusLine, /101/);
@@ -164,7 +164,7 @@ test('a query token that is the only param leaves no empty ?', async (t) => {
 
 test('an encoded or repeated __hubauth name is stripped everywhere', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => { proxy.close(); up.server.close(); });
 
   const res = await rawUpgrade(proxy.port, null, 'PING', null, `/ws?%5F%5Fhubauth=${proxy.token}&k=1&__hubauth=x`);
@@ -174,7 +174,7 @@ test('an encoded or repeated __hubauth name is stripped everywhere', async (t) =
 
 test('a wrong or empty __hubauth token on a WS upgrade is 401 without other auth', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => { proxy.close(); up.server.close(); });
 
   for (const q of ['nope', '']) {
@@ -187,7 +187,7 @@ test('a wrong or empty __hubauth token on a WS upgrade is 401 without other auth
 
 test('a wrong token falls through to cookie and to Basic on a WS upgrade', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => { proxy.close(); up.server.close(); });
 
   const exchange = await fetch(`http://127.0.0.1:${proxy.port}/?__hubauth=${proxy.token}`, { redirect: 'manual' });
@@ -201,7 +201,7 @@ test('a wrong token falls through to cookie and to Basic on a WS upgrade', async
 
 test('auth:false strips a __hubauth token from a forwarded upgrade', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port, { auth: false });
+  const proxy = await startAuthProxy(() => up.port, { auth: false });
   t.after(() => { proxy.close(); up.server.close(); });
 
   const res = await rawUpgrade(proxy.port, null, 'PING', null, `/ws?__hubauth=${proxy.token}`);
@@ -211,7 +211,7 @@ test('auth:false strips a __hubauth token from a forwarded upgrade', async (t) =
 
 test('tls: a query token authenticates a wss upgrade', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port, { host: '0.0.0.0', tls: lanCert() });
+  const proxy = await startAuthProxy(() => up.port, { host: '0.0.0.0', tls: lanCert() });
   t.after(() => { proxy.close(); up.server.close(); });
 
   const res = await tlsUpgrade(proxy.port, null, 'PING', null, `/?__hubauth=${proxy.token}`);
@@ -222,7 +222,7 @@ test('tls: a query token authenticates a wss upgrade', async (t) => {
 
 test('token in the query sets a cookie and redirects, stripping only __hubauth', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => { proxy.close(); up.server.close(); });
 
   const res = await fetch(
@@ -237,7 +237,7 @@ test('token in the query sets a cookie and redirects, stripping only __hubauth',
 
 test('cookie obtained via token exchange authenticates subsequent HTTP requests', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => { proxy.close(); up.server.close(); });
 
   const exchange = await fetch(`http://127.0.0.1:${proxy.port}/?__hubauth=${proxy.token}`, { redirect: 'manual' });
@@ -251,7 +251,7 @@ test('cookie obtained via token exchange authenticates subsequent HTTP requests'
 
 test('cookie obtained via token exchange authenticates a WS upgrade', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => { proxy.close(); up.server.close(); });
 
   const exchange = await fetch(`http://127.0.0.1:${proxy.port}/?__hubauth=${proxy.token}`, { redirect: 'manual' });
@@ -264,7 +264,7 @@ test('cookie obtained via token exchange authenticates a WS upgrade', async (t) 
 
 test('close() stops the proxy listening', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => up.server.close());
   proxy.close();
   await assert.rejects(fetch(`http://127.0.0.1:${proxy.port}/`));
@@ -272,7 +272,7 @@ test('close() stops the proxy listening', async (t) => {
 
 test('binds to a custom host (0.0.0.0) while still reachable via 127.0.0.1', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port, { host: '0.0.0.0' });
+  const proxy = await startAuthProxy(() => up.port, { host: '0.0.0.0' });
   t.after(() => { proxy.close(); up.server.close(); });
 
   const bad = await fetch(`http://127.0.0.1:${proxy.port}/`);
@@ -285,8 +285,8 @@ test('binds to a custom host (0.0.0.0) while still reachable via 127.0.0.1', asy
 
 test('generates a strong random password and token per share', async (t) => {
   const up = await upstream();
-  const p1 = await startAuthProxy(up.port);
-  const p2 = await startAuthProxy(up.port);
+  const p1 = await startAuthProxy(() => up.port);
+  const p2 = await startAuthProxy(() => up.port);
   t.after(() => { p1.close(); p2.close(); up.server.close(); });
   assert.equal(p1.username, 'hub');
   assert.ok(p1.password.length >= 20);
@@ -297,7 +297,7 @@ test('generates a strong random password and token per share', async (t) => {
 
 test('startAuthProxy uses an explicit password when given; username still defaults to hub', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port, { password: 'given-pw' });
+  const proxy = await startAuthProxy(() => up.port, { password: 'given-pw' });
   t.after(() => { proxy.close(); up.server.close(); });
   assert.equal(proxy.username, 'hub');
   assert.equal(proxy.password, 'given-pw');
@@ -308,7 +308,7 @@ test('startAuthProxy uses an explicit password when given; username still defaul
 
 test('auth:false forwards every HTTP request with no gate, but still pre-generates creds', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port, { auth: false });
+  const proxy = await startAuthProxy(() => up.port, { auth: false });
   t.after(() => { proxy.close(); up.server.close(); });
 
   assert.equal(proxy.auth, false);
@@ -324,7 +324,7 @@ test('auth:false forwards every HTTP request with no gate, but still pre-generat
 
 test('auth:false forwards WebSocket upgrades with no gate', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port, { auth: false });
+  const proxy = await startAuthProxy(() => up.port, { auth: false });
   t.after(() => { proxy.close(); up.server.close(); });
 
   const res = await rawUpgrade(proxy.port, null); // no Authorization
@@ -334,7 +334,7 @@ test('auth:false forwards WebSocket upgrades with no gate', async (t) => {
 
 test('setCredentials updates the expected Basic-Auth pair in place, no restart', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => { proxy.close(); up.server.close(); });
   const originalPort = proxy.port;
   const originalToken = proxy.token;
@@ -359,7 +359,7 @@ test('setCredentials updates the expected Basic-Auth pair in place, no restart',
 
 test('setAuth flips the gate in place, no restart, over HTTP', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => { proxy.close(); up.server.close(); });
   const originalPort = proxy.port;
   const originalToken = proxy.token;
@@ -388,7 +388,7 @@ test('setAuth flips the gate in place, no restart, over HTTP', async (t) => {
 
 test('setAuth flips the gate in place, no restart, over a WS upgrade', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => { proxy.close(); up.server.close(); });
   const { username, password } = proxy;
 
@@ -407,7 +407,7 @@ test('setAuth flips the gate in place, no restart, over a WS upgrade', async (t)
 
 test('a proxy started auth:false can setAuth(true) using creds pre-generated at construction', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port, { auth: false });
+  const proxy = await startAuthProxy(() => up.port, { auth: false });
   t.after(() => { proxy.close(); up.server.close(); });
   const originalToken = proxy.token;
 
@@ -432,7 +432,7 @@ test('a proxy started auth:false can setAuth(true) using creds pre-generated at 
 
 test('tls: serves HTTPS, gates and forwards, and sets a Secure cookie on token exchange', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port, { host: '0.0.0.0', tls: lanCert() });
+  const proxy = await startAuthProxy(() => up.port, { host: '0.0.0.0', tls: lanCert() });
   t.after(() => { proxy.close(); up.server.close(); });
 
   const bad = await httpsGet(proxy.port, '/');
@@ -459,7 +459,7 @@ test('tls: serves HTTPS, gates and forwards, and sets a Secure cookie on token e
 
 test('tls: forwards a WebSocket upgrade over wss', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port, { host: '0.0.0.0', tls: lanCert() });
+  const proxy = await startAuthProxy(() => up.port, { host: '0.0.0.0', tls: lanCert() });
   t.after(() => { proxy.close(); up.server.close(); });
 
   const noauth = await tlsUpgrade(proxy.port, null);
@@ -475,7 +475,7 @@ test('no tls (tunnel/plain-LAN hop): token cookie omits Secure', async (t) => {
   // HTTP hop — cloudflared forwards http to the proxy, where a Secure cookie
   // would be silently dropped by the browser.
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port); // default: no tls, loopback (tunnel-style)
+  const proxy = await startAuthProxy(() => up.port); // default: no tls, loopback (tunnel-style)
   t.after(() => { proxy.close(); up.server.close(); });
 
   const res = await fetch(`http://127.0.0.1:${proxy.port}/?__hubauth=${proxy.token}`, { redirect: 'manual' });
@@ -492,7 +492,7 @@ test('startAuthProxy listens on exactly the requested port', async (t) => {
     const s = net.createServer();
     s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)); });
   });
-  const proxy = await startAuthProxy(up.port, { port: free });
+  const proxy = await startAuthProxy(() => up.port, { port: free });
   t.after(() => { proxy.close(); up.server.close(); });
 
   assert.equal(proxy.port, free);
@@ -503,7 +503,7 @@ test('startAuthProxy listens on exactly the requested port', async (t) => {
 test('an array of hosts serves ONE shared port on every address, and close() stops them all', async (t) => {
   if (!(await altLoopbackBindable())) return t.skip(`${ALT_LOOPBACK} is not bindable on this host`);
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port, { host: ['127.0.0.1', ALT_LOOPBACK] });
+  const proxy = await startAuthProxy(() => up.port, { host: ['127.0.0.1', ALT_LOOPBACK] });
   t.after(() => up.server.close());
 
   assert.deepEqual(proxy.hosts, ['127.0.0.1', ALT_LOOPBACK]);
@@ -534,7 +534,7 @@ test('a pinned port already held rejects with EADDRINUSE and leaves nothing list
   t.after(() => new Promise((r) => blocker.close(r)));
 
   await assert.rejects(
-    () => startAuthProxy(up.port, { host: ['127.0.0.1', ALT_LOOPBACK], port }),
+    () => startAuthProxy(() => up.port, { host: ['127.0.0.1', ALT_LOOPBACK], port }),
     (e) => e.code === 'EADDRINUSE',
   );
   // Nothing was leaked: this process holds no listener on 127.0.0.1:port.
@@ -576,7 +576,7 @@ const UNPARSEABLE = ['//', '//?a', '//['];
 
 test('a request-target that is not a valid URL reference is gated like any other', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => { proxy.close(); up.server.close(); });
 
   for (const target of UNPARSEABLE) {
@@ -590,7 +590,7 @@ test('a request-target that is not a valid URL reference is gated like any other
 
 test('auth:false forwards a request-target that is not a valid URL reference', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port, { auth: false });
+  const proxy = await startAuthProxy(() => up.port, { auth: false });
   t.after(() => { proxy.close(); up.server.close(); });
 
   for (const target of UNPARSEABLE) {
@@ -601,7 +601,7 @@ test('auth:false forwards a request-target that is not a valid URL reference', a
 
 test('the redirect after sign-in never leaves the share', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => { proxy.close(); up.server.close(); });
 
   const paths = [
@@ -619,8 +619,8 @@ test('the redirect after sign-in never leaves the share', async (t) => {
 
 test('a Trailer request header is forwarded without throwing', async (t) => {
   const up = await upstream();
-  const open = await startAuthProxy(up.port, { auth: false });
-  const gated = await startAuthProxy(up.port);
+  const open = await startAuthProxy(() => up.port, { auth: false });
+  const gated = await startAuthProxy(() => up.port);
   t.after(() => { open.close(); gated.close(); up.server.close(); });
 
   assert.equal((await rawRequest(open.port, '/', ['Trailer: x'])).status, 200);
@@ -631,7 +631,7 @@ test('a Trailer request header is forwarded without throwing', async (t) => {
 test('an app response announcing a Trailer without chunked encoding is relayed', async (t) => {
   const app = net.createServer((s) => s.once('data', () => s.end('HTTP/1.1 200 OK\r\nTrailer: x\r\nContent-Length: 2\r\n\r\nok')));
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
-  const proxy = await startAuthProxy(app.address().port, { auth: false });
+  const proxy = await startAuthProxy(() => app.address().port, { auth: false });
   t.after(() => { proxy.close(); app.close(); });
 
   const res = await rawRequest(proxy.port, '/');
@@ -646,7 +646,7 @@ async function rawHttp(port, path) {
 
 test('auth:false strips a wrong or empty __hubauth token from an upgrade', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port, { auth: false });
+  const proxy = await startAuthProxy(() => up.port, { auth: false });
   t.after(() => { proxy.close(); up.server.close(); });
 
   await rawUpgrade(proxy.port, null, 'PING', null, '/ws?__hubauth=nope&k=1');
@@ -656,7 +656,7 @@ test('auth:false strips a wrong or empty __hubauth token from an upgrade', async
 
 test('kept params are forwarded verbatim, not re-encoded', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => { proxy.close(); up.server.close(); });
 
   const res = await rawUpgrade(proxy.port, null, 'PING', null, `/ws?c=%2f&__hubauth=${proxy.token}&d=a+b`);
@@ -666,7 +666,7 @@ test('kept params are forwarded verbatim, not re-encoded', async (t) => {
 
 test('the first __hubauth occurrence decides, as on the HTTP path', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => { proxy.close(); up.server.close(); });
 
   const res = await rawUpgrade(proxy.port, null, 'PING', null, `/ws?__hubauth=&__hubauth=${proxy.token}`);
@@ -676,7 +676,7 @@ test('the first __hubauth occurrence decides, as on the HTTP path', async (t) =>
 
 test('a ?-prefixed __hubauth name gets the same auth outcome as over HTTP', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => { proxy.close(); up.server.close(); });
 
   // `??__hubauth=<token>` names the param `?__hubauth`, which is not the token.
@@ -688,7 +688,7 @@ test('a ?-prefixed __hubauth name gets the same auth outcome as over HTTP', asyn
 
 test('a ?-prefixed __hubauth name is forwarded on an upgrade exactly as over HTTP', async (t) => {
   const up = await upstream();
-  const proxy = await startAuthProxy(up.port);
+  const proxy = await startAuthProxy(() => up.port);
   t.after(() => { proxy.close(); up.server.close(); });
 
   const exchange = await fetch(`http://127.0.0.1:${proxy.port}/?__hubauth=${proxy.token}`, { redirect: 'manual' });
@@ -702,7 +702,7 @@ test('a ?-prefixed __hubauth name is forwarded on an upgrade exactly as over HTT
 test('the token signs in on a deep path, keeps the other parameters byte for byte, and can be used again', async (t) => {
   const app = http.createServer((req, res) => { res.writeHead(200); res.end(req.url); });
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
-  const proxy = await startAuthProxy(app.address().port);
+  const proxy = await startAuthProxy(() => app.address().port);
   t.after(() => { proxy.close(); app.close(); });
   const at = (path, cookie) => fetch(`http://127.0.0.1:${proxy.port}${path}`, { redirect: 'manual', headers: cookie ? { cookie } : {} });
   const signIn = async (path) => {
@@ -719,4 +719,71 @@ test('the token signs in on a deep path, keeps the other parameters byte for byt
   assert.equal(second.location, '/other');
   assert.equal((await at(second.location, second.cookie)).status, 200);
   assert.equal((await at(first.location, first.cookie)).status, 200);
+});
+
+// --- no target: the app isn't serving ---
+
+// Invariant: with no target the gate still answers first; past it HTTP and
+// upgrades get 503. The target is asked for on every request, so the app that
+// comes back on another port is the one reached.
+test('no target is 503 behind the gate, and the target is read per request', async (t) => {
+  const [first, second] = [await upstream(), await upstream()];
+  let target = first.port;
+  const proxy = await startAuthProxy(() => target);
+  t.after(() => { proxy.close(); first.server.close(() => {}); second.server.close(); });
+  const auth = basic(proxy.username, proxy.password);
+  const status = async (authorization) => (await fetch(`http://127.0.0.1:${proxy.port}/`, { headers: authorization ? { authorization } : {} })).status;
+  assert.equal(await status(auth), 200);
+
+  target = null;
+  assert.equal(await status(), 401);
+  assert.equal(await status(auth), 503);
+  assert.match((await rawUpgrade(proxy.port, null)).statusLine, / 401 /);
+  assert.match((await rawUpgrade(proxy.port, auth)).statusLine, / 503 /);
+
+  target = second.port;
+  first.server.closeAllConnections();
+  first.server.close();
+  assert.equal(await status(auth), 200);
+  assert.equal((await rawUpgrade(proxy.port, auth)).echoed, true);
+  assert.deepEqual([first.seen.length, second.seen.length], [0, 1]);
+});
+
+// An app that answers nothing: `next()` resolves with the next request it receives.
+async function silentApp(t) {
+  const waiting = [];
+  const server = http.createServer((req) => waiting.shift()?.(req));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  return { port: server.address().port, next: () => new Promise((r) => { waiting.push(r); }) };
+}
+
+// Invariant: dropConnections() answers a request the app has not answered with the
+// not-running 503, and the proxy keeps listening.
+test('dropConnections answers a pending request with 503 once there is no target', async (t) => {
+  const app = await silentApp(t);
+  let target = app.port;
+  const proxy = await startAuthProxy(() => target, { auth: false });
+  t.after(() => proxy.close());
+  const received = app.next();
+  const pending = fetch(`http://127.0.0.1:${proxy.port}/`);
+  await received;
+  target = null;
+  proxy.dropConnections();
+  assert.equal((await pending).status, 503);
+  assert.equal((await fetch(`http://127.0.0.1:${proxy.port}/`)).status, 503);
+});
+
+// Invariant: a visitor who gives up on a slow request ends the proxy's connection to the app too.
+test('a client that gives up closes the request to the app', async (t) => {
+  const app = await silentApp(t);
+  const proxy = await startAuthProxy(() => app.port, { auth: false });
+  t.after(() => proxy.close());
+  const received = app.next();
+  const client = http.get({ host: '127.0.0.1', port: proxy.port, path: '/', agent: false });
+  client.on('error', () => {});
+  const { socket } = await received;
+  const closed = new Promise((r) => { socket.once('close', r); });
+  client.destroy();
+  await closed;
 });

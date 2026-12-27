@@ -35,7 +35,7 @@ test('real tunnel through auth proxy: 401 without creds, 200 with', { skip: !run
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
   const appPort = app.address().port;
 
-  const proxy = await startAuthProxy(appPort);
+  const proxy = await startAuthProxy(() => appPort);
   const { url, pid } = await tunnel.startTunnel(proxy.port);
   try {
     // Give the edge a moment to propagate the new hostname.
@@ -94,7 +94,7 @@ test('real tailscale funnel: SIGTERM removes the funnel config', { skip: !runTs 
   const before = await funnelStatusJson();
   const app = http.createServer((req, res) => { res.writeHead(200); res.end('ok'); });
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
-  const proxy = await startAuthProxy(app.address().port);
+  const proxy = await startAuthProxy(() => app.address().port);
 
   let pid = null;
   try {
@@ -187,7 +187,7 @@ test('real tailscale funnel through auth proxy: 401 without creds, 200 with', { 
 
   const app = http.createServer((req, res) => { res.writeHead(200); res.end('ok'); });
   await new Promise((r) => app.listen(0, '127.0.0.1', r));
-  const proxy = await startAuthProxy(app.address().port);
+  const proxy = await startAuthProxy(() => app.address().port);
 
   let pid = null;
   try {

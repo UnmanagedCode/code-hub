@@ -94,6 +94,9 @@ export function groupApps(apps: App[], sort: SortKey, pins: string[]): AppGroup[
   return groups;
 }
 
+/** Whether the app could be started: its source is there and its manifest is valid. */
+export const canStart = (app: Pick<App, 'manifestError' | 'sourceMissing'>): boolean => !app.manifestError && !app.sourceMissing;
+
 export interface Control {
   disabled: boolean;
 }
@@ -113,7 +116,7 @@ export interface Controls {
 export function controlsFor(app: App, busy: boolean): Controls {
   const starting = app.status === 'starting';
   if (!starting && !isUp(app.status)) {
-    return { start: { disabled: busy || !!app.manifestError || app.sourceMissing }, stop: null, restart: null, share: null };
+    return { start: { disabled: busy || !canStart(app) }, stop: null, restart: null, share: null };
   }
   return {
     start: starting ? { disabled: true } : null,

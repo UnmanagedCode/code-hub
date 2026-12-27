@@ -78,8 +78,8 @@ test('an unticked app starts unshared, with nothing pending', async (t) => {
   assert.equal(app.autoShareStatus, null);
 });
 
-// Invariant: Restart is a start, so it auto-shares the fresh process.
-test('restarting a ticked, shared app shares it again', async (t) => {
+// Invariant: a restart keeps a shared app's share, so the auto-share makes no second one.
+test('restarting a ticked, shared app keeps the same share', async (t) => {
   const { base } = await boot(t);
   await j(base, 'PUT', '/api/apps/app/settings', { autoShare: { mode: 'tunnel' } });
   await j(base, 'POST', '/api/apps/app/start');
@@ -90,8 +90,9 @@ test('restarting a ticked, shared app shares it again', async (t) => {
   await settled(base);
   const again = await getApp(base);
   assert.equal(again.tunnel?.kind, 'tunnel');
-  assert.notEqual(again.tunnel.proxyPort, first.tunnel.proxyPort);
-  assert.notEqual(again.tunnel.url, first.tunnel.url); // each fake tunnel child's URL is its own
+  assert.equal(again.tunnel.proxyPort, first.tunnel.proxyPort);
+  assert.equal(again.tunnel.url, first.tunnel.url); // each fake tunnel child's URL is its own
+  assert.equal(again.autoShareStatus, null);
 });
 
 // Invariant: every start path auto-shares, the MCP start_app tool included.
@@ -372,18 +373,24 @@ test('a manual share overlapping an in-flight auto-share is refused; one child, 
 });
 
 // Invariant: a share still in flight when its app is stopped commits nothing —
-// its tunnel child is killed and no share is left on any record.
+// its tunnel child is killed, its proxy is closed and no share is left on any record.
 test('Stop during an in-flight auto-share leaves no tunnel child behind', async (t) => {
   const { root, base } = await boot(t);
   const cf = gatedCloudflared(t, root);
   await j(base, 'PUT', '/api/apps/app/settings', { autoShare: { mode: 'tunnel' } });
-  await j(base, 'POST', '/api/apps/app/start');
+  const hold = holdShareAtSettingsRead(t);
+  const starting = j(base, 'POST', '/api/apps/app/start');
+  await hold.parked;
+  hold.release(); // only the record of listeners is used
+  await starting;
   await waitFor(async () => (await cf.pids()).length === 1);
   const [pid] = await cf.pids();
+  assert.equal(hold.listening().length, 1, 'the share\'s proxy is up');
   assert.equal((await j(base, 'POST', '/api/apps/app/stop')).status, 200);
   await cf.open();
   await settled(base); // the auto-share's own run is the tracked transition
   await waitFor(() => !pidAlive(pid));
+  assert.deepEqual(hold.listening(), []);
   const app = await getApp(base);
   assert.equal(app.status, 'stopped');
   assert.equal(app.tunnel, null);
