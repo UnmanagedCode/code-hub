@@ -24,6 +24,7 @@ import { isEmbedded, isHostConductorId, hostConductorPort, hostConductorDir, HOS
 import * as conductorProjects from './conductorProjects.js';
 import * as appSettings from './appSettings.js';
 import * as autoRun from './autoRun.js';
+import * as pins from './pins.js';
 import { httpError } from './httpError.js';
 import { validateShareOptions, FUNNEL_PORTS } from './shareOptions.js';
 
@@ -534,7 +535,7 @@ export async function list() {
   if (mutated) await persist();
 
   entries.sort((a, b) => a.id.localeCompare(b.id));
-  return { cloudflaredAvailable: await tunnel.available(), tailscaleAvailable: await tailscale.available(), funnelPorts: occupancy.ports, hubSettings: hubSettings.get(), environment: environment(), apps: entries };
+  return { cloudflaredAvailable: await tunnel.available(), tailscaleAvailable: await tailscale.available(), funnelPorts: occupancy.ports, hubSettings: hubSettings.get(), environment: environment(), pins: await pins.list(), apps: entries };
 }
 
 async function findDiscovered(id) {
@@ -1155,6 +1156,24 @@ export async function setAppSettings(id, body) {
     e.statusCode = 400; throw e;
   }
   return { id, ...(await appSettings.update(id, body)) };
+}
+
+// Pinned project cards (see pins.js). Only a project's card can be pinned;
+// unpinning never 404s, so a pin orphaned by a removed app can be removed.
+export async function pinApp(id) {
+  const kind = await appKind(id);
+  if (kind.isWorktree || kind.hostConductor) {
+    throw httpError(400, 'NOT_PINNABLE', `only a project's card can be pinned — '${id}' is ${kind.isWorktree ? 'a worktree' : 'the always-on host code-conductor'}`);
+  }
+  return { pins: await pins.add(id) };
+}
+
+export async function unpinApp(id) {
+  return { pins: await pins.remove(id) };
+}
+
+export async function movePin(id, body) {
+  return { pins: await pins.move(id, body) };
 }
 
 // The hub-wide settings (see hubSettings.js), applied to the forwarders at once.

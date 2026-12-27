@@ -11,9 +11,10 @@ function requireId(args) {
 
 // The listing REST serves, plus what only the MCP view carries: each app's log
 // file and, for a crashed app, its reason line alone and the whole retained
-// output (REST's `error` embeds a short output tail instead).
+// output (REST's `error` embeds a short output tail instead). The card pins are
+// a UI matter and are left out.
 async function listApps() {
-  const data = await appManager.list();
+  const { pins, ...data } = await appManager.list();
   return {
     ...data,
     apps: data.apps.map((app) => {

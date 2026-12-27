@@ -479,3 +479,30 @@ describe('collapsible card', () => {
     }
   });
 });
+
+describe('pin controls', () => {
+  const pinNames = () => screen.queryAllByRole('button', { name: /^(Pin|Move) / }).map((b) => b.getAttribute('aria-label'));
+
+  // Invariant: a project card has the pin button in every status.
+  it.each(['stopped', 'starting', 'running', 'ready', 'crashed'] as const)('a %s project card has a pin button', (status) => {
+    renderCard(app({ id: 'web', status }));
+    expect(pinNames()).toStrictEqual(['Pin web']);
+  });
+
+  // Invariant: worktree subcards and the always-on card have no pin controls.
+  it('a worktree subcard and the always-on card have none', () => {
+    renderCard(app({ id: 'host', alwaysOn: true, status: 'running' }));
+    expect(pinNames()).toStrictEqual([]);
+    stubFetch({ 'GET api/apps': listing([]) });
+    render(<HubProvider><AppCard app={app({ id: 'web:k', isWorktree: true, branch: 'k' })} subcard /></HubProvider>);
+    expect(pinNames()).toStrictEqual([]);
+  });
+
+  // Invariant: the move arrows appear only on a pinned card.
+  it('arrows appear only when pinned', async () => {
+    const web = app({ id: 'web' });
+    stubFetch({ 'GET api/apps': listing([web, app({ id: 'api' })], { pins: ['web'] }) });
+    render(<HubProvider><AppCard app={web} /><AppCard app={app({ id: 'api' })} /></HubProvider>);
+    await waitFor(() => expect(pinNames()).toStrictEqual(['Move web up', 'Move web down', 'Pin web', 'Pin api']));
+  });
+});

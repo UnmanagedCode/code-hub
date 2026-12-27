@@ -1,5 +1,6 @@
 // The app list's and cards' decisions, as pure functions of the listing.
 
+import { visiblePins } from './pins';
 import type { App, AppStatus, SortKey } from './types';
 
 export const shortSha = (sha: string | null | undefined): string => (sha ? sha.slice(0, 7) : '');
@@ -52,8 +53,15 @@ export function sortApps(apps: App[], sort: SortKey): App[] {
   return list;
 }
 
-// The always-on host conductor's card leads the list under every sort; the rest keep their order.
-const hostFirst = (apps: App[]): App[] => [...apps.filter((a) => a.alwaysOn), ...apps.filter((a) => !a.alwaysOn)];
+// The always-on host conductor's card leads the list under every sort, then the pinned cards in pin order; the
+// rest keep their sorted order.
+function placeFirst(sorted: App[], pinned: string[]): App[] {
+  return [
+    ...sorted.filter((a) => a.alwaysOn),
+    ...pinned.flatMap((id) => sorted.filter((a) => a.id === id)),
+    ...sorted.filter((a) => !a.alwaysOn && !pinned.includes(a.id)),
+  ];
+}
 
 export type AppGroup =
   | { kind: 'app'; app: App; worktrees: App[] }
@@ -61,10 +69,9 @@ export type AppGroup =
   | { kind: 'orphan'; project: string; worktrees: App[] };
 
 // Worktrees nest under their parent project rather than showing as top-level
-// cards. The sort applies to the top-level (main) cards only, after the
-// always-on host's group, which leads under every sort; orphan groups follow
-// every main.
-export function groupApps(apps: App[], sort: SortKey): AppGroup[] {
+// cards. The sort applies to the top-level (main) cards only, below the
+// always-on host's group and the pinned ones; orphan groups follow every main.
+export function groupApps(apps: App[], sort: SortKey, pins: string[]): AppGroup[] {
   const byProject = new Map<string, App[]>();
   for (const w of apps) {
     if (!w.isWorktree) continue;
@@ -74,7 +81,7 @@ export function groupApps(apps: App[], sort: SortKey): AppGroup[] {
   for (const list of byProject.values()) list.sort((a, b) => (a.branch || a.id).localeCompare(b.branch || b.id));
   const groups: AppGroup[] = [];
   const seen = new Set<string>();
-  for (const app of hostFirst(sortApps(apps.filter((a) => !a.isWorktree), sort))) {
+  for (const app of placeFirst(sortApps(apps.filter((a) => !a.isWorktree), sort), visiblePins(apps, pins))) {
     seen.add(app.project);
     groups.push({ kind: 'app', app, worktrees: byProject.get(app.project) ?? [] });
   }

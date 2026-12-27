@@ -9,6 +9,7 @@ import { hubSettingsFile } from '../src/hubSettings.js';
 import { logFile } from '../src/appLog.js';
 import { errorLogFile } from '../src/errorLog.js';
 import { relayDir } from '../src/relayStore.js';
+import { pinsFile } from '../src/pins.js';
 import * as state from '../src/state.js';
 import { REPO_ROOT } from './helpers.mjs';
 
@@ -43,7 +44,7 @@ test('every store path sits under the variable', async (t) => {
   process.env[VAR] = dir;
   process.env.PROJECTS_ROOT = path.resolve('/nonexistent-projects-root');
   const under = (p) => p.startsWith(dir + path.sep);
-  for (const p of [registryFile(), appSettingsFile(), hubSettingsFile(), logFile('x'), relayDir(), errorLogFile()]) assert.ok(under(p), p);
+  for (const p of [registryFile(), appSettingsFile(), hubSettingsFile(), logFile('x'), relayDir(), errorLogFile(), pinsFile()]) assert.ok(under(p), p);
   await state.save({ apps: {} });
   assert.deepEqual(await fs.readdir(dir), ['state.json']);
 });

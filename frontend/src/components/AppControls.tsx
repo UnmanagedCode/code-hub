@@ -1,6 +1,7 @@
 import { ExternalLinkIcon, LoaderCircleIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ExternalLink } from '@/components/ExternalLink';
+import { PinControls } from '@/components/PinControls';
 import { SettingsDialog } from '@/components/SettingsDialog';
 import { useHub, type BusyAction } from '@/hub';
 import { controlsFor, openActions } from '@/lib/appView';
@@ -46,6 +47,7 @@ export function AppControls({ app }: { app: App }) {
         </Button>
       )}
       <SettingsDialog app={app} />
+      <PinControls app={app} />
     </div>
   );
 }

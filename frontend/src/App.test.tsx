@@ -786,3 +786,134 @@ describe('transitions and automation', () => {
     expect(within(card).getByRole('alert').textContent).toContain('port 3000 is already in use');
   });
 });
+
+describe('pinned cards', () => {
+  const names = () => screen.getAllByRole('article', { hidden: true }).map((a) => a.getAttribute('aria-label'));
+  const apps = () => [app({ id: 'a' }), app({ id: 'b' }), app({ id: 'c' })];
+  const pinned = (...pins: string[]) => listing(apps(), { pins });
+  const button = (card: string, name: string) => within(screen.getByRole('article', { name: card })).getByRole('button', { name });
+
+  async function mount(routes: Parameters<typeof stubFetch>[0]) {
+    const user = userEvent.setup();
+    const stub = stubFetch(routes);
+    render(<App />);
+    await screen.findAllByRole('article');
+    return { user, ...stub };
+  }
+
+  // Invariant: the listing's pins lead the list, in pin order, under every Sort option.
+  it('pinned cards stay on top under each Sort option', async () => {
+    const { user } = await mount({ 'GET api/apps': listing([
+      app({ id: 'a', status: 'running', lastCommitAt: '2026-05-01T00:00:00Z' }),
+      app({ id: 'b', lastCommitAt: '2026-03-01T00:00:00Z' }),
+      app({ id: 'c', lastCommitAt: '2026-01-01T00:00:00Z' }),
+    ], { pins: ['c', 'b'] }) });
+    for (const sort of ['edited', 'name', 'status']) {
+      await user.selectOptions(screen.getByLabelText('Sort'), sort);
+      expect(names(), sort).toStrictEqual(['c', 'b', 'a']);
+    }
+  });
+
+  // Invariant: the pin toggle PUTs when unpressed and DELETEs when pressed, and the card moves with the new listing.
+  it('Pin and unpin send their request, and the card moves with the new listing', async () => {
+    const { user, routes, calls } = await mount({
+      'GET api/apps': pinned(),
+      'PUT api/apps/c/pin': { pins: ['c'] },
+      'DELETE api/apps/c/pin': { pins: [] },
+    });
+    expect(button('c', 'Pin c').getAttribute('aria-pressed')).toBe('false');
+    routes['GET api/apps'] = pinned('c');
+    await user.click(button('c', 'Pin c'));
+    await waitFor(() => expect(names()).toStrictEqual(['c', 'a', 'b']));
+    expect(button('c', 'Pin c').getAttribute('aria-pressed')).toBe('true');
+    routes['GET api/apps'] = pinned();
+    await user.click(button('c', 'Pin c'));
+    await waitFor(() => expect(names()).toStrictEqual(['a', 'b', 'c']));
+    expect(writes(calls).map((c) => `${c.method} ${c.url}`)).toStrictEqual(['PUT api/apps/c/pin', 'DELETE api/apps/c/pin']);
+  });
+
+  // Invariant: a move names the neighbouring pinned card, and the cards reorder with the new listing.
+  it('Move down posts { after: next pin } and the cards reorder', async () => {
+    const { user, routes, calls } = await mount({ 'GET api/apps': pinned('a', 'gone', 'b'), 'POST api/apps/a/pin/move': { pins: [] } });
+    routes['GET api/apps'] = pinned('gone', 'b', 'a');
+    await user.click(button('a', 'Move a down'));
+    await waitFor(() => expect(names()).toStrictEqual(['b', 'a', 'c']));
+    expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/a/pin/move', body: { after: 'b' } }]);
+  });
+
+  // Invariant: a keyboard move leaves focus on the button that made it.
+  it('a move by keyboard keeps focus on the same button', async () => {
+    const { user, routes } = await mount({ 'GET api/apps': pinned('a', 'b', 'c'), 'POST api/apps/c/pin/move': { pins: [] } });
+    routes['GET api/apps'] = pinned('a', 'c', 'b');
+    const up = button('c', 'Move c up');
+    up.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(names()).toStrictEqual(['a', 'c', 'b']));
+    expect(button('c', 'Move c up')).toBe(up);
+    expect(document.activeElement).toBe(up);
+  });
+
+  // Invariant: a pin button with nothing to do, or on a busy card, is aria-disabled (never disabled) and sends
+  // nothing.
+  it('Move up on the first pin, and any pin button while busy, send nothing', async () => {
+    const post = held({ pins: [] });
+    const { user, calls } = await mount({ 'GET api/apps': pinned('a', 'b'), 'POST api/apps/a/pin/move': post.reply });
+    const off = (name: string) => {
+      const b = button('a', name) as HTMLButtonElement;
+      expect(b.getAttribute('aria-disabled'), name).toBe('true');
+      expect(b.disabled, name).toBe(false);
+      return b;
+    };
+    await user.click(off('Move a up'));
+    expect(writes(calls)).toStrictEqual([]);
+    await user.click(button('a', 'Move a down'));
+    for (const name of ['Move a up', 'Move a down', 'Pin a']) await user.click(off(name));
+    expect(writes(calls)).toHaveLength(1);
+    post.release();
+    await waitFor(() => expect(button('a', 'Pin a').getAttribute('aria-disabled')).toBe('false'));
+  });
+
+  // Invariant: a refused move shows inline on its card, and the list reloads.
+  it('a 409 move shows the error on the card and reloads', async () => {
+    const { user, routes } = await mount({
+      'GET api/apps': pinned('a', 'b'),
+      'POST api/apps/a/pin/move': () => json({ error: "'b' is not pinned" }, 409),
+    });
+    routes['GET api/apps'] = pinned('a');
+    await user.click(button('a', 'Move a down'));
+    const card = screen.getByRole('article', { name: 'a' });
+    expect((await within(card).findByRole('alert')).textContent).toContain("'b' is not pinned");
+    await waitFor(() => expect(button('a', 'Move a down').getAttribute('aria-disabled')).toBe('true'));
+    expect(within(screen.getByRole('article', { name: 'b' })).queryByRole('button', { name: 'Move b up' })).toBeNull();
+  });
+
+  // Invariant: pinning a card leaves its open Edit form in place: the same input, with the typed value.
+  it('an open Edit form survives pinning its card', async () => {
+    seedExpanded('web');
+    const cards = [app({ id: 'api' }), running({ tunnel: TUNNEL })];
+    const { user, routes } = await mount({ 'GET api/apps': listing(cards), 'PUT api/apps/web/pin': { pins: ['web'] } });
+    await user.click(button('web', 'Edit'));
+    const input = within(screen.getByRole('article', { name: 'web' })).getByLabelText('user') as HTMLInputElement;
+    await user.clear(input);
+    await user.type(input, 'alice');
+    routes['GET api/apps'] = listing(cards, { pins: ['web'] });
+    await user.click(button('web', 'Pin web'));
+    await waitFor(() => expect(names()).toStrictEqual(['web', 'api']));
+    expect(within(screen.getByRole('article', { name: 'web' })).getByLabelText('user')).toBe(input);
+    expect(input.value).toBe('alice');
+  });
+
+  // Invariant: a refresh that reorders the cards under an open Settings dialog keeps its draft.
+  it('an open Settings draft survives a reorder', async () => {
+    const { user, routes } = await mount({ 'GET api/apps': pinned() });
+    await user.click(button('c', 'Settings'));
+    const form = await screen.findByRole('form', { name: 'App settings' });
+    const input = within(form).getByPlaceholderText('hub') as HTMLInputElement;
+    await user.type(input, 'alice');
+    routes['GET api/apps'] = pinned('c');
+    await tabReturn();
+    await waitFor(() => expect(names()).toStrictEqual(['c', 'a', 'b']));
+    expect(within(screen.getByRole('form', { name: 'App settings' })).getByPlaceholderText('hub')).toBe(input);
+    expect(input.value).toBe('alice');
+  });
+});

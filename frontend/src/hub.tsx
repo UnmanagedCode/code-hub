@@ -7,12 +7,13 @@ import { applyCredSave, planCredSave, stepRequest, type SaveStep } from '@/lib/s
 import { credDraftFor, pruneDrafts } from '@/lib/shareState';
 import type { HubSettingsPatch } from '@/lib/hubSettingsForm';
 import type { SettingsPatch } from '@/lib/settingsForm';
+import type { PinMove } from '@/lib/pins';
 import { useApps, type AppsFeed } from '@/lib/useApps';
 import { useExpandedCards } from '@/lib/useExpandedCards';
 import type { CredDraft, ShareKind, ShareState, Tunnel } from '@/lib/types';
 
-/** The control an app's in-flight action belongs to (its button shows the spinner). */
-export type BusyAction = 'start' | 'stop' | 'restart' | 'unshare' | 'save';
+/** The control an app's in-flight action belongs to (its button shows the spinner; the pin buttons only dim). */
+export type BusyAction = 'start' | 'stop' | 'restart' | 'unshare' | 'save' | 'pin';
 
 export interface Hub extends AppsFeed {
   share: Record<string, ShareState>;
@@ -26,6 +27,10 @@ export interface Hub extends AppsFeed {
   start: (id: string) => Promise<void>;
   stop: (id: string) => Promise<void>;
   restart: (id: string) => Promise<void>;
+  pin: (id: string) => Promise<void>;
+  unpin: (id: string) => Promise<void>;
+  /** Moves a pinned card next to another pinned card. */
+  movePin: (id: string, move: PinMove) => Promise<void>;
   chooseShare: (id: string) => void;
   /** Opens the picker's Funnel port row (tailscale picked, port not yet). */
   chooseFunnelPort: (id: string) => void;
@@ -128,6 +133,15 @@ export function HubProvider({ children }: { children: ReactNode }) {
     restart: (id: string) => action(id, 'restart', async () => {
       await api(appPath(id, 'restart'), json('POST'));
       clearShare(id);
+    }),
+    pin: (id: string) => action(id, 'pin', async () => {
+      await api(appPath(id, 'pin'), json('PUT'));
+    }),
+    unpin: (id: string) => action(id, 'pin', async () => {
+      await api(appPath(id, 'pin'), json('DELETE'));
+    }),
+    movePin: (id: string, move: PinMove) => action(id, 'pin', async () => {
+      await api(appPath(id, 'pin/move'), json('POST', move));
     }),
     chooseShare: (id: string) => setShareFor(id, { choosing: true }),
     chooseFunnelPort: (id: string) => setShareFor(id, { choosing: true, funnel: true }),

@@ -49,15 +49,15 @@ describe('groupApps', () => {
       app({ id: 'lost:k2', project: 'lost', isWorktree: true, branch: null }),
       app({ id: 'lost:k1', project: 'lost', isWorktree: true, branch: null }),
     ];
-    const groups = groupApps(apps, 'edited');
+    const groups = groupApps(apps, 'edited', []);
     expect(groups.map((g) => (g.kind === 'app' ? g.app.id : `orphan:${g.project}`))).toStrictEqual(['api', 'web', 'orphan:lost']);
     expect(groups[0].worktrees).toStrictEqual([]);
     expect(ids(groups[1].worktrees)).toStrictEqual(['web:a', 'web:z']);
     expect(ids(groups[2].worktrees)).toStrictEqual(['lost:k1', 'lost:k2']);
-    expect(groupApps(apps, 'name').map((g) => (g.kind === 'app' ? g.app.id : g.project))).toStrictEqual(['api', 'web', 'lost']);
+    expect(groupApps(apps, 'name', []).map((g) => (g.kind === 'app' ? g.app.id : g.project))).toStrictEqual(['api', 'web', 'lost']);
   });
   it('an empty listing has no groups', () => {
-    expect(groupApps([], 'edited')).toStrictEqual([]);
+    expect(groupApps([], 'edited', [])).toStrictEqual([]);
   });
 
   const label = (g: ReturnType<typeof groupApps>[number]) => (g.kind === 'app' ? g.app.id : `orphan:${g.project}`);
@@ -75,10 +75,10 @@ describe('groupApps', () => {
       app({ id: 'lost:k', isWorktree: true, branch: 'k' }),
     ];
     for (const sort of ['edited', 'name', 'status'] as const) {
-      const groups = groupApps([...others, hostWorktree, host], sort);
+      const groups = groupApps([...others, hostWorktree, host], sort, []);
       expect(label(groups[0])).toBe('code-conductor');
       expect(ids(groups[0].worktrees)).toStrictEqual(['code-conductor:feat']);
-      expect(groups.slice(1).map(label)).toStrictEqual(groupApps(others, sort).map(label));
+      expect(groups.slice(1).map(label)).toStrictEqual(groupApps(others, sort, []).map(label));
       expect(label(groups[groups.length - 1])).toBe('orphan:lost');
     }
   });
@@ -86,7 +86,32 @@ describe('groupApps', () => {
   // Invariant: the pin keys on alwaysOn, not on the code-conductor id — a standalone code-conductor sorts like any app.
   it('a code-conductor app that is not always-on sorts like any other', () => {
     const apps = [app({ id: 'code-conductor', alwaysOn: false }), app({ id: 'alpha' })];
-    expect(groupApps(apps, 'name').map(label)).toStrictEqual(['alpha', 'code-conductor']);
+    expect(groupApps(apps, 'name', []).map(label)).toStrictEqual(['alpha', 'code-conductor']);
+  });
+});
+
+describe('groupApps with pins', () => {
+  const label = (g: ReturnType<typeof groupApps>[number]) => (g.kind === 'app' ? g.app.id : `orphan:${g.project}`);
+  const host = app({ id: 'code-conductor', alwaysOn: true, status: 'running' });
+  const apps = [
+    app({ id: 'alpha', status: 'running', lastCommitAt: '2026-05-01T00:00:00Z' }),
+    app({ id: 'beta', status: 'starting', lastCommitAt: '2026-03-01T00:00:00Z' }),
+    app({ id: 'mid', status: 'stopped', lastCommitAt: '2026-04-01T00:00:00Z' }),
+    app({ id: 'zed', status: 'stopped', lastCommitAt: '2026-01-01T00:00:00Z' }),
+    app({ id: 'zed:k', isWorktree: true, branch: 'k' }),
+    app({ id: 'lost:k', isWorktree: true, branch: 'k' }),
+    host,
+  ];
+
+  // Invariant: under every sort the order is host, pins in pin order, then the rest exactly as sorted without
+  // pins; a pinned project keeps its worktrees.
+  it('host, then pins, then the rest, under every sort', () => {
+    for (const sort of ['edited', 'name', 'status'] as const) {
+      const groups = groupApps(apps, sort, ['zed', 'beta']);
+      const unpinned = groupApps(apps, sort, []).map(label).filter((id) => id !== 'zed' && id !== 'beta' && id !== 'code-conductor');
+      expect(groups.map(label), sort).toStrictEqual(['code-conductor', 'zed', 'beta', ...unpinned]);
+      expect(ids(groups[1].worktrees), sort).toStrictEqual(['zed:k']);
+    }
   });
 });
 
