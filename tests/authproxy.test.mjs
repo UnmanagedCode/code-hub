@@ -231,7 +231,7 @@ test('token in the query sets a cookie and redirects, stripping only __hubauth',
   );
   assert.equal(res.status, 302);
   const setCookie = res.headers.get('set-cookie') || '';
-  assert.match(setCookie, /^hub_auth=[^;]+; Path=\/; HttpOnly; SameSite=Lax$/);
+  assert.match(setCookie, /^[^=;]+=[^;]+; Path=\/; Max-Age=2592000; HttpOnly; SameSite=Lax$/);
   assert.equal(res.headers.get('location'), '/some/path?keep=1');
 });
 
@@ -241,8 +241,8 @@ test('cookie obtained via token exchange authenticates subsequent HTTP requests'
   t.after(() => { proxy.close(); up.server.close(); });
 
   const exchange = await fetch(`http://127.0.0.1:${proxy.port}/?__hubauth=${proxy.token}`, { redirect: 'manual' });
-  const cookie = (exchange.headers.get('set-cookie') || '').split(';')[0]; // "hub_auth=<secret>"
-  assert.match(cookie, /^hub_auth=.+/);
+  const cookie = (exchange.headers.get('set-cookie') || '').split(';')[0]; // "<name>=<secret>"
+  assert.match(cookie, /^[^=]+=.+/);
 
   const ok = await fetch(`http://127.0.0.1:${proxy.port}/`, { headers: { cookie } }); // no Authorization
   assert.equal(ok.status, 200);
@@ -439,11 +439,11 @@ test('tls: serves HTTPS, gates and forwards, and sets a Secure cookie on token e
   assert.equal(bad.status, 401);
   assert.match(bad.headers['www-authenticate'] || '', /Basic/);
 
-  // Token exchange over HTTPS sets the session cookie WITH `Secure`.
+  // Token exchange over HTTPS sets the link cookie WITH `Secure`.
   const redirect = await httpsGet(proxy.port, `/some/path?__hubauth=${proxy.token}&keep=1`);
   assert.equal(redirect.status, 302);
   const setCookie = (redirect.headers['set-cookie'] || [])[0] || '';
-  assert.match(setCookie, /^hub_auth=[^;]+; Path=\/; HttpOnly; SameSite=Lax; Secure$/);
+  assert.match(setCookie, /^[^=;]+=[^;]+; Path=\/; Max-Age=2592000; HttpOnly; SameSite=Lax; Secure$/);
   assert.equal(redirect.headers.location, '/some/path?keep=1');
 
   // Basic-Auth still forwards over HTTPS.

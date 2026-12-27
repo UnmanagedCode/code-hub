@@ -3,6 +3,7 @@ import https from 'node:https';
 import net from 'node:net';
 import crypto from 'node:crypto';
 import { pipeline } from 'node:stream';
+import { credsMatch, shareCookies, withHubCookie } from './shareCookies.js';
 
 // A local HTTP reverse proxy that fronts a shared app and forwards
 // authenticated traffic (including WebSocket upgrades) to the app's port on
@@ -14,15 +15,16 @@ import { pipeline } from 'node:stream';
 // re-shares).
 //
 // Per-request auth resolves in order: a valid `?__hubauth=` token (query)
-// sets an httpOnly session cookie and 302-redirects to the token-stripped
-// URL; else a valid `hub_auth` cookie forwards the request; else valid HTTP
-// Basic Auth forwards it (curl/API-client fallback); else 401. This keeps
-// credentials out of the document URL entirely — a credentialed URL breaks
-// any shared app's relative `fetch()` calls in Chromium. WS upgrades accept
-// a valid `?__hubauth=` token, cookie or Basic Auth (a non-browser WS client
-// can't follow the redirect or keep a cookie). No cookie is set on an upgrade,
-// and every `__hubauth` param is removed from the request line forwarded
-// upstream.
+// sets an httpOnly link cookie and 302-redirects to the token-stripped URL;
+// else a valid link cookie, login cookie or HTTP Basic Auth forwards the
+// request; else 401. A request that passes Basic Auth without a valid login
+// cookie is given one (see shareCookies.js, which owns both cookies). This
+// keeps credentials out of the document URL entirely — a credentialed URL
+// breaks any shared app's relative `fetch()` calls in Chromium. WS upgrades
+// accept a valid `?__hubauth=` token, either cookie or Basic Auth (a
+// non-browser WS client can't follow the redirect or keep a cookie). No cookie
+// is set on an upgrade, and every `__hubauth` param is removed from the request
+// line forwarded upstream.
 //
 // `auth: false` (LAN shares only) skips all of the above: requests and
 // upgrades forward with no gate (`__hubauth` is still removed from upgrade
@@ -30,7 +32,9 @@ import { pipeline } from 'node:stream';
 //
 // `tls: { key, cert }` (LAN shares only) makes the proxy serve HTTPS instead of
 // plain HTTP, so the token/cookie/Basic-Auth are encrypted on the LAN hop; the
-// session cookie then also gets the `Secure` attribute. Tunnel AND tailscale
+// cookies then also get the `Secure` attribute, and other names, because a
+// browser refuses to let a plain-HTTP origin overwrite a `Secure` cookie of the
+// same name. Tunnel AND tailscale
 // shares never pass `tls` — cloudflared (off-machine) and tailscaled (on this
 // machine) each terminate TLS upstream and forward plain HTTP to this proxy,
 // so a `Secure` cookie would be silently dropped there. Same reasoning, two
@@ -40,16 +44,6 @@ import { pipeline } from 'node:stream';
 // upgrades get 503 and nothing is connected to.
 
 const REALM = 'code-hub share';
-const COOKIE_NAME = 'hub_auth';
-
-// Constant-time credential comparison. Hashing both sides to a fixed length
-// first avoids timingSafeEqual's throw on unequal lengths and any length
-// side-channel.
-function credsMatch(provided, expected) {
-  const a = crypto.createHash('sha256').update(provided).digest();
-  const b = crypto.createHash('sha256').update(expected).digest();
-  return crypto.timingSafeEqual(a, b);
-}
 
 function isAuthed(req, expected) {
   const h = req.headers['authorization'] || '';
@@ -59,24 +53,6 @@ function isAuthed(req, expected) {
   try { decoded = Buffer.from(m[1], 'base64').toString('utf8'); }
   catch { return false; }
   return credsMatch(decoded, expected);
-}
-
-// Hand-rolled Cookie header parse (no dependency): `k1=v1; k2=v2`.
-function parseCookies(header) {
-  const out = {};
-  if (!header) return out;
-  for (const part of header.split(';')) {
-    const eq = part.indexOf('=');
-    if (eq === -1) continue;
-    const k = part.slice(0, eq).trim();
-    if (k) out[k] = part.slice(eq + 1).trim();
-  }
-  return out;
-}
-
-function isCookieAuthed(req, cookieSecret) {
-  const val = parseCookies(req.headers['cookie'])[COOKIE_NAME];
-  return !!val && credsMatch(val, cookieSecret);
 }
 
 // Reconstruct the raw header block from req.rawHeaders (name/value pairs),
@@ -150,13 +126,13 @@ p { max-width: 24rem; padding: 1.5rem; line-height: 1.5; text-align: center; }
 `;
 
 // The answer while there is no target. The page reloads itself without a script.
-function answerNotServing(req, res) {
+function answerNotServing(req, res, setCookie) {
   const page = /\btext\/html\b/i.test(req.headers.accept || '');
-  res.writeHead(503, {
-    'Content-Type': page ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8',
-    'Cache-Control': 'no-store',
-    'Retry-After': String(NOT_SERVING_RETRY_S),
-  });
+  res.writeHead(503, withHubCookie({
+    'content-type': page ? 'text/html; charset=utf-8' : 'text/plain; charset=utf-8',
+    'cache-control': 'no-store',
+    'retry-after': String(NOT_SERVING_RETRY_S),
+  }, setCookie));
   res.end(page ? NOT_SERVING_PAGE : `${NOT_SERVING_TEXT}\n`);
 }
 
@@ -166,10 +142,13 @@ function answerNotServing(req, res) {
 // hosts, auth, username, password, token, setCredentials(), setAuth(), setTls(),
 // dropConnections(), close() }.
 // The password is the caller's `password` (an app's default share login — see
-// appManager.share) or, when none is given, CSPRNG-generated; the token and
-// cookie secret are always CSPRNG-generated per call. All are held in memory
-// only (never logged/persisted; the cookie secret is never even returned —
-// only its cookie form matters). `host` defaults to loopback-only (cloudflared and
+// appManager.share) or, when none is given, CSPRNG-generated; the token and the
+// link cookie's secret are always CSPRNG-generated per call. All are held in
+// memory only (never logged/persisted; the link secret is never even returned —
+// only its cookie form matters). `appId` names the cookies and, with `loginKey`
+// (see loginKey.js) and the current login, decides which login cookies hold;
+// by default the key is this proxy's own, so its logins end with it. `now` is
+// the clock the login cookies are timed by. `host` defaults to loopback-only (cloudflared and
 // tailscale shares); a LAN share passes '0.0.0.0' so other devices can
 // reach the proxy directly, or an ARRAY of specific LAN IPs when it needs to
 // leave a particular port free on the other addresses (the fixed-port LAN
@@ -180,7 +159,7 @@ function answerNotServing(req, res) {
 // rejects with Node's error (`code: 'EADDRINUSE'`) after closing any servers
 // already bound, so a partial bind is never leaked.
 //
-// Secrets (password/token/cookie secret) ALWAYS exist, even when
+// Secrets (password/token/link secret) ALWAYS exist, even when
 // starting with `auth: false` — this is what lets `setAuth(true)` gate the
 // proxy later with no restart and no new token, so a URL/QR handed out while
 // unauthed (or before an off→on toggle) stays valid for the proxy's whole
@@ -188,13 +167,15 @@ function answerNotServing(req, res) {
 // WS upgrades forward with no gate (`__hubauth` is still removed from upgrade
 // request lines), and `username`/`password` read as
 // `null` (they're hidden, not absent) until auth is turned on.
-export async function startAuthProxy(target, { username = 'hub', password = null, host = '127.0.0.1', port = 0, auth = true, tls = null } = {}) {
+export async function startAuthProxy(target, { username = 'hub', password = null, host = '127.0.0.1', port = 0, auth = true, tls = null, appId = '', loginKey = crypto.randomBytes(32), now = Date.now } = {}) {
   let currentUsername = username;
   let currentPassword = password ?? crypto.randomBytes(18).toString('base64url');
   let currentAuth = auth;
   const token = crypto.randomBytes(18).toString('base64url');
-  const cookieSecret = crypto.randomBytes(18).toString('base64url');
-  const secureCookie = Boolean(tls); // add `Secure` only when this hop is HTTPS
+  // `secure` only when this hop is HTTPS: plain-LAN, tunnel and tailscale shares
+  // serve http here (cloudflared and tailscaled both terminate TLS upstream and
+  // forward http), where `Secure` would make the browser drop the cookie.
+  const cookies = shareCookies({ appId, loginKey, secure: Boolean(tls), now });
   const sockets = new Set();
   const upstreams = new Set(); // the open requests and upgrade sockets to the app
   const trackUpstream = (up) => {
@@ -202,18 +183,23 @@ export async function startAuthProxy(target, { username = 'hub', password = null
     up.on('close', () => upstreams.delete(up));
   };
 
-  // Recomputed per call (not cached) so an in-place credential edit
-  // (setCredentials) takes effect on the very next request.
-  const isGateAuthed = (req) => isCookieAuthed(req, cookieSecret) || isAuthed(req, `${currentUsername}:${currentPassword}`);
+  // Computed per call, so a credential edit (setCredentials) takes effect on the
+  // very next request. `setCookie`: the login cookie the response is to carry.
+  const gate = (req) => {
+    const login = { username: currentUsername, password: currentPassword };
+    const { byLink, byLogin, renew } = cookies.check(req.headers['cookie'], login);
+    const byBasic = isAuthed(req, `${login.username}:${login.password}`);
+    return { ok: byLink || byLogin || byBasic, setCookie: renew || (byBasic && !byLogin) ? cookies.login(login) : null };
+  };
 
   const handler = (req, res) => {
-    const forward = () => {
+    const forward = (setCookie = null) => {
       const port = target();
-      if (port === null) { answerNotServing(req, res); return; }
+      if (port === null) { answerNotServing(req, res, setCookie); return; }
       const up = http.request(
         { host: '127.0.0.1', port, method: req.method, path: req.url, headers: withoutTrailer(req.headers) },
         (upRes) => {
-          res.writeHead(upRes.statusCode || 502, withoutTrailer(upRes.headers));
+          res.writeHead(upRes.statusCode || 502, withHubCookie(withoutTrailer(upRes.headers), setCookie));
           pipeline(upRes, res, () => {}); // a response the app cuts off ends for the client too
         },
       );
@@ -222,8 +208,8 @@ export async function startAuthProxy(target, { username = 'hub', password = null
         req.resume(); // the rest of a body nothing reads any more
         if (res.destroyed) return;
         if (res.headersSent) res.destroy();
-        else if (target() === null) answerNotServing(req, res);
-        else { res.writeHead(502); res.end(); }
+        else if (target() === null) answerNotServing(req, res, setCookie);
+        else { res.writeHead(502, withHubCookie({}, setCookie)); res.end(); }
       });
       // The client gave up: so does its request to the app.
       res.on('close', () => { if (!res.writableFinished) up.destroy(); });
@@ -241,14 +227,9 @@ export async function startAuthProxy(target, { username = 'hub', password = null
     // unauthenticated load of the share link becomes authenticated, and a
     // stale/foreign cookie must never shadow a fresh, valid token.
     if (providedToken !== null && credsMatch(providedToken, token)) {
-      // `Secure` is added only for an HTTPS proxy (LAN TLS): the browser talks
-      // https directly, so the cookie rides an encrypted hop. Plain-LAN,
-      // tunnel and tailscale shares serve http on this hop (cloudflared and
-      // tailscaled both terminate TLS upstream and forward http here), where
-      // `Secure` would make the browser silently drop the cookie.
-      const cookie = `${COOKIE_NAME}=${cookieSecret}; Path=/; HttpOnly; SameSite=Lax${secureCookie ? '; Secure' : ''}`;
       res.writeHead(302, {
-        'Set-Cookie': cookie,
+        'Set-Cookie': cookies.link(),
+        'Cache-Control': 'no-store',
         // The query is the request's own, byte for byte less the token.
         // One leading slash: removing dot segments can leave `//host`, which a
         // browser follows off the share.
@@ -258,7 +239,8 @@ export async function startAuthProxy(target, { username = 'hub', password = null
       return;
     }
 
-    if (!isGateAuthed(req)) {
+    const { ok, setCookie } = gate(req);
+    if (!ok) {
       res.writeHead(401, {
         'WWW-Authenticate': `Basic realm="${REALM}"`,
         'Content-Type': 'text/plain',
@@ -266,7 +248,7 @@ export async function startAuthProxy(target, { username = 'hub', password = null
       res.end('Authentication required\n');
       return;
     }
-    forward();
+    forward(setCookie);
   };
 
   // HTTPS when a cert is supplied (LAN TLS), else plain HTTP. The upgrade
@@ -276,7 +258,7 @@ export async function startAuthProxy(target, { username = 'hub', password = null
   // localhost.
   //
   // One server per bind address, all sharing the single `handler`, the
-  // credentials/token/cookie secret closed over above, and the `sockets` set —
+  // credentials/token/cookies closed over above, and the `sockets` set —
   // one proxy identity, N listeners.
   const makeServer = () => {
     const server = tls ? https.createServer(tls, handler) : http.createServer(handler);
@@ -288,7 +270,7 @@ export async function startAuthProxy(target, { username = 'hub', password = null
       socket.on('error', () => socket.destroy()); // Node leaves an upgraded socket without a handler
       const { url: upstreamUrl, token: providedToken } = splitHubauth(req.url);
       const tokenOk = providedToken !== null && credsMatch(providedToken, token);
-      if (currentAuth && !tokenOk && !isGateAuthed(req)) {
+      if (currentAuth && !tokenOk && !gate(req).ok) {
         socket.write(`HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm="${REALM}"\r\nConnection: close\r\n\r\n`);
         socket.destroy();
         return;

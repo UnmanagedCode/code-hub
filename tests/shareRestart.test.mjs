@@ -86,7 +86,7 @@ function get(port, { path: p = '/', headers = {}, host = '127.0.0.1' } = {}) {
   });
 }
 
-// The session cookie a visitor gets by opening the share's sign-in link.
+// The cookie a visitor gets by opening the share's sign-in link.
 async function signIn(tunnel) {
   const { pathname, search } = new URL(tunnel.links[0].openUrl);
   const res = await get(tunnel.proxyPort, { path: pathname + search });

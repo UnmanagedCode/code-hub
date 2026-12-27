@@ -20,6 +20,7 @@ import { shareLinks } from './shareLinks.js';
 import { qrSvg } from './qr.js';
 import { headSha, currentBranch, lastCommitAt } from './git.js';
 import { startAuthProxy } from './authproxy.js';
+import { loginKey } from './loginKey.js';
 import { generateSelfSigned } from './selfsigned.js';
 import { isEmbedded, isHostConductorId, hostConductorPort, hostConductorDir, HOST_CONDUCTOR_ID } from './hostConductor.js';
 import * as conductorProjects from './conductorProjects.js';
@@ -830,10 +831,11 @@ export async function stop(id) {
 // appSettings.js — each field falls back independently to 'hub' / a random
 // password), all kept in memory only for the share (see the `proxies` map).
 // A share's links and their QRs carry the token
-// (opening one exchanges the token for an httpOnly session cookie server-side
+// (opening one exchanges the token for an httpOnly cookie server-side
 // — no credentials ever appear in the URL); username/password remain
 // available as a Basic-Auth fallback for curl/API clients, and persist
-// (in-memory) for the lifetime of the share — see `list()`.
+// (in-memory) for the lifetime of the share — see `list()`. A Basic-Auth login
+// gets a cookie that outlives the share (see shareCookies.js).
 //
 // ONE share operation per app at a time, whoever the callers are (the UI,
 // another tab, an auto-share after a start — there is no MCP share tool), since two in flight would each
@@ -924,6 +926,7 @@ async function shareRecord(id, op, { mode, auth, tls, funnelPort }) {
   // Read BEFORE the mode branches: the tailscale branch's slot claim must have
   // no await between its check and the claim.
   const creds = await appSettings.get(id);
+  const proxyOpts = { ...credOpts(creds), appId: id, loginKey: await loginKey() };
   // The manifest as discovery reads it now, else (the host conductor at an
   // injected dir, a removed source) none, as list() sees it.
   const routes = routeDefsOf(id, (await discoverApps()).find((a) => a.id === id)?.manifest);
@@ -966,7 +969,7 @@ async function shareRecord(id, op, { mode, auth, tls, funnelPort }) {
       // answer — never guess.
       if (rec.fixedPort && lanIps.length) {
         try {
-          proxy = await startAuthProxy(shareTarget(id), { ...credOpts(creds), host: lanIps, port: rec.fixedPort, auth, tls: tlsOpt });
+          proxy = await startAuthProxy(shareTarget(id), { ...proxyOpts, host: lanIps, port: rec.fixedPort, auth, tls: tlsOpt });
         } catch (e) {
           if (e.code !== 'EADDRINUSE') throw e;
           fixedPortFallback = true;
@@ -1004,7 +1007,7 @@ async function shareRecord(id, op, { mode, auth, tls, funnelPort }) {
           console.error(`[appManager] ${id}: fixed port ${rec.fixedPort} is not bindable on the LAN interfaces — ${why}; gated share falling back to a free port`);
         }
       }
-      if (!proxy) proxy = await startAuthProxy(shareTarget(id), { ...credOpts(creds), host: '0.0.0.0', auth, tls: tlsOpt });
+      if (!proxy) proxy = await startAuthProxy(shareTarget(id), { ...proxyOpts, host: '0.0.0.0', auth, tls: tlsOpt });
       if (relayed) {
         const target = { host: proxy.hosts[0] === '0.0.0.0' ? '127.0.0.1' : proxy.hosts[0], port: proxy.port };
         handle = hostRelay.expose(proxy.port, hostRelay.SCOPES.lan, target, () => onRelayChange());
@@ -1093,7 +1096,7 @@ async function shareRecord(id, op, { mode, auth, tls, funnelPort }) {
 
       // No `tls` option: tailscaled terminates TLS on-machine and forwards plain
       // HTTP here, exactly as cloudflared does (see authproxy.js).
-      const proxy = await startAuthProxy(shareTarget(id), credOpts(creds));
+      const proxy = await startAuthProxy(shareTarget(id), proxyOpts);
       let url, pid;
       try {
         ({ url, pid } = await tailscale.startFunnel(proxy.port, funnelPort));
@@ -1152,7 +1155,7 @@ async function shareRecord(id, op, { mode, auth, tls, funnelPort }) {
   }
   replacePrevious();
 
-  const proxy = await startAuthProxy(shareTarget(id), credOpts(creds));
+  const proxy = await startAuthProxy(shareTarget(id), proxyOpts);
   let url, pid;
   try {
     ({ url, pid } = await tunnel.startTunnel(proxy.port));
