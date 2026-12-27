@@ -163,7 +163,7 @@ describe('worktrees', () => {
     for (const el of card('web').querySelectorAll('[style]')) {
       expect(el.getAttribute('data-slot')).toBe('collapsible-content');
       for (const decl of (el.getAttribute('style') ?? '').split(';').map((d) => d.trim()).filter(Boolean)) {
-        expect(decl).toMatch(/^(?:transition-duration|animation-name|--radix-collapsible-content-(?:height|width)):/);
+        expect(decl).toMatch(/^(?:transition-duration|animation-name|--radix-collapsible-(?:content-height|content-width|measured-height|measured-width)):/);
       }
     }
     await user.click(toggle);
