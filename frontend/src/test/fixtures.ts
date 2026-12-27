@@ -81,9 +81,9 @@ export function stopClock() {
   stoppedAt = realNow();
   setClock();
 }
-/** Moves the clock of events past the main button's hold, without waiting for it. */
+/** Moves the clock of events past the main button's hold, without waiting for it: by more than the hold, as the sum of two fractions may round down. */
 export function passHold() {
-  skipped += HOLD_MS;
+  skipped += HOLD_MS + 1;
   setClock();
 }
 /** Undoes both; `setup.ts` calls it after every test. */
