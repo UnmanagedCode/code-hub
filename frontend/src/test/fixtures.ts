@@ -74,10 +74,23 @@ export function stubFetch(routes: Record<string, Reply>) {
 
 const realNow = performance.now.bind(performance);
 let skipped = 0;
+let stoppedAt: number | null = null;
+const setClock = () => { performance.now = () => (stoppedAt ?? realNow()) + skipped; };
+/** Holds the clock of events still, so that a slow run can't pass the main button's hold by itself. */
+export function stopClock() {
+  stoppedAt = realNow();
+  setClock();
+}
 /** Moves the clock of events past the main button's hold, without waiting for it. */
 export function passHold() {
   skipped += HOLD_MS;
-  performance.now = () => realNow() + skipped;
+  setClock();
+}
+/** Undoes both; `setup.ts` calls it after every test. */
+export function restoreClock() {
+  skipped = 0;
+  stoppedAt = null;
+  Reflect.deleteProperty(performance, 'now'); // the prototype's shows again
 }
 
 const GRID_AT = { left: 30, top: 60 };

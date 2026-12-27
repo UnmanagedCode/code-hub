@@ -10,6 +10,7 @@ import { useHub } from '@/hub';
 import { cardLabel, controlsFor, readinessNotice } from '@/lib/appView';
 import { directLinkUrl, takeAutoStart, type DirectLink } from '@/lib/directLink';
 import { ARRIVAL, linkedApp, linkedRoute, nextPast, openPageAction, openView } from '@/lib/openView';
+import { useHold } from '@/lib/hold';
 import { useElapsed } from '@/lib/useElapsed';
 import type { App, Route } from '@/lib/types';
 
@@ -37,6 +38,29 @@ function MayNotReach({ app, route }: { app: App; route: Route }) {
     </div>
   );
 }
+
+/** The routes an app has, for a link to one it hasn't. Held like the main button: each link can start the app. */
+function RouteLinks({ id, routes }: { id: string; routes: Route[] }) {
+  const tooSoon = useHold(JSON.stringify(routes.map((r) => r.path)));
+  return (
+    <ul className="flex flex-col gap-2">
+      {routes.map((r) => (
+        <li key={r.path}>
+          <ExternalLink
+            url={directLinkUrl(location.href, id, r.path)}
+            className="text-primary hover:underline"
+            onClick={(e) => { if (tooSoon(e)) e.preventDefault(); }}
+          >
+            {r.name}
+          </ExternalLink>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** What went wrong is at a log's end. */
+const showEnd = (el: HTMLElement | null) => { if (el) el.scrollTop = el.scrollHeight; };
 
 /** A direct link's page: starts the app where it may, shows how that goes, and goes on to it. */
 export function OpenPage({ link, goTo, onLeave }: { link: DirectLink; goTo: (url: string) => void; onLeave: () => void }) {
@@ -75,6 +99,15 @@ export function OpenPage({ link, goTo, onLeave }: { link: DirectLink; goTo: (url
   const { dismissError } = hub;
   useEffect(() => { if (moot) dismissError(link.app); }, [moot, dismissError, link.app]);
 
+  // Stop loses the focus when it is disabled, and is gone once the app has stopped. Moved only when that is over: the
+  // main button has just become Start then, so its hold drops a second Enter.
+  const mainButton = useRef<HTMLElement>(null);
+  const stopping = useRef(false);
+  useEffect(() => {
+    if (stopping.current && !busy && document.activeElement === document.body) mainButton.current?.focus({ preventScroll: true });
+    stopping.current = busy === 'stop';
+  }, [busy]);
+
   const name = app ? cardLabel(app) : link.app;
   const stop = app && controlsFor(app, !!busy).stop;
   const body = (): ReactNode => {
@@ -89,11 +122,7 @@ export function OpenPage({ link, goTo, onLeave }: { link: DirectLink; goTo: (url
         return (
           <>
             <p>It declares no route <code className="font-mono text-sm">{link.route}</code>. Its routes:</p>
-            <ul className="flex flex-col gap-2">
-              {view.routes.map((r) => (
-                <li key={r.path}><ExternalLink url={directLinkUrl(location.href, link.app, r.path)} className="text-primary hover:underline">{r.name}</ExternalLink></li>
-              ))}
-            </ul>
+            <RouteLinks id={link.app} routes={view.routes} />
           </>
         );
       case 'broken':
@@ -104,7 +133,7 @@ export function OpenPage({ link, goTo, onLeave }: { link: DirectLink; goTo: (url
         return (
           <>
             <Alert variant="destructive"><AlertDescription className="wrap-anywhere">{view.reason}</AlertDescription></Alert>
-            {view.log && <pre aria-label="Log" className="max-h-80 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">{view.log}</pre>}
+            {view.log && <pre key={view.log} ref={showEnd} aria-label="Log" className="max-h-80 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">{view.log}</pre>}
           </>
         );
       case 'starting':
@@ -147,6 +176,7 @@ export function OpenPage({ link, goTo, onLeave }: { link: DirectLink; goTo: (url
             action={openPageAction(app, route, busy, pageHost)}
             label={view.kind === 'failed' ? 'Try again' : view.kind === 'slow' ? 'Open anyway' : undefined}
             className="h-11 w-36"
+            current={mainButton}
           />
           {stop && (view.kind === 'starting' || view.kind === 'slow') && <StopButton app={app} disabled={stop.disabled} className="h-11 px-4" />}
           {view.kind === 'failed' && view.log && <CopyButton value={view.log} label="Copy log" text="Copy log" className="h-11 px-4" />}

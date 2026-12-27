@@ -31,7 +31,7 @@ code-hub is a single-page, phone-first UI. Embedded in code-conductor it uses co
 
 - **Main button** — the first control of every card. It follows the app's state in one place, at one size: **Start** (stopped, crashed), a **spinner** with nothing to press (starting, or a Start or Restart just asked for), **Open** (running, or slow). It is a disabled **Open** when the app is up with no address to open.
   - Starting an app never opens it: Open appears when the app can be opened, and one more tap opens it.
-  - A tap counts only once the button has shown the same action for a moment (`HOLD_MS`, `frontend/src/lib/hold.ts`), so a double tap on Start never opens the app.
+  - A tap counts only once the button has shown the same action for a moment (`HOLD_MS`, `frontend/src/lib/hold.ts`), so a double tap on Start never opens the app. A held Enter counts once.
   - The keyboard focus stays on the button through all its states.
 - **Button order** — the main button sits at the card's left edge and Stop with Restart at its right, so a second tap on Start never lands on Stop.
 - **Start** — disabled while the source is removed or the manifest is broken; launches the app. An app with a fixed port (its Settings port, else the `port` in its `.hub.json`/registration) always comes up on that port, so its URL stays bookmarkable across restarts; if that port is busy the Start is **refused with an error** rather than quietly moving to a free one. (Worktrees always get a free port, so a worktree and its main checkout can run at the same time.)
@@ -75,9 +75,11 @@ code-hub is a single-page, phone-first UI. Embedded in code-conductor it uses co
 - **It doesn't**: the page starts it once, counts the seconds, and goes on when it is ready. The tab can be closed meanwhile, and Back from the app doesn't return to this page. **Stop** ends the start.
 - **A start that is already under way**, here or elsewhere, is followed; no second one is sent.
 - **Slow**: the reason, **Open anyway** and **Stop**. It still goes on by itself once the app is ready.
-- **It did not start**: the reason, the log with **Copy log** when the app left one, and **Try again**.
+- **It did not start**: the reason, the log, opened at its end, with **Copy log** when the app left one, and **Try again**.
 - **It was stopped before it was ready**: the page says so and offers **Start**. It never starts an app again by itself.
-- **The app can't be started** (source removed, broken manifest), **isn't known**, or **has no such route**: the page says so, with links to the routes there are. **All apps** leads to the list.
+- **The app can't be started** (source removed, broken manifest) or **isn't known**: the page says so.
+- **It has no such route**: the page says so and links to the routes there are, each a direct link.
+- **All apps** leads to the list.
 - **code-hub can't be reached**: the page keeps trying.
 
 **One tap on Start is needed** where code-hub can't tell that you opened the link yourself:

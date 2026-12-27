@@ -1,8 +1,8 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
-import { app, json, link, listing, passHold, stubFetch } from '@/test/fixtures';
+import { app, json, link, listing, passHold, stopClock, stubFetch } from '@/test/fixtures';
 import type { App as AppT } from '@/lib/types';
 
 const routes = [
@@ -74,6 +74,39 @@ describe('starting by itself', () => {
     expect(starts()).toBe(1);
   });
 
+  // Invariant: one load starts the app once, even when no listing ever shows the start.
+  it('starts once while the listing still says stopped', async () => {
+    const { starts, relist } = open({ routes: { 'POST api/apps/web/start': { id: 'web' } } });
+    await waitFor(() => expect(starts()).toBe(1));
+    await title('web is not running');
+    for (let i = 0; i < 3; i++) await relist(web());
+    await title('web is not running');
+    expect(starts()).toBe(1);
+  });
+
+  // Invariant: the page goes on once, even if it is still there when the app goes down and comes back.
+  it('goes on once, though the app goes down and comes back', async () => {
+    const { goTo, relist } = open({ first: web({ status: 'running' }) });
+    await waitFor(() => expect(goTo).toHaveBeenCalledTimes(1));
+    await relist(web());
+    await title('web is not running');
+    await relist(web({ status: 'running' }));
+    await title('Opening web');
+    expect(goTo).toHaveBeenCalledTimes(1);
+  });
+
+  // Invariant: going on replaces the page, so Back does not return to it.
+  it('goes on by location.replace', async () => {
+    const replace = vi.spyOn(location, 'replace').mockImplementation(() => {});
+    const assign = vi.spyOn(location, 'assign').mockImplementation(() => {});
+    history.replaceState(null, '', '/?open=web');
+    stubFetch({ 'GET api/apps': web({ status: 'running' }) });
+    render(<App />);
+    await waitFor(() => expect(replace).toHaveBeenCalledTimes(1));
+    expect(replace).toHaveBeenCalledWith('http://127.0.0.1:5000/');
+    expect(assign).not.toHaveBeenCalled();
+  });
+
   // Invariant: a load the server didn't vouch for, a reload and Back show a Start button and start nothing; the button does.
   it.each([
     ['no meta tag', { meta: false }],
@@ -81,6 +114,7 @@ describe('starting by itself', () => {
     ['Back', { type: 'back_forward' }],
   ])('%s: starts only on a tap', async (_, load) => {
     const user = userEvent.setup();
+    stopClock();
     const { starts, relist } = open(load);
     await title('web is not running');
     await relist(web());
@@ -149,6 +183,61 @@ describe('starting by itself', () => {
   });
 });
 
+describe('the main button', () => {
+  // Invariant: the button shows a start as soon as it is asked for, before the server has answered.
+  it('waits while the start request is in flight', async () => {
+    const { starts } = open({ routes: { 'POST api/apps/web/start': () => new Promise<Response>(() => {}) } });
+    await waitFor(() => expect(starts()).toBe(1));
+    expect(button('Starting').getAttribute('aria-disabled')).toBe('true');
+    expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
+  });
+
+  // Invariant: the focus stays on the button through every state of a start, the failed one included.
+  it('keeps the focus from Start to Open', async () => {
+    vi.stubGlobal('top', {}); // framed, so the page stays when the app is up
+    const user = userEvent.setup();
+    const { relist } = open({ meta: false });
+    await title('web is not running');
+    const focused = (role: string, name: string) => expect(document.activeElement).toBe(screen.getByRole(role, { name }));
+    button('Start').focus();
+    passHold();
+    await user.keyboard('{Enter}');
+    await listedStarting();
+    focused('button', 'Starting');
+    await relist(web({ status: 'crashed', error: 'exited' }));
+    await title('web did not start');
+    focused('button', 'Try again');
+    await relist(web({ status: 'starting' }));
+    await title('Starting web');
+    focused('button', 'Starting');
+    await relist(web({ status: 'unconfirmed', error: 'no answer' }));
+    await title(/taking a while/);
+    focused('link', 'Open anyway');
+    await relist(web({ status: 'running' }));
+    await title('web is running');
+    focused('link', 'Open');
+  });
+
+  // Invariant: after a Stop the focus is on Start, where neither a second Enter nor a held one starts the app again.
+  it.each(['starting', 'unconfirmed'] as const)('takes the focus after a Stop while %s, without a start', async (status) => {
+    const user = userEvent.setup();
+    stopClock();
+    const stub = open({ meta: false, first: web({ status, error: 'no answer' }), routes: { 'POST api/apps/web/stop': () => { stub.routes['GET api/apps'] = web(); return json({ id: 'web' }); } } });
+    await screen.findByRole('button', { name: 'Stop' });
+    passHold();
+    button('Stop').focus();
+    await user.keyboard('{Enter}');
+    await title('web is not running');
+    await waitFor(() => expect(document.activeElement).toBe(button('Start')));
+    await user.keyboard('{Enter}');
+    expect(stub.starts()).toBe(0);
+    passHold();
+    expect(fireEvent.keyDown(button('Start'), { key: 'Enter', repeat: true })).toBe(false);
+    await user.keyboard('{Enter}'); // meant
+    await waitFor(() => expect(stub.starts()).toBe(1));
+  });
+});
+
 describe('a start that fails', () => {
   // Invariant: a crash shows its reason and log, which can be copied, and Try again starts once more.
   it('crashed: the reason, the log, Copy log and Try again', async () => {
@@ -165,6 +254,15 @@ describe('a start that fails', () => {
     await user.click(button('Try again'));
     await title('Starting web');
     expect(starts()).toBe(2);
+  });
+  // Invariant: the log opens at its end, where the error is.
+  it('shows the end of the log', async () => {
+    const height = vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(900);
+    const { relist } = open();
+    await listedStarting();
+    await relist(web({ status: 'crashed', error: 'exited\nfirst\nlast' }));
+    expect((await screen.findByLabelText('Log')).scrollTop).toBe(900);
+    height.mockRestore();
   });
   // Invariant: a refusal shows as it is, with no log to copy.
   it('refused: the refusal and Try again', async () => {
@@ -221,6 +319,24 @@ describe('where it goes', () => {
     const hrefs = screen.getAllByRole('link').map((a) => new URL(a.getAttribute('href')!));
     expect(hrefs.map((u) => [u.searchParams.get('open'), u.searchParams.get('route')])).toStrictEqual([['web', '/'], ['web', '/edit?x=1']]);
   });
+  // Invariant: a route's link counts only after the hold, like the main button: another website can lead here.
+  it('a route link is held', async () => {
+    const followed: boolean[] = [];
+    const onClick = (e: MouseEvent) => { followed.push(!e.defaultPrevented); e.preventDefault(); };
+    document.addEventListener('click', onClick);
+    try {
+      const user = userEvent.setup();
+      stopClock();
+      open({ search: '?open=web&route=/bogus', meta: false });
+      await title(/no such page/);
+      await user.click(screen.getByRole('link', { name: 'Editor' }));
+      passHold();
+      await user.click(screen.getByRole('link', { name: 'Editor' }));
+      expect(followed).toStrictEqual([false, true]);
+    } finally {
+      document.removeEventListener('click', onClick);
+    }
+  });
   it('a declared route with another scheme: no navigation', async () => {
     const { goTo } = open({ first: web({ status: 'running', routes: [{ name: 'Main', path: '/', urls: ['javascript:alert(1)'] }] }) });
     await title('web is running');
@@ -267,6 +383,17 @@ describe('the rest', () => {
     await act(async () => { window.dispatchEvent(new PopStateEvent('popstate')); });
     expect(await screen.findByRole('article', { name: 'api' })).toBeTruthy();
     expect(calls.filter((c) => c.method !== 'GET')).toStrictEqual([]);
+  });
+  // Invariant: what happened under one link says nothing about the next, not even one to the same app.
+  it('a new link starts with a clean slate', async () => {
+    const { relist } = open({ first: web({ status: 'starting' }) });
+    await title('Starting web');
+    await relist(web({ status: 'crashed', error: 'exited' }));
+    await title('web did not start');
+    history.replaceState(null, '', '/?open=web&route=%2Fedit%3Fx%3D1');
+    await act(async () => { window.dispatchEvent(new PopStateEvent('popstate')); });
+    await title('web is not running');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
   // Invariant: an app that can't be started offers no Start.
   it('broken: says why, no Start', async () => {

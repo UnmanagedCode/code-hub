@@ -1,8 +1,8 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '@/App';
-import { app, json, listing, passHold, stubFetch } from '@/test/fixtures';
+import { app, json, listing, passHold, stopClock, stubFetch } from '@/test/fixtures';
 import type { App as AppT } from '@/lib/types';
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -46,6 +46,7 @@ it('keeps its place and the focus from Start to Open', async () => {
   const spinner = await screen.findByRole('button', { name: 'Starting' });
   expect(spinner).toBe(slot());
   expect(spinner.getAttribute('aria-disabled')).toBe('true');
+  expect((spinner as HTMLButtonElement).disabled).toBe(false); // a browser takes the focus off a disabled button
   await screen.findByText(/^starting/);
   expect(document.activeElement).toBe(slot());
   await settle({ status: 'running' });
@@ -85,6 +86,7 @@ it('a start opens nothing', async () => {
 // Invariant: a click counts only once its action has been in the spot for the hold, on the first appearance too.
 it('a click inside the hold does nothing; after it, it works', async () => {
   const user = userEvent.setup();
+  stopClock();
   const { starts, settle } = await startable();
   await user.click(slot());
   expect(starts()).toStrictEqual([]);
@@ -99,6 +101,38 @@ it('a click inside the hold does nothing; after it, it works', async () => {
   await user.click(slot());
   expect(followed).toBe(1);
   expect(starts()).toHaveLength(1);
+});
+
+// Invariant: the hold runs from when Open appears, however long the spinner was there before it.
+it('Open is held after a long start too', async () => {
+  const user = userEvent.setup();
+  stopClock();
+  const { settle } = await startable();
+  passHold();
+  await user.click(slot());
+  await screen.findByText(/^starting/);
+  passHold();
+  await settle({ status: 'running' });
+  await screen.findByRole('link', { name: 'Open' });
+  await user.click(slot());
+  expect(followed).toBe(0);
+  passHold();
+  await user.click(slot());
+  expect(followed).toBe(1);
+});
+
+// Invariant: the repeats of a held Enter press nothing, in any state.
+it('a held Enter is not pressed again', async () => {
+  const { settle } = await startable();
+  // The browser clicks on a keydown unless it is cancelled.
+  const clicks = (repeat: boolean) => fireEvent.keyDown(slot(), { key: 'Enter', repeat });
+  expect(clicks(false)).toBe(true);
+  expect(clicks(true)).toBe(false);
+  await settle({ status: 'running' });
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  await screen.findByRole('link', { name: 'Open' });
+  expect(clicks(false)).toBe(true);
+  expect(clicks(true)).toBe(false);
 });
 
 // Invariant: an app that is up with nothing to open keeps the button in its place, off.
