@@ -899,33 +899,38 @@ describe('pinned cards', () => {
     await waitFor(() => expect(button('web', 'Pin web').getAttribute('aria-disabled')).toBe('false'));
   });
 
-  // Invariant: after a move made here the pressed arrow is brought into view, as little as needed, once the cards
-  // have reordered; a refresh that reorders them and a refused move scroll nothing.
-  it('scrolls to the pressed arrow after a move, not on a refresh or a refused move', async () => {
+  // Invariant: after each move made here the pressed arrow is brought into view, as little as needed, once the cards
+  // have reordered; a refused move and a refresh that reorders them scroll nothing.
+  it('scrolls to the pressed arrow after every move, not on a refused move or a refresh', async () => {
     const scrolls: { target: Element; options: unknown; order: (string | null)[] }[] = [];
     const spy = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement, options) {
       scrolls.push({ target: this, options, order: names() });
     });
     const { user, routes } = await mount({
-      'GET api/apps': pinned('a', 'b'),
+      'GET api/apps': pinned('a', 'b', 'c'),
       'POST api/apps/a/pin/move': { pins: [] },
-      'POST api/apps/b/pin/move': () => json({ error: 'refused' }, 409),
+      'POST api/apps/c/pin/move': () => json({ error: 'refused' }, 409),
     });
-    routes['GET api/apps'] = pinned('b', 'a');
-    await tabReturn();
-    await waitFor(() => expect(names()).toStrictEqual(['b', 'a', 'c']));
-    await user.click(button('b', 'Move b down'));
-    await within(screen.getByRole('article', { name: 'b' })).findByRole('alert');
-    await waitFor(() => expect(button('b', 'Pin b').getAttribute('aria-disabled')).toBe('false'));
+    await user.click(button('c', 'Move c up'));
+    await within(screen.getByRole('article', { name: 'c' })).findByRole('alert');
+    await waitFor(() => expect(button('c', 'Pin c').getAttribute('aria-disabled')).toBe('false'));
     expect(scrolls).toStrictEqual([]);
 
-    routes['GET api/apps'] = pinned('a', 'b');
-    const up = button('a', 'Move a up');
-    await user.click(up);
-    await waitFor(() => expect(scrolls).toHaveLength(1));
-    expect(scrolls[0].target).toBe(up);
-    expect(scrolls[0].options).toStrictEqual({ block: 'nearest' });
-    expect(scrolls[0].order).toStrictEqual(['a', 'b', 'c']);
+    const down = button('a', 'Move a down');
+    const orders = [['b', 'a', 'c'], ['b', 'c', 'a']];
+    for (const [i, order] of orders.entries()) {
+      routes['GET api/apps'] = pinned(...order);
+      await user.click(down);
+      await waitFor(() => expect(scrolls).toHaveLength(i + 1));
+      expect(scrolls[i].target).toBe(down);
+      expect(scrolls[i].options).toStrictEqual({ block: 'nearest' });
+      expect(scrolls[i].order).toStrictEqual(order);
+    }
+
+    routes['GET api/apps'] = pinned('c', 'a', 'b');
+    await tabReturn();
+    await waitFor(() => expect(names()).toStrictEqual(['c', 'a', 'b']));
+    expect(scrolls).toHaveLength(orders.length);
     spy.mockRestore();
   });
 

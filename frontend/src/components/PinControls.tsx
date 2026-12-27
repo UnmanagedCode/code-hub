@@ -15,8 +15,9 @@ const OFF = 'aria-disabled:[&_svg]:opacity-50';
 export function PinControls({ app }: { app: App }) {
   const hub = useHub();
   const c = pinControls(app, hub.data?.apps ?? [], hub.data?.pins ?? []);
-  // The arrow of a move just made here. A move can carry its card off screen; the effect runs once the listing
-  // that moved it has rendered, and nothing else (a refresh, another browser's move) scrolls the page.
+  // The arrow of a move just made here. A move can carry its card off screen; the effect runs after the reload that
+  // follows the move, whether that brought the new order or failed and left the old one. Nothing else (a refresh,
+  // another browser's move) scrolls the page.
   const [moved, setMoved] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (!moved) return;
