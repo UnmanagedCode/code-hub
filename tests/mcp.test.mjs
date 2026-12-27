@@ -247,8 +247,9 @@ test('an unconfirmed app: json and text name the state and its reason', async (t
 });
 
 // Invariant: a starting app's age is an integer in the json and named in the text.
-test('a starting app: json and text carry startingForMs', async (t) => {
-  const { base } = await boot(t, (r) => mkProject(r, 'slow', { start: fakeAppCmd('gated', path.join(r, '.never')) }));
+test('a starting app: json and text carry startingForMs', { skip: FIXED_PORT_SKIP }, async (t) => {
+  const port = await nonEphemeralPort(t);
+  const { base } = await boot(t, (r) => mkProject(r, 'slow', { start: fakeAppCmd('gated', path.join(r, '.never')), port }));
   assert.equal((await json(base, 'start_app', { id: 'slow' })).status, 200);
   const list = await listJson(base); // validated against the manifest schema
   assert.equal(appOf(list, 'slow').status, 'starting');

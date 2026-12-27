@@ -12,7 +12,7 @@ import { _setEnvironmentProbe, _setLocalIPv4sProbe, _setBridgeProbe } from '../s
 import { storeRoot } from '../src/projects.js';
 import {
   mkRoot, rmRoot, mkProject, fakeAppCmd, fakeCloudflaredBin, fakeTailscaleBin, waitFor, pidAlive,
-  ALT_LOOPBACK, altLoopbackBindable, listeningAddrs,
+  ALT_LOOPBACK, altLoopbackBindable, listeningAddrs, nonEphemeralPort, FIXED_PORT_SKIP,
 } from './helpers.mjs';
 
 // An app that is alive but not confirmed ready, through an in-process code-hub
@@ -91,8 +91,9 @@ test('an unconfirmed app is listed as live: reason, port and URLs; Start refused
 
 // Invariant: startingForMs is the start's age in whole ms, growing while the app reads `starting`, and null in
 // every other status.
-test('startingForMs grows while starting and is null before and after', async (t) => {
-  const { base, gate } = await boot(t, (g) => ({ app: { start: fakeAppCmd('gated', g) } }));
+test('startingForMs grows while starting and is null before and after', { skip: FIXED_PORT_SKIP }, async (t) => {
+  const port = await nonEphemeralPort(t);
+  const { base, gate } = await boot(t, (g) => ({ app: { start: fakeAppCmd('gated', g), port } }));
   runner._setReadyTiming(); // the gate, not the limit, ends this start
   assert.equal((await listed(base)).startingForMs, null);
   assert.equal((await j(base, 'POST', '/api/apps/app/start')).status, 200);
@@ -107,6 +108,22 @@ test('startingForMs grows while starting and is null before and after', async (t
   assert.equal(up.startingForMs, null);
   await j(base, 'POST', '/api/apps/app/stop');
   assert.equal((await listed(base)).startingForMs, null);
+});
+
+// Invariant: each start is aged from its own request, not from an earlier one's.
+test('startingForMs starts over with the next start', { skip: FIXED_PORT_SKIP }, async (t) => {
+  const port = await nonEphemeralPort(t);
+  const { base } = await boot(t, (g) => ({ app: { start: fakeAppCmd('gated', g), port } }));
+  runner._setReadyTiming();
+  const first = (await j(base, 'POST', '/api/apps/app/start')).body;
+  assert.equal((await listed(base)).status, 'starting');
+  await j(base, 'POST', '/api/apps/app/stop');
+  await waitFor(() => !pidAlive(first.pid));
+  const asked = performance.now();
+  assert.equal((await j(base, 'POST', '/api/apps/app/start')).status, 200);
+  const { status, startingForMs } = await listed(base);
+  assert.equal(status, 'starting');
+  assert.ok(startingForMs <= Math.ceil(performance.now() - asked), String(startingForMs));
 });
 
 // Invariant: an unconfirmed app can be shared by hand.
@@ -141,9 +158,10 @@ const canForward = async () => process.platform === 'linux' && existsSync(`/proc
 
 // Invariant: no forwarder takes the bridge address while nothing listens, so a
 // slow app binding every address still can, and becomes ready.
-test('a slow 0.0.0.0 app is not forwarded while unbound, then binds and turns ready', async (t) => {
+test('a slow 0.0.0.0 app is not forwarded while unbound, then binds and turns ready', { skip: FIXED_PORT_SKIP }, async (t) => {
   if (!(await canForward())) return t.skip('no bindable loopback alias, or /proc is unavailable');
-  const { base, gate } = await boot(t, (g) => ({ app: { start: fakeAppCmd('gatedwildcard', g) } }), { container: true });
+  const fixed = await nonEphemeralPort(t); // nothing else may listen on it before the gate opens
+  const { base, gate } = await boot(t, (g) => ({ app: { start: fakeAppCmd('gatedwildcard', g), port: fixed } }), { container: true });
   const { port } = await startAndSettle(base);
   assert.equal((await listed(base)).status, 'unconfirmed');
   assert.equal(await holdsBridge(port), false);

@@ -101,6 +101,7 @@ test('a direct link says "may start" only for a trusted top-level load', async (
   const others = [
     from('cross-site', 'document'), from('same-site', 'document'),
     from('none', 'iframe'), from('same-origin', 'iframe'), from('cross-site', 'iframe'), from('same-origin', 'empty'),
+    ...['frame', 'object', 'embed'].flatMap((dest) => [from('none', dest), from('same-origin', dest)]),
     { 'sec-fetch-site': 'none' }, { 'sec-fetch-dest': 'document' }, {},
   ];
   for (const headers of [...trusted, ...others]) {
@@ -137,7 +138,10 @@ test('/ without open is the built file, from a trusted load too', async (t) => {
 // Invariant: loading a direct link starts nothing on the server.
 test('no GET of a direct link starts the app', async (t) => {
   const root = await mkRoot();
-  t.after(() => rmRoot(root));
+  t.after(async () => {
+    await appManager.stop('app').catch(() => {}); // running only when this test fails
+    await rmRoot(root);
+  });
   await mkProject(root, 'app', { start: fakeAppCmd() });
   await appManager.init();
   const base = await listen(t, createServer({ distDir: await writeDist(await tmpDir(t)) }));
