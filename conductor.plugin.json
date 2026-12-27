@@ -98,6 +98,7 @@
                   "isWorktree",
                   "branch",
                   "status",
+                  "startingForMs",
                   "currentSha",
                   "lastCommitAt",
                   "outOfDate",
@@ -148,6 +149,12 @@
                       "crashed"
                     ],
                     "description": "unconfirmed: the process is alive but readiness was not confirmed; it may still turn ready. crashed: the start command exited or never spawned."
+                  },
+                  "startingForMs": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
                   },
                   "port": {
                     "type": "integer"

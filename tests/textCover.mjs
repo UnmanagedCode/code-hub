@@ -24,6 +24,7 @@ const line = (prefix, text) => (v) => [E(prefix, text(v))];
 
 const LIST_APP = {
   id: line('', (v) => `${v} (`), name: line('', (v) => `("${v}")`), status: line('', (v) => `— ${v}`),
+  startingForMs: () => [E('startingForMs', 'startingForMs ')], // the label alone: an age differs between two calls
   port: line('', (v) => `on port ${v}`), branch: line('', (v) => `branch ${v}`),
   project: line('project', (v) => `project ${v} ·`), path: kv('project', 'path'), source: kv('project', 'source'),
   manifestPort: kv('project', 'manifestPort'), startedSha: kv('project', 'startedSha'),

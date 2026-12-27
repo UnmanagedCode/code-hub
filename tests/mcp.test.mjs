@@ -219,6 +219,18 @@ test('an unconfirmed app: json and text name the state and its reason', async (t
   assertTextCovers('list', app, block, 'slow');
 });
 
+// Invariant: a starting app's age is an integer in the json and named in the text.
+test('a starting app: json and text carry startingForMs', async (t) => {
+  const { base } = await boot(t, (r) => mkProject(r, 'slow', { start: fakeAppCmd('gated', path.join(r, '.never')) }));
+  assert.equal((await json(base, 'start_app', { id: 'slow' })).status, 200);
+  const list = await listJson(base); // validated against the manifest schema
+  assert.equal(appOf(list, 'slow').status, 'starting');
+  assert.ok(Number.isInteger(appOf(list, 'slow').startingForMs));
+  const { text } = (await prose(base, 'list_apps', {})).body;
+  assertListText(list, text);
+  assert.match(blockOf(text, 'slow'), /^ {2}startingForMs \d+$/m);
+});
+
 // Invariant: REST and the UI receive exactly today's crash shape: `error`
 // embeds the output tail and none of the MCP-only keys appear.
 test('GET /api/apps keeps its crash error string and gains no MCP-only keys', async (t) => {

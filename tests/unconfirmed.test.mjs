@@ -74,6 +74,7 @@ test('an unconfirmed app is listed as live: reason, port and URLs; Start refused
   const started = await startAndSettle(base);
   const app = await listed(base);
   assert.equal(app.status, 'unconfirmed');
+  assert.equal(app.startingForMs, null);
   assert.equal(app.error, `nothing is listening on port ${started.port} after 0.3s`);
   assert.equal(app.port, started.port);
   assert.ok(app.urls.includes(`http://localhost:${started.port}`));
@@ -86,6 +87,26 @@ test('an unconfirmed app is listed as live: reason, port and URLs; Start refused
   assert.equal((await j(base, 'POST', '/api/apps/app/stop')).status, 200);
   await waitFor(() => !pidAlive(started.pid));
   assert.equal((await listed(base)).status, 'stopped');
+});
+
+// Invariant: startingForMs is the start's age in whole ms, growing while the app reads `starting`, and null in
+// every other status.
+test('startingForMs grows while starting and is null before and after', async (t) => {
+  const { base, gate } = await boot(t, (g) => ({ app: { start: fakeAppCmd('gated', g) } }));
+  runner._setReadyTiming(); // the gate, not the limit, ends this start
+  assert.equal((await listed(base)).startingForMs, null);
+  assert.equal((await j(base, 'POST', '/api/apps/app/start')).status, 200);
+  const first = await listed(base);
+  assert.equal(first.status, 'starting');
+  assert.ok(Number.isInteger(first.startingForMs) && first.startingForMs > 0, String(first.startingForMs));
+  await waitFor(async () => (await listed(base)).startingForMs > first.startingForMs);
+  await fs.writeFile(gate, 'go');
+  await j(base, 'GET', '/api/apps/app/settled?until=started');
+  const up = await listed(base);
+  assert.equal(up.status, 'ready');
+  assert.equal(up.startingForMs, null);
+  await j(base, 'POST', '/api/apps/app/stop');
+  assert.equal((await listed(base)).startingForMs, null);
 });
 
 // Invariant: an unconfirmed app can be shared by hand.

@@ -10,8 +10,9 @@ export const SETTLE_WAIT_MS = 90_000;
 
 // id → { gen, autoShareStatus, autoShareError, autoStartError }
 const states = new Map();
-// id → the promise of the latest tracked transition (resolves once it has
-// finished and been removed from this map)
+// id → the latest tracked transition: { finished, started }. `finished` resolves
+// once it is over and removed from this map, `started` once the start itself is
+// over, its auto-share perhaps still running.
 const transitions = new Map();
 // A process-wide counter, not per id: forget() drops an id's entry, and a
 // per-id count restarting from zero would let a stopped start's run pass the
@@ -82,9 +83,13 @@ export async function run({ id, gen, settled, isCurrent, readConfig, share }) {
   }
 }
 
-// Follow `promise` as `id`'s transition until it settles (either way).
-export function track(id, promise) {
-  const t = promise.then(() => {}, () => {}).then(() => {
+const settledEitherWay = (promise) => promise.then(() => {}, () => {});
+
+// Follow `promise` as `id`'s transition until it settles (either way). `started`
+// settles when the start itself is over, for a transition that goes on after it.
+export function track(id, promise, started = promise) {
+  const t = { started: settledEitherWay(started) };
+  t.finished = settledEitherWay(promise).then(() => {
     if (transitions.get(id) === t) transitions.delete(id);
   });
   transitions.set(id, t);
@@ -93,8 +98,9 @@ export function track(id, promise) {
 const CAP = Symbol('cap');
 
 // Resolve once `id` has no tracked transition left — a transition tracked
-// while waiting (a restart) is waited for too — or at `capMs`.
-export async function awaitSettled(id, { capMs = SETTLE_WAIT_MS } = {}) {
+// while waiting (a restart) is waited for too — or at `capMs`. With `until:
+// 'started'`, resolve as soon as the latest transition's start is over.
+export async function awaitSettled(id, { capMs = SETTLE_WAIT_MS, until } = {}) {
   let timer;
   const cap = new Promise((resolve) => {
     timer = setTimeout(resolve, capMs, CAP);
@@ -102,7 +108,8 @@ export async function awaitSettled(id, { capMs = SETTLE_WAIT_MS } = {}) {
   });
   try {
     for (let t = transitions.get(id); t; t = transitions.get(id)) {
-      if ((await Promise.race([t, cap])) === CAP) return { id, settled: false };
+      if ((await Promise.race([until === 'started' ? t.started : t.finished, cap])) === CAP) return { id, settled: false };
+      if (until === 'started' && transitions.get(id) === t) break;
     }
     return { id, settled: true };
   } finally {

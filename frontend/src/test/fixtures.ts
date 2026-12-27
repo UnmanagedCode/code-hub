@@ -9,6 +9,7 @@ export const app = (over: Partial<App> = {}): App => ({
   isWorktree: false,
   branch: null,
   status: 'stopped',
+  startingForMs: over.status === 'starting' ? 0 : null,
   currentSha: null,
   lastCommitAt: null,
   outOfDate: false,

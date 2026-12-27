@@ -599,15 +599,18 @@ test('calls in the gap: Start, Restart and Share are refused, and settled waits 
   assert.equal(listed.status, 'starting');
   assert.equal(listed.port, undefined);
   assert.equal(listed.urls, undefined);
+  assert.ok(Number.isInteger(listed.startingForMs) && listed.startingForMs >= 0, String(listed.startingForMs));
 
   const order = [];
-  const waited = settled(base).then(() => order.push(runner.runtime('app')?.status));
+  const ready = () => order.push(runner.runtime('app')?.status);
+  const waited = Promise.all([settled(base).then(ready), j(base, 'GET', '/api/apps/app/settled?until=started').then(ready)]);
   await getApp(base); // a round trip later the wait is still open
   assert.deepEqual(order, []);
   gap.release();
   assert.equal((await restarting).status, 200);
   await waited;
-  assert.deepEqual(order, ['ready']);
+  assert.deepEqual(order, ['ready', 'ready']);
+  assert.equal((await getApp(base)).startingForMs, null);
 });
 
 // Invariant: of two simultaneous starts exactly one runs.

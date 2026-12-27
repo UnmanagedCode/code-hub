@@ -81,6 +81,8 @@ export interface App {
   isWorktree: boolean;
   branch: string | null;
   status: AppStatus;
+  /** While `starting`: ms since the start or restart was asked for, as of the listing. Else null. */
+  startingForMs: number | null;
   port?: number;
   urls?: string[];
   startedSha?: string;

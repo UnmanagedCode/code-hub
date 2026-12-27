@@ -27,7 +27,7 @@ export function buildRoutes() {
   r.get('/apps/:id/settings', wrap((req) => appManager.getAppSettings(req.params.id)));
   r.put('/apps/:id/settings', wrap((req) => appManager.setAppSettings(req.params.id, req.body)));
   r.delete('/apps/:id/settings', wrap((req) => appManager.clearAppSettings(req.params.id)));
-  r.get('/apps/:id/settled', wrap((req) => appManager.awaitSettled(req.params.id)));
+  r.get('/apps/:id/settled', wrap((req) => appManager.awaitSettled(req.params.id, { until: req.query.until })));
   r.delete('/apps/:id/share', wrap((req) => appManager.unshare(req.params.id)));
   r.put('/apps/:id/pin', wrap((req) => appManager.pinApp(req.params.id)));
   r.delete('/apps/:id/pin', wrap((req) => appManager.unpinApp(req.params.id)));

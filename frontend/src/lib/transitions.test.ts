@@ -1,33 +1,42 @@
 import { expect, test } from 'vitest';
-import { isTransitional, planSettleWaits } from './transitions';
+import { appsToFollow, nextPause } from './transitions';
 import { app } from '@/test/fixtures';
 
-test('isTransitional: starting, or an auto-share pending', () => {
-  expect(isTransitional(app({ status: 'starting' }))).toBe(true);
-  expect(isTransitional(app({ status: 'running', autoShareStatus: 'pending' }))).toBe(true);
-  expect(isTransitional(app({ status: 'running', autoShareStatus: 'failed' }))).toBe(false);
-  expect(isTransitional(app({ status: 'crashed' }))).toBe(false);
-  expect(isTransitional(app({ status: 'unconfirmed' }))).toBe(false);
+const waits = (...args: Parameters<typeof appsToFollow>) => Object.fromEntries([...appsToFollow(...args)].map(([id, f]) => [id, f.wait]));
+
+// Invariant: a start is followed by the wait that ends with it, a lone auto-share by the whole transition's; an app
+// that has settled is not followed.
+test('appsToFollow: starting and sharing apps, each with its own wait', () => {
+  expect(waits([
+    app({ id: 'start', status: 'starting' }),
+    app({ id: 'both', status: 'starting', autoShareStatus: 'pending' }),
+    app({ id: 'share', status: 'running', autoShareStatus: 'pending' }),
+    ...(['stopped', 'ready', 'running', 'unconfirmed', 'crashed'] as const).map((status) => app({ id: status, status })),
+    app({ id: 'failed', status: 'running', autoShareStatus: 'failed' }),
+  ], false, null)).toStrictEqual({ start: 'settled?until=started', both: 'settled?until=started', share: 'settled' });
 });
 
-// Invariant: a transition episode opens exactly one wait, however many listings show it; once it settles the id
-// leaves the waited set, so its next episode opens a wait again.
-test('planSettleWaits: one wait per episode, re-armed once the app settles', () => {
-  const starting = app({ id: 'a', status: 'starting' });
-  const pending = app({ id: 'b', status: 'running', autoShareStatus: 'pending' });
-  const idle = app({ id: 'c', status: 'running' });
-  const first = planSettleWaits([starting, pending, idle], new Set());
-  expect(first.open).toStrictEqual(['a', 'b']);
-  expect([...first.waited].sort()).toStrictEqual(['a', 'b']);
+// Invariant: only the watched app is also followed while unconfirmed or while the hub is unreachable, by reloading.
+test('appsToFollow: the watched app while unconfirmed or unreachable', () => {
+  const slow = [app({ id: 'a', status: 'unconfirmed' }), app({ id: 'b', status: 'unconfirmed' })];
+  expect(waits(slow, false, 'a')).toStrictEqual({ a: null });
+  expect(waits(null, true, null)).toStrictEqual({});
+  expect(waits(null, true, 'a')).toStrictEqual({ a: null });
+  expect(waits(null, false, 'a')).toStrictEqual({});
+  expect(waits([app({ id: 'a' })], true, 'a')).toStrictEqual({ a: null });
+  expect(waits([app({ id: 'a', status: 'starting' })], true, 'a')).toStrictEqual({ a: 'settled?until=started' });
+  expect(waits([app({ id: 'a' })], false, 'a')).toStrictEqual({});
+});
 
-  const again = planSettleWaits([starting, pending, idle], first.waited);
-  expect(again.open).toStrictEqual([]);
-  expect([...again.waited].sort()).toStrictEqual(['a', 'b']);
+// Invariant: the phase differs between an app's start and the auto-share that goes on after it.
+test('appsToFollow: the phase changes when the app moves on', () => {
+  const phase = (over: Parameters<typeof app>[0]) => appsToFollow([app({ id: 'a', autoShareStatus: 'pending', ...over })], false, null).get('a')!.phase;
+  expect(phase({ status: 'starting' })).not.toBe(phase({ status: 'ready' }));
+});
 
-  const settled = planSettleWaits([app({ id: 'a', status: 'running' }), pending, idle], again.waited);
-  expect(settled.open).toStrictEqual([]);
-  expect([...settled.waited]).toStrictEqual(['b']);
-
-  const next = planSettleWaits([starting], settled.waited);
-  expect(next.open).toStrictEqual(['a']);
+// Invariant: pauses grow, and stop growing.
+test('nextPause doubles up to a bound', () => {
+  expect(nextPause(1000)).toBe(2000);
+  const far = nextPause(1e9);
+  expect(nextPause(far)).toBe(far);
 });

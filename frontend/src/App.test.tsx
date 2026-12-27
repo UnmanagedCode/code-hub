@@ -466,7 +466,7 @@ describe('Stop', () => {
     const { routes, calls } = stubFetch({
       'GET api/apps': listing([stopped]),
       'POST api/apps/web/start': { id: 'web' },
-      'GET api/apps/web/settled': async () => { await gate; return json({ id: 'web', settled: true }); },
+      'GET api/apps/web/settled?until=started': async () => { await gate; return json({ id: 'web', settled: true }); },
     });
     render(<App />);
     const card = await screen.findByRole('article', { name: 'web' });
@@ -855,26 +855,42 @@ describe('list details', () => {
 describe('transitions and automation', () => {
   // Invariant: a Start's transition reaches the page with no poll: the starting listing opens one settle wait,
   // and the listing loaded after it shows the app running.
-  it('Start: starting → one GET settled → the next listing shows running', async () => {
+  it('Start: starting → one wait on the start → the next listing shows running', async () => {
     const user = userEvent.setup();
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     const { routes, calls } = stubFetch({
       'GET api/apps': listing([app({ id: 'web' })]),
       'POST api/apps/web/start': { id: 'web' },
-      'GET api/apps/web/settled': async () => { await gate; return json({ id: 'web', settled: true }); },
+      'GET api/apps/web/settled?until=started': async () => { await gate; return json({ id: 'web', settled: true }); },
     });
     render(<App />);
     const card = await screen.findByRole('article', { name: 'web' });
     routes['GET api/apps'] = listing([app({ id: 'web', status: 'starting' })]);
     await user.click(within(card).getByRole('button', { name: 'Start' }));
     await within(card).findByText('starting');
-    const settles = () => calls.filter((c) => c.url === 'api/apps/web/settled').length;
+    const settles = () => calls.filter((c) => c.url === 'api/apps/web/settled?until=started').length;
     await waitFor(() => expect(settles()).toBe(1));
     routes['GET api/apps'] = listing([running()]);
     release();
     expect(await within(card).findByText('running')).toBeTruthy();
     expect(settles()).toBe(1);
+  });
+
+  // Invariant: the card reads running as soon as the app is up, while its auto-share is still coming up.
+  it('Start with an auto-share: the card is up on readiness, the share still pending', async () => {
+    const start = held({ id: 'web', settled: true });
+    const { routes } = stubFetch({
+      'GET api/apps': listing([app({ id: 'web', status: 'starting', autoShareStatus: 'pending' })]),
+      'GET api/apps/web/settled?until=started': start.reply,
+      'GET api/apps/web/settled': () => new Promise(() => {}),
+    });
+    render(<App />);
+    const card = await screen.findByRole('article', { name: 'web' });
+    routes['GET api/apps'] = listing([running({ autoShareStatus: 'pending' })]);
+    start.release();
+    expect(await within(card).findByRole('link', { name: 'Open' })).toBeTruthy();
+    expect(within(card).getByText('Sharing automatically…')).toBeTruthy();
   });
 
   // Invariant: the card shows an auto-share in flight as a status, and its failure as an alert with the reason.

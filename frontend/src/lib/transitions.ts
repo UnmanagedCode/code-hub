@@ -1,25 +1,34 @@
-// Which apps the listing shows mid-transition, and which settle waits to open
-// for them. Pure: useApps does the I/O.
+// Which apps the page follows until they settle, and what it waits on for each.
+// Pure: useApps does the I/O.
 
 import type { App } from './types';
 
-/** A start still settling: readiness not yet decided, or its auto-share still running. */
-export function isTransitional(app: Pick<App, 'status' | 'autoShareStatus'>): boolean {
-  return app.status === 'starting' || app.autoShareStatus === 'pending';
+type Phase = Pick<App, 'id' | 'status' | 'autoShareStatus'>;
+
+/** One followed app: the server wait to open (null: none, only reload), and a key that changes when the app moves on. */
+export interface Followed {
+  wait: 'settled?until=started' | 'settled' | null;
+  phase: string;
 }
 
 /**
- * The settle waits to open for a fresh listing: one per transitional app not already waited on. `waited` comes
- * back holding the ids still transitional (an episode is waited on once, however many listings show it) plus
- * those just opened; an id that settled leaves it, so its next transition opens a wait again.
+ * The apps to follow for a listing: one mid-start (its wait ends with the start, not with the auto-share after it) or
+ * with an auto-share running. `watched` is the app of a page about that app alone: it is also followed while its
+ * readiness is unconfirmed, and while code-hub can't be reached (`failed`: the latest load did).
  */
-export function planSettleWaits(apps: Pick<App, 'id' | 'status' | 'autoShareStatus'>[], waited: ReadonlySet<string>): { open: string[]; waited: Set<string> } {
-  const open: string[] = [];
-  const next = new Set<string>();
-  for (const app of apps) {
-    if (!isTransitional(app)) continue;
-    next.add(app.id);
-    if (!waited.has(app.id)) open.push(app.id);
+export function appsToFollow(apps: Phase[] | null, failed: boolean, watched: string | null): Map<string, Followed> {
+  const follow = new Map<string, Followed>();
+  for (const { id, status, autoShareStatus } of apps ?? []) {
+    if (status === 'starting') follow.set(id, { wait: 'settled?until=started', phase: status });
+    else if (autoShareStatus === 'pending') follow.set(id, { wait: 'settled', phase: `${status}, sharing` });
+    else if (id === watched && status === 'unconfirmed') follow.set(id, { wait: null, phase: status });
   }
-  return { open, waited: next };
+  if (watched !== null && failed && !follow.has(watched)) follow.set(watched, { wait: null, phase: 'unreachable' });
+  return follow;
 }
+
+export const FIRST_PAUSE_MS = 1000;
+const MAX_PAUSE_MS = 10_000;
+
+/** The pause after one of `ms`, when following an app got no further. */
+export const nextPause = (ms: number): number => Math.min(ms * 2, MAX_PAUSE_MS);
