@@ -1,10 +1,10 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { EXPANDED_CARDS_KEY } from '@/lib/cardExpansion';
 import type { App as AppT, Tunnel } from '@/lib/types';
-import { app, json, listing, stubFetch } from '@/test/fixtures';
+import { app, fakeGrid, json, listing, stubFetch } from '@/test/fixtures';
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); Reflect.deleteProperty(document, 'visibilityState'); });
 
@@ -832,61 +832,6 @@ describe('pinned cards', () => {
     expect(writes(calls).map((c) => `${c.method} ${c.url}`)).toStrictEqual(['PUT api/apps/c/pin', 'DELETE api/apps/c/pin']);
   });
 
-  // Invariant: a move names the neighbouring pinned card, and the cards reorder with the new listing.
-  it('Move down posts { after: next pin } and the cards reorder', async () => {
-    const { user, routes, calls } = await mount({ 'GET api/apps': pinned('a', 'gone', 'b'), 'POST api/apps/a/pin/move': { pins: [] } });
-    routes['GET api/apps'] = pinned('gone', 'b', 'a');
-    await user.click(button('a', 'Move a down'));
-    await waitFor(() => expect(names()).toStrictEqual(['b', 'a', 'c']));
-    expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/a/pin/move', body: { after: 'b' } }]);
-  });
-
-  // Invariant: a keyboard move leaves focus on the button that made it.
-  it('a move by keyboard keeps focus on the same button', async () => {
-    const { user, routes } = await mount({ 'GET api/apps': pinned('a', 'b', 'c'), 'POST api/apps/c/pin/move': { pins: [] } });
-    routes['GET api/apps'] = pinned('a', 'c', 'b');
-    const up = button('c', 'Move c up');
-    up.focus();
-    await user.keyboard('{Enter}');
-    await waitFor(() => expect(names()).toStrictEqual(['a', 'c', 'b']));
-    expect(button('c', 'Move c up')).toBe(up);
-    expect(document.activeElement).toBe(up);
-  });
-
-  // Invariant: a pin button with nothing to do, or on a busy card, is aria-disabled (never disabled) and sends
-  // nothing.
-  it('Move up on the first pin, and any pin button while busy, send nothing', async () => {
-    const post = held({ pins: [] });
-    const { user, calls } = await mount({ 'GET api/apps': pinned('a', 'b'), 'POST api/apps/a/pin/move': post.reply });
-    const off = (name: string) => {
-      const b = button('a', name) as HTMLButtonElement;
-      expect(b.getAttribute('aria-disabled'), name).toBe('true');
-      expect(b.disabled, name).toBe(false);
-      return b;
-    };
-    await user.click(off('Move a up'));
-    expect(writes(calls)).toStrictEqual([]);
-    await user.click(button('a', 'Move a down'));
-    for (const name of ['Move a up', 'Move a down', 'Pin a']) await user.click(off(name));
-    expect(writes(calls)).toHaveLength(1);
-    post.release();
-    await waitFor(() => expect(button('a', 'Pin a').getAttribute('aria-disabled')).toBe('false'));
-  });
-
-  // Invariant: a refused move shows inline on its card, and the list reloads.
-  it('a 409 move shows the error on the card and reloads', async () => {
-    const { user, routes } = await mount({
-      'GET api/apps': pinned('a', 'b'),
-      'POST api/apps/a/pin/move': () => json({ error: "'b' is not pinned" }, 409),
-    });
-    routes['GET api/apps'] = pinned('a');
-    await user.click(button('a', 'Move a down'));
-    const card = screen.getByRole('article', { name: 'a' });
-    expect((await within(card).findByRole('alert')).textContent).toContain("'b' is not pinned");
-    await waitFor(() => expect(button('b', 'Pin b').getAttribute('aria-pressed')).toBe('false'));
-    expect(within(screen.getByRole('article', { name: 'b' })).queryByRole('button', { name: 'Move b up' })).toBeNull();
-  });
-
   // Invariant: while another action of the card runs, its Pin button is aria-disabled and sends nothing.
   it('Pin is off while a Restart is in flight', async () => {
     const post = held({ id: 'web', status: 'starting' });
@@ -899,39 +844,270 @@ describe('pinned cards', () => {
     await waitFor(() => expect(button('web', 'Pin web').getAttribute('aria-disabled')).toBe('false'));
   });
 
-  // Invariant: after each move made here the pressed arrow is brought into view, as little as needed, once the cards
-  // have reordered; a refused move and a refresh that reorders them scroll nothing.
-  it('scrolls to the pressed arrow after every move, not on a refused move or a refresh', async () => {
-    const scrolls: { target: Element; options: unknown; order: (string | null)[] }[] = [];
-    const spy = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement, options) {
-      scrolls.push({ target: this, options, order: names() });
-    });
-    const { user, routes } = await mount({
-      'GET api/apps': pinned('a', 'b', 'c'),
-      'POST api/apps/a/pin/move': { pins: [] },
-      'POST api/apps/c/pin/move': () => json({ error: 'refused' }, 409),
-    });
-    await user.click(button('c', 'Move c up'));
-    await within(screen.getByRole('article', { name: 'c' })).findByRole('alert');
-    await waitFor(() => expect(button('c', 'Pin c').getAttribute('aria-disabled')).toBe('false'));
-    expect(scrolls).toStrictEqual([]);
+  // --- moving a card by its grip ---
+  // One column of cards 100 px tall with 10 px between, unless a test says otherwise: place n is at y = 110 n.
+  const MOVE = 'POST api/apps/a/pin/move';
+  const grip = (id: string) => document.querySelector<HTMLButtonElement>(`[data-pin-grip="${id}"]`)!;
+  const status = () => screen.getAllByRole('status', { hidden: true }).map((el) => el.textContent).join('');
+  const at = (x: number, y: number) => ({ pointerId: 1, isPrimary: true, button: 0, clientX: x, clientY: y });
+  const press = (id: string) => {
+    const { x, y } = grip(id).closest('[data-card]')!.getBoundingClientRect();
+    fireEvent.pointerDown(grip(id), at(x, y));
+  };
+  const dragTo = (id: string, y: number, x = 0) => fireEvent.pointerMove(grip(id), at(x, y));
+  const release = (id: string, y: number, x = 0) => fireEvent.pointerUp(grip(id), at(x, y));
+  const shows = (...order: string[]) => waitFor(() => expect(names()).toStrictEqual(order));
+  /** Lets the drag's frame loop run, for asserting that nothing changes. */
+  const frames = () => act(async () => { for (let i = 0; i < 3; i++) await new Promise((r) => requestAnimationFrame(r)); });
+  const glides = () => {
+    const spy = vi.spyOn(Element.prototype, 'animate');
+    // The float is the one animation with no name.
+    return () => spy.mock.calls.filter(([, options]) => typeof options === 'object' && options.id).length;
+  };
+  const reveals = () => {
+    const seen: { target: Element; order: (string | null)[] }[] = [];
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) { seen.push({ target: this, order: names() }); });
+    return seen;
+  };
+  afterEach(() => { vi.restoreAllMocks(); });
 
-    const down = button('a', 'Move a down');
-    const orders = [['b', 'a', 'c'], ['b', 'c', 'a']];
-    for (const [i, order] of orders.entries()) {
-      routes['GET api/apps'] = pinned(...order);
-      await user.click(down);
-      await waitFor(() => expect(scrolls).toHaveLength(i + 1));
-      expect(scrolls[i].target).toBe(down);
-      expect(scrolls[i].options).toStrictEqual({ block: 'nearest' });
-      expect(scrolls[i].order).toStrictEqual(order);
+  // Invariant: the cards make room while the card is held, with nothing sent; the release sends one request, naming the
+  // last card passed and not a pin with no card.
+  it('a drag past two cards reorders them at once and sends one move on release', async () => {
+    fakeGrid({ columns: 1 });
+    const { routes, calls } = await mount({ 'GET api/apps': pinned('a', 'gone', 'b', 'c'), [MOVE]: { pins: [] } });
+    press('a');
+    dragTo('a', 110);
+    await shows('b', 'a', 'c');
+    dragTo('a', 220);
+    await shows('b', 'c', 'a');
+    expect(writes(calls)).toStrictEqual([]);
+    routes['GET api/apps'] = pinned('gone', 'b', 'c', 'a');
+    release('a', 220);
+    await waitFor(() => expect(status()).toBe(''));
+    expect(names()).toStrictEqual(['b', 'c', 'a']);
+    expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/a/pin/move', body: { after: 'c' } }]);
+  });
+
+  // Invariant: from the release until the save's own listing is in, the dropped order shows, also when a listing with
+  // the old order arrives in between.
+  it('a refresh during the save does not bring the old order back', async () => {
+    fakeGrid({ columns: 1 });
+    const post = held({ pins: [] });
+    const { routes, calls } = await mount({ 'GET api/apps': pinned('a', 'b', 'c'), [MOVE]: post.reply });
+    const seen = new Set<string>();
+    press('a');
+    release('a', 220);
+    await shows('b', 'c', 'a');
+    const watch = new MutationObserver(() => seen.add(names().join()));
+    watch.observe(document.body, { childList: true, subtree: true, attributes: true });
+    const before = gets(calls);
+    await tabReturn();
+    await waitFor(() => expect(gets(calls)).toBe(before + 1));
+    await frames();
+    expect(names()).toStrictEqual(['b', 'c', 'a']);
+    routes['GET api/apps'] = pinned('b', 'c', 'a');
+    post.release();
+    await waitFor(() => expect(status()).toBe(''));
+    watch.disconnect();
+    expect([...seen]).toStrictEqual(['b,c,a']);
+  });
+
+  // Invariant: a refused move brings the stored order back, shows its error on the card, and scrolls to that card.
+  it('a 409 move restores the order, shows the error on the card and reveals it', async () => {
+    fakeGrid({ columns: 1 });
+    const seen = reveals();
+    await mount({ 'GET api/apps': pinned('a', 'b', 'c'), [MOVE]: () => json({ error: "'c' is not pinned" }, 409) });
+    press('a');
+    release('a', 220);
+    const card = screen.getByRole('article', { name: 'a' });
+    expect((await within(card).findByRole('alert')).textContent).toContain("'c' is not pinned");
+    await shows('a', 'b', 'c');
+    await waitFor(() => expect(seen.map((r) => r.target)).toContain(card));
+    expect(seen[0].order).toStrictEqual(['a', 'b', 'c']);
+  });
+
+  // Invariant: Escape, a lost capture and a release where the card came from each leave the stored order and send
+  // nothing.
+  it.each([
+    ['Escape', () => { fireEvent.keyDown(window, { key: 'Escape' }); }],
+    ['a lost capture', () => { fireEvent.lostPointerCapture(grip('a'), { pointerId: 1 }); }],
+    ['a release at the start', () => { release('a', 0); }],
+  ])('%s ends a drag with nothing sent', async (_, end) => {
+    fakeGrid({ columns: 1 });
+    const { calls } = await mount({ 'GET api/apps': pinned('a', 'b', 'c') });
+    press('a');
+    dragTo('a', 220);
+    await shows('b', 'c', 'a');
+    end();
+    await shows('a', 'b', 'c');
+    release('a', 220);
+    await frames();
+    expect(names()).toStrictEqual(['a', 'b', 'c']);
+    expect(writes(calls)).toStrictEqual([]);
+  });
+
+  // Invariant: a listing that reorders the other cards leaves the held card at its place, and the drop is a move in the
+  // new order.
+  it('a refresh that reorders the others keeps the held card in place', async () => {
+    fakeGrid({ columns: 1 });
+    const { routes, calls } = await mount({ 'GET api/apps': pinned('a', 'b', 'c'), [MOVE]: { pins: [] } });
+    press('a');
+    dragTo('a', 110);
+    await shows('b', 'a', 'c');
+    routes['GET api/apps'] = pinned('a', 'c', 'b');
+    await tabReturn();
+    await shows('c', 'a', 'b');
+    release('a', 110);
+    await waitFor(() => expect(writes(calls).map((c) => c.body)).toStrictEqual([{ after: 'c' }]));
+  });
+
+  // Invariant: when the held card is unpinned elsewhere the move is over, and the release sends nothing.
+  it('unpinning the held card elsewhere ends the move', async () => {
+    fakeGrid({ columns: 1 });
+    const { routes, calls } = await mount({ 'GET api/apps': pinned('a', 'b', 'c') });
+    press('a');
+    dragTo('a', 110);
+    await shows('b', 'a', 'c');
+    routes['GET api/apps'] = pinned('b', 'c');
+    await tabReturn();
+    await shows('b', 'c', 'a');
+    expect(status()).toBe('');
+    fireEvent.pointerUp(document.querySelector('[data-card="a"]')!, at(0, 110));
+    await frames();
+    expect(writes(calls)).toStrictEqual([]);
+  });
+
+  // Invariant: by keyboard, any number of steps make one request on the drop. Every step keeps the focus on the grip,
+  // scrolls to it in its new place, and says the place.
+  it.each([
+    { columns: 1, keys: ['{ArrowDown}', '{ArrowDown}', '{ArrowUp}'], orders: ['b,a,c', 'b,c,a', 'b,a,c'], body: { after: 'b' } },
+    { columns: 2, keys: ['{ArrowDown}', '{ArrowLeft}'], orders: ['b,c,a', 'b,a,c'], body: { after: 'b' } },
+  ])('keyboard: pick up, move, drop in $columns column(s)', async ({ columns, keys, orders, body }) => {
+    fakeGrid({ columns });
+    const seen = reveals();
+    const { user, calls } = await mount({ 'GET api/apps': pinned('a', 'b', 'c'), [MOVE]: { pins: [] } });
+    const handle = grip('a');
+    handle.focus();
+    await user.keyboard(' ');
+    expect(handle.getAttribute('aria-pressed')).toBe('true');
+    for (const [i, key] of keys.entries()) {
+      await user.keyboard(key);
+      const order = orders[i].split(',');
+      expect(names()).toStrictEqual(order);
+      expect(document.activeElement).toBe(handle);
+      expect(grip('a')).toBe(handle);
+      expect(seen.at(-1)).toStrictEqual({ target: handle, order });
+      expect(status()).toBe(`a: place ${order.indexOf('a') + 1} of 3`);
     }
+    expect(writes(calls)).toStrictEqual([]);
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/a/pin/move', body }]));
+    await waitFor(() => expect(status()).toBe(''));
+    expect(document.activeElement).toBe(handle);
+  });
 
+  // Invariant: Escape and moving the focus away each cancel a keyboard move, with nothing sent.
+  it.each(['{Escape}', '{Tab}'])('keyboard: %s cancels', async (key) => {
+    fakeGrid({ columns: 1 });
+    const { user, calls } = await mount({ 'GET api/apps': pinned('a', 'b', 'c') });
+    grip('a').focus();
+    await user.keyboard(' {ArrowDown}');
+    expect(names()).toStrictEqual(['b', 'a', 'c']);
+    await user.keyboard(key);
+    expect(names()).toStrictEqual(['a', 'b', 'c']);
+    expect(grip('a').getAttribute('aria-pressed')).toBe('false');
+    expect(writes(calls)).toStrictEqual([]);
+  });
+
+  // Invariant: a held Enter picks the card up once; its repeats do not drop it again.
+  it('keyboard: a repeating Enter is ignored', async () => {
+    await mount({ 'GET api/apps': pinned('a', 'b') });
+    expect(fireEvent.keyDown(grip('a'), { key: 'Enter' })).toBe(true);
+    expect(fireEvent.keyDown(grip('a'), { key: 'Enter', repeat: true })).toBe(false);
+  });
+
+  // Invariant: a grip that can do nothing now (its card is busy, a drop is saving, or it is the only pin) is
+  // aria-disabled, never disabled, and neither a drag nor a key starts a move with it.
+  it.each([
+    ['its card is busy', ['a', 'b'], 'a', async () => { fireEvent.click(button('a', 'Restart')); }],
+    ['a drop is saving', ['a', 'b', 'c'], 'c', async () => { press('b'); release('b', 0); }],
+    ['it is the only pin', ['a'], 'a', async () => {}],
+  ] as const)('the grip is off while %s', async (_, pins, id, arrange) => {
+    fakeGrid({ columns: 1 });
+    const restart = held({ id: 'a', status: 'starting' });
+    const move = held({ pins: [] });
+    const { calls } = await mount({
+      'GET api/apps': listing([running({ id: 'a' }), app({ id: 'b' }), app({ id: 'c' })], { pins: [...pins] }),
+      'POST api/apps/a/restart': restart.reply,
+      'POST api/apps/b/pin/move': move.reply,
+    });
+    await arrange();
+    const sent = writes(calls).length;
+    const order = names();
+    expect(grip(id).getAttribute('aria-disabled')).toBe('true');
+    expect(grip(id).disabled).toBe(false);
+    press(id);
+    dragTo(id, 110);
+    await frames();
+    fireEvent.click(grip(id), { detail: 0 });
+    expect(grip(id).getAttribute('aria-pressed')).toBe('false');
+    expect(names()).toStrictEqual(order);
+    expect(writes(calls)).toHaveLength(sent);
+    restart.release();
+    move.release();
+    await waitFor(() => expect(button('b', 'Pin b').getAttribute('aria-disabled')).toBe('false'));
+  });
+
+  // Invariant: a drag moves the cards without remounting them: an open Edit form and an open Settings dialog keep the
+  // same input with the typed value.
+  it.each([
+    ['Edit form', 'Edit', () => within(document.querySelector<HTMLElement>('[data-card="web"]')!).getByLabelText('user')],
+    ['Settings draft', 'Settings', () => within(screen.getByRole('form', { name: 'App settings' })).getByLabelText('user')],
+  ])('an open %s survives a drag', async (_, open, input) => {
+    fakeGrid({ columns: 1 });
+    seedExpanded('web');
+    const cards = [app({ id: 'api' }), running({ tunnel: TUNNEL })];
+    const { user, routes, calls } = await mount({ 'GET api/apps': listing(cards, { pins: ['web', 'api'] }), 'POST api/apps/web/pin/move': { pins: [] } });
+    await user.click(button('web', open));
+    const field = input() as HTMLInputElement;
+    await user.clear(field);
+    await user.type(field, 'alice');
+    press('web');
+    dragTo('web', 110);
+    await shows('api', 'web');
+    routes['GET api/apps'] = listing(cards, { pins: ['api', 'web'] });
+    release('web', 110);
+    await waitFor(() => expect(writes(calls)).toHaveLength(1));
+    await waitFor(() => expect(status()).toBe(''));
+    expect(input()).toBe(field);
+    expect(field.value).toBe('alice');
+  });
+
+  // Invariant: the cards that make room glide, unless the user asks for reduced motion.
+  it.each([false, true])('cards glide unless motion is reduced (%s)', async (reduced) => {
+    fakeGrid({ columns: 1 });
+    const count = glides();
+    const real = window.matchMedia.bind(window);
+    vi.spyOn(window, 'matchMedia').mockImplementation((q) => (q.includes('reduced-motion') ? { ...real(q), matches: reduced } : real(q)));
+    await mount({ 'GET api/apps': pinned('a', 'b', 'c') });
+    press('a');
+    dragTo('a', 110);
+    await shows('b', 'a', 'c');
+    expect(count() > 0).toBe(!reduced);
+  });
+
+  // Invariant: only a move made here glides or scrolls; a listing that reorders the cards does neither.
+  it('a refresh that reorders the cards neither glides nor scrolls', async () => {
+    fakeGrid({ columns: 1 });
+    const count = glides();
+    const seen = reveals();
+    const { routes } = await mount({ 'GET api/apps': pinned('a', 'b', 'c') });
     routes['GET api/apps'] = pinned('c', 'a', 'b');
     await tabReturn();
-    await waitFor(() => expect(names()).toStrictEqual(['c', 'a', 'b']));
-    expect(scrolls).toHaveLength(orders.length);
-    spy.mockRestore();
+    await shows('c', 'a', 'b');
+    expect(count()).toBe(0);
+    expect(seen).toStrictEqual([]);
   });
 
   // Invariant: pinning a card leaves its open Edit form in place: the same input, with the typed value.
