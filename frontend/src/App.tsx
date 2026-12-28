@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { Announcer } from '@/components/Announcer';
 import { AppList } from '@/components/AppList';
 import { AppPage } from '@/components/AppPage';
@@ -7,6 +8,7 @@ import { ReorderPins } from '@/components/ReorderPins';
 import { HubProvider, useHub } from '@/hub';
 import { useAppList } from '@/lib/useAppList';
 import { useClosedSections } from '@/lib/useClosedSections';
+import { useDialogHold } from '@/lib/useDialogHold';
 import { usePlace, type Places } from '@/lib/usePlace';
 
 const replacePage = (url: string) => location.replace(url);
@@ -30,11 +32,13 @@ function Shown({ places: { place, openApp, openReorder, toList }, goTo }: { plac
 /** `goTo` leaves the page for an app, keeping it out of the tab's history. */
 export function App({ goTo = replacePage }: { goTo?: (url: string) => void }) {
   const places = usePlace();
+  const page = useRef<HTMLElement>(null);
+  useDialogHold(page);
   const { place } = places;
   const link = place.kind === 'link' ? place.link.app : null;
   return (
     <HubProvider watched={link}>
-      <main className="mx-auto min-h-full max-w-[var(--cc-session-width,42rem)] p-3 [overflow-anchor:none] sm:p-4">
+      <main ref={page} className="mx-auto min-h-full max-w-[var(--cc-session-width,42rem)] p-3 [overflow-anchor:none] sm:p-4">
         {/* A session width of `none` would pull a row's name and button apart. */}
         <div className="mx-auto max-w-[45rem]">
           <Shown places={places} goTo={goTo} />

@@ -321,6 +321,7 @@ describe('Stop', () => {
     expect(writes(calls)).toStrictEqual([]);
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    passHold();
     expect(writes(calls)).toStrictEqual([]);
 
     await user.click(within(page).getByRole('button', { name: 'Stop' }));

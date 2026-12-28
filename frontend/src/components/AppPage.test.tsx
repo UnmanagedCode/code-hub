@@ -6,7 +6,7 @@ import { App } from '@/App';
 import { parseDirectLink } from '@/lib/directLink';
 import { PASSWORD_MASK, pausedNotice } from '@/lib/shareState';
 import type { App as AppT, HubEnvironment, RelayInfo, Tunnel } from '@/lib/types';
-import { app, isOff, json, link, listing, says, stubFetch } from '@/test/fixtures';
+import { app, isOff, json, link, listing, passHold, says, stubFetch } from '@/test/fixtures';
 
 const EVIL_HTML = '<img src=x onerror="alert(1)">';
 const EVIL_SCRIPT = '<script>alert(1)</script>';
@@ -661,6 +661,7 @@ describe('going back', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.getByRole('article', { name: 'web' })).toBeTruthy();
+    passHold();
     await user.click(screen.getByRole('button', { name: 'Edit' }));
     await user.type(screen.getByLabelText('user'), 'x{Escape}');
     expect(screen.getByRole('article', { name: 'web' })).toBeTruthy();
