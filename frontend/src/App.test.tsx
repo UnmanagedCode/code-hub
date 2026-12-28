@@ -33,17 +33,17 @@ describe('actions', () => {
       'POST api/apps/web/start': () => json({ error: 'port 3000 is busy' }, 409),
     });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
+    const page = await screen.findByRole('article', { name: 'web' });
     passHold();
-    await user.click(within(card).getByRole('button', { name: 'Start' }));
-    expect((await within(card).findByRole('alert')).textContent).toContain('port 3000 is busy');
+    await user.click(within(page).getByRole('button', { name: 'Start' }));
+    expect((await within(page).findByRole('alert')).textContent).toContain('port 3000 is busy');
     expect(alertSpy).not.toHaveBeenCalled();
     expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/web/start', body: undefined }]);
 
     routes['POST api/apps/web/start'] = { id: 'web', status: 'starting' };
     passHold();
-    await user.click(within(card).getByRole('button', { name: 'Start' }));
-    await waitFor(() => expect(within(card).queryByRole('alert')).toBeNull());
+    await user.click(within(page).getByRole('button', { name: 'Start' }));
+    await waitFor(() => expect(within(page).queryByRole('alert')).toBeNull());
   });
 
   // Invariant: the inline error can be dismissed.
@@ -51,11 +51,11 @@ describe('actions', () => {
     const user = userEvent.setup();
     stubFetch({ 'GET api/apps': listing([app({ id: 'web' })]), 'POST api/apps/web/start': () => json({ error: 'nope' }, 400) });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
+    const page = await screen.findByRole('article', { name: 'web' });
     passHold();
-    await user.click(within(card).getByRole('button', { name: 'Start' }));
-    await user.click(await within(card).findByRole('button', { name: 'Dismiss error' }));
-    expect(within(card).queryByRole('alert')).toBeNull();
+    await user.click(within(page).getByRole('button', { name: 'Start' }));
+    await user.click(await within(page).findByRole('button', { name: 'Dismiss error' }));
+    expect(within(page).queryByRole('alert')).toBeNull();
   });
 
   // Invariant: Share → LAN posts the mode for the id as one encoded path segment, then shows the share; an
@@ -70,14 +70,14 @@ describe('actions', () => {
       'POST api/apps/web%3Ak/share': shareResponse,
     });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web — feat' });
-    await user.click(within(card).getByRole('button', { name: 'Share' }));
-    const tailscale = within(card).getByRole('button', { name: 'tailscale' }) as HTMLButtonElement;
+    const page = await screen.findByRole('article', { name: 'web — feat' });
+    await user.click(within(page).getByRole('button', { name: 'Share' }));
+    const tailscale = within(page).getByRole('button', { name: 'tailscale' }) as HTMLButtonElement;
     expect(tailscale.disabled).toBe(true);
     expect(document.getElementById(tailscale.getAttribute('aria-describedby')!)?.textContent).toBe('tailscale not available');
-    await user.click(within(card).getByRole('button', { name: 'LAN' }));
-    expect(await within(card).findByText('https://192.0.2.1:5001')).toBeTruthy();
-    expect(within(card).getByRole('region', { name: 'Share' })).toBeTruthy();
+    await user.click(within(page).getByRole('button', { name: 'LAN' }));
+    expect(await within(page).findByText('https://192.0.2.1:5001')).toBeTruthy();
+    expect(within(page).getByRole('region', { name: 'Share' })).toBeTruthy();
     expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/web%3Ak/share', body: { mode: 'lan' } }]);
   });
 
@@ -91,19 +91,19 @@ describe('actions', () => {
       'POST api/apps/web/share': share,
     });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Share' }));
-    expect(within(card).queryByRole('group', { name: 'Funnel port' })).toBeNull();
-    await user.click(within(card).getByRole('button', { name: 'tailscale' }));
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Share' }));
+    expect(within(page).queryByRole('group', { name: 'Funnel port' })).toBeNull();
+    await user.click(within(page).getByRole('button', { name: 'tailscale' }));
     expect(writes(calls)).toStrictEqual([]);
-    const row = within(card).getByRole('group', { name: 'Funnel port' });
+    const row = within(page).getByRole('group', { name: 'Funnel port' });
     const held = within(row).getByRole('button', { name: ':443' }) as HTMLButtonElement;
     expect(held.disabled).toBe(true);
     expect(document.getElementById(held.getAttribute('aria-describedby')!)?.textContent).toContain('used by api');
     expect(isOff(within(row).getByRole('button', { name: ':10000' }))).toBe(false);
     await user.click(within(row).getByRole('button', { name: ':8443' }));
-    expect(await within(card).findByText('https://node.tailnet.ts.net:8443')).toBeTruthy();
-    expect(within(card).getByText(/port 8443/)).toBeTruthy();
+    expect(await within(page).findByText('https://node.tailnet.ts.net:8443')).toBeTruthy();
+    expect(within(page).getByText(/port 8443/)).toBeTruthy();
     expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/web/share', body: { mode: 'tailscale', funnelPort: 8443 } }]);
   });
 
@@ -112,9 +112,9 @@ describe('actions', () => {
     const user = userEvent.setup();
     stubFetch({ 'GET api/apps': listing([running()], { tailscaleAvailable: true, funnelPorts: [443, 8443, 10000].map((port) => ({ port, holder: 'api' })) }) });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Share' }));
-    const tailscale = within(card).getByRole('button', { name: 'tailscale' }) as HTMLButtonElement;
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Share' }));
+    const tailscale = within(page).getByRole('button', { name: 'tailscale' }) as HTMLButtonElement;
     expect(tailscale.disabled).toBe(true);
     expect(document.getElementById(tailscale.getAttribute('aria-describedby')!)?.textContent).toBe('all Funnel ports in use');
   });
@@ -125,11 +125,11 @@ describe('actions', () => {
     const error = "'other' already has a tailscale share on Funnel port 443 — unshare it, or share on another port";
     stubFetch({ 'GET api/apps': listing([running()], { tailscaleAvailable: true }), 'POST api/apps/web/share': () => json({ error }, 409) });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Share' }));
-    await user.click(within(card).getByRole('button', { name: 'tailscale' }));
-    await user.click(within(card).getByRole('button', { name: ':443' }));
-    expect((await within(card).findByRole('alert')).textContent).toBe(error);
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Share' }));
+    await user.click(within(page).getByRole('button', { name: 'tailscale' }));
+    await user.click(within(page).getByRole('button', { name: ':443' }));
+    expect((await within(page).findByRole('alert')).textContent).toBe(error);
   });
 
   // Invariant: a failed share shows its error in place of the panel.
@@ -137,10 +137,10 @@ describe('actions', () => {
     const user = userEvent.setup();
     stubFetch({ 'GET api/apps': listing([running()]), 'POST api/apps/web/share': () => json({ error: 'cloudflared exited' }, 502) });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Share' }));
-    await user.click(within(card).getByRole('button', { name: 'cloudflared' }));
-    expect((await within(card).findByRole('alert')).textContent).toBe('cloudflared exited');
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Share' }));
+    await user.click(within(page).getByRole('button', { name: 'cloudflared' }));
+    expect((await within(page).findByRole('alert')).textContent).toBe('cloudflared exited');
   });
 
   // Invariant: Stop posts and clears the app's share state, so no defunct share lingers.
@@ -148,17 +148,17 @@ describe('actions', () => {
     const user = userEvent.setup();
     const { routes } = stubFetch({ 'GET api/apps': listing([running()]), 'POST api/apps/web/share': TUNNEL });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Share' }));
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Share' }));
     routes['GET api/apps'] = listing([running({ tunnel: TUNNEL })]); // the listing after the share
-    await user.click(within(card).getByRole('button', { name: 'cloudflared' }));
-    await within(card).findByText('https://x.trycloudflare.com');
+    await user.click(within(page).getByRole('button', { name: 'cloudflared' }));
+    await within(page).findByText('https://x.trycloudflare.com');
     routes['POST api/apps/web/stop'] = { id: 'web', status: 'stopped' };
     routes['GET api/apps'] = listing([app({ id: 'web' })]);
-    await user.click(within(card).getByRole('button', { name: 'Stop' }));
+    await user.click(within(page).getByRole('button', { name: 'Stop' }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Stop and end share' }));
-    await waitFor(() => expect(within(card).queryByText('https://x.trycloudflare.com')).toBeNull());
-    expect(within(card).getByRole('button', { name: 'Start' })).toBeTruthy();
+    await waitFor(() => expect(within(page).queryByText('https://x.trycloudflare.com')).toBeNull());
+    expect(within(page).getByRole('button', { name: 'Start' })).toBeTruthy();
   });
 });
 
@@ -168,15 +168,15 @@ describe('edit form', () => {
     const user = userEvent.setup();
     const { calls } = stubFetch({ 'GET api/apps': listing([running({ tunnel: TUNNEL })]) });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Edit' }));
-    const userInput = within(card).getByLabelText('user') as HTMLInputElement;
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Edit' }));
+    const userInput = within(page).getByLabelText('user') as HTMLInputElement;
     await user.clear(userInput);
     await user.type(userInput, 'alice');
     const before = gets(calls);
     await tabReturn();
     await waitFor(() => expect(gets(calls)).toBe(before + 1));
-    const after = within(card).getByLabelText('user') as HTMLInputElement;
+    const after = within(page).getByLabelText('user') as HTMLInputElement;
     expect(after).toBe(userInput);
     expect(after.value).toBe('alice');
     expect(document.activeElement).toBe(after);
@@ -190,12 +190,12 @@ describe('edit form', () => {
       'PATCH api/apps/web/share/credentials': { id: 'web', username: 'hub', password: 'newpass', passwordIsDefault: false },
     });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Edit' }));
-    const pass = within(card).getByLabelText('pass');
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Edit' }));
+    const pass = within(page).getByLabelText('pass');
     await user.clear(pass);
     await user.type(pass, 'newpass{Enter}');
-    await waitFor(() => expect(within(card).queryByRole('form', { name: 'Edit share login' })).toBeNull());
+    await waitFor(() => expect(within(page).queryByRole('form', { name: 'Edit share login' })).toBeNull());
     expect(writes(calls)).toStrictEqual([{ method: 'PATCH', url: 'api/apps/web/share/credentials', body: { password: 'newpass' } }]);
   });
 
@@ -207,16 +207,16 @@ describe('edit form', () => {
       'PATCH api/apps/web/share/auth': { id: 'web', auth: false },
     });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Edit' }));
-    await user.click(within(card).getByRole('checkbox', { name: 'Authentication' }));
-    expect(within(card).queryByLabelText('user')).toBeNull();
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Edit' }));
+    await user.click(within(page).getByRole('checkbox', { name: 'Authentication' }));
+    expect(within(page).queryByLabelText('user')).toBeNull();
     routes['GET api/apps'] = listing([running({ tunnel: { ...LAN, ...LAN_OPEN } })]);
-    await user.click(within(card).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(within(card).queryByRole('form', { name: 'Edit share login' })).toBeNull());
+    await user.click(within(page).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(within(page).queryByRole('form', { name: 'Edit share login' })).toBeNull());
     expect(writes(calls)).toStrictEqual([{ method: 'PATCH', url: 'api/apps/web/share/auth', body: { enabled: false } }]);
-    expect(within(card).queryByRole('button', { name: 'Copy pass' })).toBeNull();
-    expect(within(within(card).getByRole('region', { name: 'Share' })).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('https://192.0.2.1:5001/');
+    expect(within(page).queryByRole('button', { name: 'Copy pass' })).toBeNull();
+    expect(within(within(page).getByRole('region', { name: 'Share' })).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('https://192.0.2.1:5001/');
   });
 
   // Invariant: flipping TLS warns that Save re-shares, and Save re-shares with the auth and TLS choice.
@@ -229,19 +229,19 @@ describe('edit form', () => {
       'PATCH api/apps/web/share/credentials': { id: 'web', username: 'hub', password: 'pw', passwordIsDefault: false },
     });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Edit' }));
-    expect(within(card).queryByText(/Changing TLS re-shares/)).toBeNull();
-    await user.click(within(card).getByRole('checkbox', { name: 'TLS (HTTPS)' }));
-    expect(within(card).getByText(/^Changing TLS re-shares the app/)).toBeTruthy();
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Edit' }));
+    expect(within(page).queryByText(/Changing TLS re-shares/)).toBeNull();
+    await user.click(within(page).getByRole('checkbox', { name: 'TLS (HTTPS)' }));
+    expect(within(page).getByText(/^Changing TLS re-shares the app/)).toBeTruthy();
     routes['GET api/apps'] = listing([running({ tunnel: reshared })]);
-    await user.click(within(card).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(within(card).queryByRole('form', { name: 'Edit share login' })).toBeNull());
+    await user.click(within(page).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(within(page).queryByRole('form', { name: 'Edit share login' })).toBeNull());
     expect(writes(calls)).toStrictEqual([
       { method: 'POST', url: 'api/apps/web/share', body: { mode: 'lan', auth: true, tls: false } },
       { method: 'PATCH', url: 'api/apps/web/share/credentials', body: { username: 'hub', password: 'pw' } },
     ]);
-    expect(within(within(card).getByRole('region', { name: 'Share' })).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('http://192.0.2.1:5002/?__hubauth=N');
+    expect(within(within(page).getByRole('region', { name: 'Share' })).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('http://192.0.2.1:5002/?__hubauth=N');
   });
 
   // Invariant: Cancel closes the form without a request.
@@ -249,10 +249,10 @@ describe('edit form', () => {
     const user = userEvent.setup();
     const { calls } = stubFetch({ 'GET api/apps': listing([running({ tunnel: TUNNEL })]) });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Edit' }));
-    await user.click(within(card).getByRole('button', { name: 'Cancel' }));
-    expect(within(card).queryByRole('form', { name: 'Edit share login' })).toBeNull();
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Edit' }));
+    await user.click(within(page).getByRole('button', { name: 'Cancel' }));
+    expect(within(page).queryByRole('form', { name: 'Edit share login' })).toBeNull();
     expect(writes(calls)).toStrictEqual([]);
   });
 });
@@ -278,19 +278,19 @@ describe('Stop', () => {
       'GET api/apps/web/settled?until=started': async () => { await gate; return json({ id: 'web', settled: true }); },
     });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    const first = () => card.querySelector<HTMLElement>('[data-main]')!;
+    const page = await screen.findByRole('article', { name: 'web' });
+    const first = () => page.querySelector<HTMLElement>('[data-main]')!;
     const after = held(listing([app({ id: 'web', status: 'starting' })]));
     routes['GET api/apps'] = after.reply;
     const press = async () => { passHold(); await user.click(first()); };
     await press();
     await press(); // the start is in flight
     after.release();
-    await within(card).findByText(/^Starting/);
+    await within(page).findByText(/^Starting/);
     await press(); // starting
     routes['GET api/apps'] = listing([running()]);
     release();
-    await within(card).findByText('Running');
+    await within(page).findByText('Running');
     expect(first().textContent).toBe('Open');
     first().addEventListener('click', (e) => e.preventDefault()); // happy-dom would really fetch the app
     await press(); // up
@@ -302,8 +302,8 @@ describe('Stop', () => {
     const user = userEvent.setup();
     const { calls } = stubFetch({ 'GET api/apps': listing([running()]), 'POST api/apps/web/stop': { id: 'web', status: 'stopped' } });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Stop' }));
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Stop' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/web/stop', body: undefined }]);
   });
@@ -314,8 +314,8 @@ describe('Stop', () => {
     const user = userEvent.setup();
     const { calls } = stubFetch({ 'GET api/apps': listing([running({ tunnel: TUNNEL })]), 'POST api/apps/web/stop': { id: 'web', status: 'stopped' } });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Stop' }));
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Stop' }));
     let dialog = await screen.findByRole('dialog', { name: 'Stop web?' });
     expect(dialog.textContent).toContain(TUNNEL.url);
     expect(writes(calls)).toStrictEqual([]);
@@ -323,7 +323,7 @@ describe('Stop', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(writes(calls)).toStrictEqual([]);
 
-    await user.click(within(card).getByRole('button', { name: 'Stop' }));
+    await user.click(within(page).getByRole('button', { name: 'Stop' }));
     dialog = await screen.findByRole('dialog', { name: 'Stop web?' });
     await user.click(within(dialog).getByRole('button', { name: 'Stop and end share' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -337,8 +337,8 @@ describe('Stop dialog', () => {
     const user = userEvent.setup();
     const { routes, calls } = stubFetch({ 'GET api/apps': listing([running({ tunnel: TUNNEL })]) });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Stop' }));
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Stop' }));
     await screen.findByRole('dialog', { name: 'Stop web?' });
     routes['GET api/apps'] = listing([running()]);
     await tabReturn();
@@ -354,20 +354,20 @@ describe('busy state', () => {
     const user = userEvent.setup();
     const { routes, calls } = stubFetch({ 'GET api/apps': listing([running()]), 'POST api/apps/web/stop': { id: 'web', status: 'stopped' } });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
+    const page = await screen.findByRole('article', { name: 'web' });
     const after = held(listing([app({ id: 'web' })]));
     routes['GET api/apps'] = after.reply;
     const before = gets(calls);
-    await user.click(within(card).getByRole('button', { name: 'Stop' }));
+    await user.click(within(page).getByRole('button', { name: 'Stop' }));
     await waitFor(() => expect(gets(calls)).toBe(before + 1));
     await act(async () => {});
-    const stop = within(card).getByRole('button', { name: 'Stop' }) as HTMLButtonElement;
+    const stop = within(page).getByRole('button', { name: 'Stop' }) as HTMLButtonElement;
     expect(isOff(stop)).toBe(true);
     await user.click(stop);
     expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/web/stop', body: undefined }]);
     after.release();
-    expect(await within(card).findByRole('button', { name: 'Start' })).toBeTruthy();
-    expect(isOff(within(card).getByRole('button', { name: 'Start' }))).toBe(false);
+    expect(await within(page).findByRole('button', { name: 'Start' })).toBeTruthy();
+    expect(isOff(within(page).getByRole('button', { name: 'Start' }))).toBe(false);
   });
 
   // Invariant: while an action is in flight every control of that app is disabled.
@@ -376,14 +376,14 @@ describe('busy state', () => {
     const post = held({ id: 'web', status: 'starting' });
     const { calls } = stubFetch({ 'GET api/apps': listing([running()]), 'POST api/apps/web/restart': post.reply });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Restart' }));
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Restart' }));
     await waitFor(() => expect(writes(calls)).toHaveLength(1));
     for (const name of ['Stop', 'Restart', 'Share']) {
-      expect(isOff(within(card).getByRole('button', { name })), name).toBe(true);
+      expect(isOff(within(page).getByRole('button', { name })), name).toBe(true);
     }
     post.release();
-    await waitFor(() => expect(isOff(within(card).getByRole('button', { name: 'Restart' }))).toBe(false));
+    await waitFor(() => expect(isOff(within(page).getByRole('button', { name: 'Restart' }))).toBe(false));
   });
 });
 
@@ -393,47 +393,47 @@ describe('share lifecycle', () => {
     const user = userEvent.setup();
     const stub = stubFetch({ 'GET api/apps': listing([running()]), 'POST api/apps/web/share': LAN, ...extra });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Share' }));
-    await user.click(within(card).getByRole('button', { name: 'LAN' }));
-    await user.click(await within(card).findByRole('button', { name: 'Edit' }));
-    within(card).getByRole('form', { name: 'Edit share login' });
-    return { user, card, ...stub };
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Share' }));
+    await user.click(within(page).getByRole('button', { name: 'LAN' }));
+    await user.click(await within(page).findByRole('button', { name: 'Edit' }));
+    within(page).getByRole('form', { name: 'Edit share login' });
+    return { user, page, ...stub };
   }
-  const reshareOpensNoForm = async (user: ReturnType<typeof userEvent.setup>, card: HTMLElement) => {
-    await user.click(within(card).getByRole('button', { name: 'Share' }));
-    await user.click(within(card).getByRole('button', { name: 'LAN' }));
-    await within(card).findByRole('region', { name: 'Share' });
-    expect(within(card).queryByRole('form', { name: 'Edit share login' })).toBeNull();
+  const reshareOpensNoForm = async (user: ReturnType<typeof userEvent.setup>, page: HTMLElement) => {
+    await user.click(within(page).getByRole('button', { name: 'Share' }));
+    await user.click(within(page).getByRole('button', { name: 'LAN' }));
+    await within(page).findByRole('region', { name: 'Share' });
+    expect(within(page).queryByRole('form', { name: 'Edit share login' })).toBeNull();
   };
 
   // Invariant: Restart posts `restart` and keeps the share panel and an open Edit form with what was typed.
   it('Restart posts restart and keeps the share panel and the draft', async () => {
-    const { user, card, calls, routes } = await sharedAndEditing({ 'POST api/apps/web/restart': { id: 'web', status: 'starting' } });
+    const { user, page, calls, routes } = await sharedAndEditing({ 'POST api/apps/web/restart': { id: 'web', status: 'starting' } });
     routes['GET api/apps'] = listing([running({ tunnel: LAN })]);
-    const username = () => within(within(card).getByRole('form', { name: 'Edit share login' })).getByRole('textbox', { name: /user/i }) as HTMLInputElement;
+    const username = () => within(within(page).getByRole('form', { name: 'Edit share login' })).getByRole('textbox', { name: /user/i }) as HTMLInputElement;
     await user.clear(username());
     await user.type(username(), 'typed');
-    await user.click(within(card).getByRole('button', { name: 'Restart' }));
-    await waitFor(() => expect(isOff(within(card).getByRole('button', { name: 'Restart' }))).toBe(false));
+    await user.click(within(page).getByRole('button', { name: 'Restart' }));
+    await waitFor(() => expect(isOff(within(page).getByRole('button', { name: 'Restart' }))).toBe(false));
     expect(writes(calls).map((c) => `${c.method} ${c.url}`)).toStrictEqual(['POST api/apps/web/share', 'POST api/apps/web/restart']);
     expect(username().value).toBe('typed');
   });
 
   // Invariant: a share the restart ended is not brought back by the reply still held from sharing it.
   it('Restart drops the held share reply, so a listing without the share shows none', async () => {
-    const { user, card } = await sharedAndEditing({ 'POST api/apps/web/restart': { id: 'web', status: 'starting' } });
-    await user.click(within(card).getByRole('button', { name: 'Restart' }));
-    await waitFor(() => expect(within(card).queryByRole('region', { name: 'Share' })).toBeNull());
+    const { user, page } = await sharedAndEditing({ 'POST api/apps/web/restart': { id: 'web', status: 'starting' } });
+    await user.click(within(page).getByRole('button', { name: 'Restart' }));
+    await waitFor(() => expect(within(page).queryByRole('region', { name: 'Share' })).toBeNull());
   });
 
   // Invariant: Unshare sends DELETE and drops the app's share state and draft.
   it('Unshare deletes the share and clears the share and the draft', async () => {
-    const { user, card, calls } = await sharedAndEditing({ 'DELETE api/apps/web/share': { id: 'web', tunnel: null } });
-    await user.click(within(card).getByRole('button', { name: 'Unshare' }));
-    await waitFor(() => expect(within(card).queryByRole('region', { name: 'Share' })).toBeNull());
+    const { user, page, calls } = await sharedAndEditing({ 'DELETE api/apps/web/share': { id: 'web', tunnel: null } });
+    await user.click(within(page).getByRole('button', { name: 'Unshare' }));
+    await waitFor(() => expect(within(page).queryByRole('region', { name: 'Share' })).toBeNull());
     expect(writes(calls).map((c) => `${c.method} ${c.url}`)).toStrictEqual(['POST api/apps/web/share', 'DELETE api/apps/web/share']);
-    await reshareOpensNoForm(user, card);
+    await reshareOpensNoForm(user, page);
   });
 
   // Invariant: Cancel in the share picker closes it without a request.
@@ -441,10 +441,10 @@ describe('share lifecycle', () => {
     const user = userEvent.setup();
     const { calls } = stubFetch({ 'GET api/apps': listing([running()]) });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Share' }));
-    await user.click(within(card).getByRole('button', { name: 'Cancel' }));
-    expect(within(card).queryByRole('button', { name: 'LAN' })).toBeNull();
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Share' }));
+    await user.click(within(page).getByRole('button', { name: 'Cancel' }));
+    expect(within(page).queryByRole('button', { name: 'LAN' })).toBeNull();
     expect(writes(calls)).toStrictEqual([]);
   });
 
@@ -453,13 +453,13 @@ describe('share lifecycle', () => {
     const user = userEvent.setup();
     const { calls } = stubFetch({ 'GET api/apps': listing([running()], { tailscaleAvailable: true }) });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Share' }));
-    await user.click(within(card).getByRole('button', { name: 'tailscale' }));
-    within(card).getByRole('group', { name: 'Funnel port' });
-    await user.click(within(card).getByRole('button', { name: 'Cancel' }));
-    expect(within(card).queryByRole('group', { name: 'Funnel port' })).toBeNull();
-    expect(within(card).queryByRole('button', { name: 'tailscale' })).toBeNull();
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Share' }));
+    await user.click(within(page).getByRole('button', { name: 'tailscale' }));
+    within(page).getByRole('group', { name: 'Funnel port' });
+    await user.click(within(page).getByRole('button', { name: 'Cancel' }));
+    expect(within(page).queryByRole('group', { name: 'Funnel port' })).toBeNull();
+    expect(within(page).queryByRole('button', { name: 'tailscale' })).toBeNull();
     expect(writes(calls)).toStrictEqual([]);
   });
 
@@ -471,17 +471,17 @@ describe('share lifecycle', () => {
     const user = userEvent.setup();
     const { routes } = stubFetch({ 'GET api/apps': listing([running()]), 'POST api/apps/web/share': linked('from-share'), 'PATCH api/apps/web/share/credentials': patched });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Share' }));
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Share' }));
     routes['GET api/apps'] = listing([running({ tunnel: linked('from-list') })]);
-    await user.click(within(card).getByRole('button', { name: 'cloudflared' }));
-    await user.click(await within(card).findByRole('button', { name: 'Edit' }));
-    const userInput = within(card).getByLabelText('user');
+    await user.click(within(page).getByRole('button', { name: 'cloudflared' }));
+    await user.click(await within(page).findByRole('button', { name: 'Edit' }));
+    const userInput = within(page).getByLabelText('user');
     await user.clear(userInput);
     routes['GET api/apps'] = listing([running({ tunnel: { ...linked('from-list'), username: 'alice' } })]);
     await user.type(userInput, 'alice{Enter}');
-    await waitFor(() => expect(within(card).queryByRole('form', { name: 'Edit share login' })).toBeNull());
-    const share = within(card).getByRole('region', { name: 'Share' });
+    await waitFor(() => expect(within(page).queryByRole('form', { name: 'Edit share login' })).toBeNull());
+    const share = within(page).getByRole('region', { name: 'Share' });
     const qr = within(share).getByRole('button', { name: 'Enlarge QR code' }).querySelector('img')!;
     expect(decodeURIComponent(qr.getAttribute('src')!)).toContain('from-list');
     expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe(`${TUNNEL.url}/?__hubauth=from-list`);
@@ -494,19 +494,19 @@ describe('share lifecycle', () => {
     const user = userEvent.setup();
     const { routes } = stubFetch({ 'GET api/apps': listing([running()]), 'POST api/apps/web/share': TUNNEL });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Share' }));
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Share' }));
     // Held until the panel shows the reply, so the listing with the share arrives in a later render.
     let release!: () => void;
     const gate = new Promise<void>((r) => { release = r; });
     routes['GET api/apps'] = async () => { await gate; return json(listing([running({ tunnel: TUNNEL })])); };
-    await user.click(within(card).getByRole('button', { name: 'cloudflared' }));
-    await within(card).findByRole('region', { name: 'Share' });
+    await user.click(within(page).getByRole('button', { name: 'cloudflared' }));
+    await within(page).findByRole('region', { name: 'Share' });
     await act(async () => release());
     routes['GET api/apps'] = listing([running()]);
     await tabReturn();
-    await waitFor(() => expect(within(card).queryByRole('region', { name: 'Share' })).toBeNull());
-    expect(within(card).getByRole('button', { name: 'Share' })).toBeTruthy();
+    await waitFor(() => expect(within(page).queryByRole('region', { name: 'Share' })).toBeNull());
+    expect(within(page).getByRole('button', { name: 'Share' })).toBeTruthy();
   });
 
   // Invariant: the same holds for a re-share's response whose own reload failed, the listing having had the app's share.
@@ -518,15 +518,15 @@ describe('share lifecycle', () => {
       'PATCH api/apps/web/share/credentials': { id: 'web', username: 'hub', password: 'pw', passwordIsDefault: false },
     });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Edit' }));
-    await user.click(within(card).getByRole('checkbox', { name: 'TLS (HTTPS)' }));
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Edit' }));
+    await user.click(within(page).getByRole('checkbox', { name: 'TLS (HTTPS)' }));
     routes['GET api/apps'] = () => json({ error: 'down' }, 502);
-    await user.click(within(card).getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(within(card).queryByRole('form', { name: 'Edit share login' })).toBeNull());
+    await user.click(within(page).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(within(page).queryByRole('form', { name: 'Edit share login' })).toBeNull());
     routes['GET api/apps'] = listing([running()]);
     await tabReturn();
-    await waitFor(() => expect(within(card).queryByRole('region', { name: 'Share' })).toBeNull());
+    await waitFor(() => expect(within(page).queryByRole('region', { name: 'Share' })).toBeNull());
   });
 
   // Invariant: the chosen route is the user's, not the listing's: a reload keeps it.
@@ -535,12 +535,12 @@ describe('share lifecycle', () => {
     const user = userEvent.setup();
     const { calls } = stubFetch({ 'GET api/apps': listing([running({ tunnel })]) });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.selectOptions(within(card).getByRole('combobox', { name: 'route' }), 'Editor');
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.selectOptions(within(page).getByRole('combobox', { name: 'route' }), 'Editor');
     const before = gets(calls);
     await tabReturn();
     await waitFor(() => expect(gets(calls)).toBe(before + 1));
-    const share = within(card).getByRole('region', { name: 'Share' });
+    const share = within(page).getByRole('region', { name: 'Share' });
     expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe(`${TUNNEL.url}/edit`);
   });
 });
@@ -551,17 +551,17 @@ describe('edit form details', () => {
     const user = userEvent.setup();
     const { calls } = stubFetch({ 'GET api/apps': listing([running({ tunnel: TUNNEL })]) });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Edit' }));
-    const pass = within(card).getByLabelText('pass');
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Edit' }));
+    const pass = within(page).getByLabelText('pass');
     await user.clear(pass);
     await user.type(pass, 'typed-but-cancelled');
-    await user.click(within(card).getByRole('button', { name: 'Cancel' }));
-    expect(within(card).queryByRole('form', { name: 'Edit share login' })).toBeNull();
+    await user.click(within(page).getByRole('button', { name: 'Cancel' }));
+    expect(within(page).queryByRole('form', { name: 'Edit share login' })).toBeNull();
     await act(async () => {});
     expect(writes(calls)).toStrictEqual([]);
-    await user.click(within(card).getByRole('button', { name: 'Edit' }));
-    expect((within(card).getByLabelText('pass') as HTMLInputElement).value).toBe('pw');
+    await user.click(within(page).getByRole('button', { name: 'Edit' }));
+    expect((within(page).getByLabelText('pass') as HTMLInputElement).value).toBe('pw');
   });
 
   // Invariant: the Edit form's submit — by Enter in a field or by Save — is handled in script and never
@@ -578,13 +578,13 @@ describe('edit form details', () => {
         'PATCH api/apps/web/share/credentials': { id: 'web', username: 'hub', password: 'x', passwordIsDefault: false },
       });
       render(<App />);
-      const card = await screen.findByRole('article', { name: 'web' });
-      await user.click(within(card).getByRole('button', { name: 'Edit' }));
-      await user.type(within(card).getByLabelText('pass'), '{Enter}');
-      await waitFor(() => expect(within(card).queryByRole('form', { name: 'Edit share login' })).toBeNull());
-      await user.click(within(card).getByRole('button', { name: 'Edit' }));
-      await user.click(within(card).getByRole('button', { name: 'Save' }));
-      await waitFor(() => expect(within(card).queryByRole('form', { name: 'Edit share login' })).toBeNull());
+      const page = await screen.findByRole('article', { name: 'web' });
+      await user.click(within(page).getByRole('button', { name: 'Edit' }));
+      await user.type(within(page).getByLabelText('pass'), '{Enter}');
+      await waitFor(() => expect(within(page).queryByRole('form', { name: 'Edit share login' })).toBeNull());
+      await user.click(within(page).getByRole('button', { name: 'Edit' }));
+      await user.click(within(page).getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(within(page).queryByRole('form', { name: 'Edit share login' })).toBeNull());
       expect(submits).toStrictEqual([true, true]);
     } finally {
       document.removeEventListener('submit', onSubmit);
@@ -596,9 +596,9 @@ describe('edit form details', () => {
     const user = userEvent.setup();
     stubFetch({ 'GET api/apps': listing([running({ tunnel: LAN })]) });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Edit' }));
-    const form = within(card).getByRole('form', { name: 'Edit share login' });
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Edit' }));
+    const form = within(page).getByRole('form', { name: 'Edit share login' });
     expect(within(form).getAllByRole('checkbox').map((c) => c.getAttribute('aria-label') ?? form.querySelector(`label[for="${c.id}"]`)?.textContent)).toStrictEqual(['Authentication', 'TLS (HTTPS)']);
     expect(within(form).queryByText(/default login/)).toBeNull();
   });
@@ -608,8 +608,8 @@ describe('edit form details', () => {
     const user = userEvent.setup();
     const { routes, calls } = stubFetch({ 'GET api/apps': listing([running({ tunnel: TUNNEL })]) });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    await user.click(within(card).getByRole('button', { name: 'Edit' }));
+    const page = await screen.findByRole('article', { name: 'web' });
+    await user.click(within(page).getByRole('button', { name: 'Edit' }));
     const poll = async (apps: AppT[]) => {
       routes['GET api/apps'] = listing(apps);
       const before = gets(calls);
@@ -639,16 +639,16 @@ describe('transitions and automation', () => {
       'GET api/apps/web/settled?until=started': async () => { await gate; return json({ id: 'web', settled: true }); },
     });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
+    const page = await screen.findByRole('article', { name: 'web' });
     routes['GET api/apps'] = listing([app({ id: 'web', status: 'starting' })]);
     passHold();
-    await user.click(within(card).getByRole('button', { name: 'Start' }));
-    await within(card).findByText(/^Starting/);
+    await user.click(within(page).getByRole('button', { name: 'Start' }));
+    await within(page).findByText(/^Starting/);
     const settles = () => calls.filter((c) => c.url === 'api/apps/web/settled?until=started').length;
     await waitFor(() => expect(settles()).toBe(1));
     routes['GET api/apps'] = listing([running()]);
     release();
-    expect(await within(card).findByText('Running')).toBeTruthy();
+    expect(await within(page).findByText('Running')).toBeTruthy();
     expect(settles()).toBe(1);
   });
 
@@ -661,11 +661,11 @@ describe('transitions and automation', () => {
       'GET api/apps/web/settled': () => new Promise(() => {}),
     });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
+    const page = await screen.findByRole('article', { name: 'web' });
     routes['GET api/apps'] = listing([running({ autoShareStatus: 'pending' })]);
     start.release();
-    expect(await within(card).findByRole('link', { name: 'Open' })).toBeTruthy();
-    expect(within(card).getByText('Sharing automatically…')).toBeTruthy();
+    expect(await within(page).findByRole('link', { name: 'Open' })).toBeTruthy();
+    expect(within(page).getByText('Sharing automatically…')).toBeTruthy();
   });
 
   // Invariant: a starting app counts the seconds from the age the server gives.
@@ -683,11 +683,11 @@ describe('transitions and automation', () => {
       'GET api/apps/web/settled': { id: 'web', settled: false },
     });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    expect(within(card).getByRole('status').textContent).toBe('Sharing automatically…');
+    const page = await screen.findByRole('article', { name: 'web' });
+    expect(within(page).getByRole('status').textContent).toBe('Sharing automatically…');
     routes['GET api/apps'] = listing([running({ autoShareStatus: 'failed', autoShareError: "'other' already has a tailscale share" })]);
     await tabReturn();
-    const alert = await within(card).findByRole('alert');
+    const alert = await within(page).findByRole('alert');
     expect(alert.textContent).toContain('Auto-share failed');
     expect(alert.textContent).toContain("'other' already has a tailscale share");
   });
@@ -702,12 +702,12 @@ describe('transitions and automation', () => {
       'GET api/apps/code-conductor/settled': { id: 'code-conductor', settled: false },
     });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'code-conductor' });
-    expect(within(card).getByRole('status').textContent).toBe('Sharing automatically…');
-    expect(isOff(within(card).getByRole('button', { name: 'Share' }))).toBe(true);
+    const page = await screen.findByRole('article', { name: 'code-conductor' });
+    expect(within(page).getByRole('status').textContent).toBe('Sharing automatically…');
+    expect(isOff(within(page).getByRole('button', { name: 'Share' }))).toBe(true);
     routes['GET api/apps'] = listing([conductor({ autoShareStatus: 'failed', autoShareError: 'cloudflared is not installed' })]);
     await tabReturn();
-    const alert = await within(card).findByRole('alert');
+    const alert = await within(page).findByRole('alert');
     expect(alert.textContent).toContain('Auto-share failed');
     expect(alert.textContent).toContain('cloudflared is not installed');
   });
@@ -717,19 +717,19 @@ describe('transitions and automation', () => {
   it.each([['starting', { status: 'starting' }], ['with an auto-share pending', { status: 'running', autoShareStatus: 'pending' }]] as const)('Share is disabled on an app that is %s', async (_, over) => {
     const { routes } = stubFetch({ 'GET api/apps': listing([app({ id: 'web', ...over })]) });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    expect(isOff(within(card).getByRole('button', { name: 'Share' }))).toBe(true);
+    const page = await screen.findByRole('article', { name: 'web' });
+    expect(isOff(within(page).getByRole('button', { name: 'Share' }))).toBe(true);
     routes['GET api/apps'] = listing([running()]);
     await tabReturn();
-    await waitFor(() => expect(isOff(within(card).getByRole('button', { name: 'Share' }))).toBe(false));
+    await waitFor(() => expect(isOff(within(page).getByRole('button', { name: 'Share' }))).toBe(false));
   });
 
   // Invariant: a failed boot auto-start is visible on the page.
   it('autoStartError shows as an alert on the page', async () => {
     stubFetch({ 'GET api/apps': listing([app({ id: 'web', autoStartError: 'port 3000 is already in use' })]) });
     render(<App />);
-    const card = await screen.findByRole('article', { name: 'web' });
-    expect(within(card).getByRole('alert').textContent).toContain('port 3000 is already in use');
+    const page = await screen.findByRole('article', { name: 'web' });
+    expect(within(page).getByRole('alert').textContent).toContain('port 3000 is already in use');
   });
 });
 
@@ -774,13 +774,13 @@ describe('pinning', () => {
 
   // Invariant: pinning an app leaves its open Edit form in place: the same input, with the typed value.
   it('an open Edit form survives pinning its app', async () => {
-    const cards = [app({ id: 'api' }), running({ tunnel: TUNNEL })];
-    const { user, routes } = await mount({ 'GET api/apps': listing(cards), 'PUT api/apps/web/pin': { pins: ['web'] } });
+    const apps = [app({ id: 'api' }), running({ tunnel: TUNNEL })];
+    const { user, routes } = await mount({ 'GET api/apps': listing(apps), 'PUT api/apps/web/pin': { pins: ['web'] } });
     await user.click(button('Edit'));
     const input = within(screen.getByRole('article', { name: 'web' })).getByLabelText('user') as HTMLInputElement;
     await user.clear(input);
     await user.type(input, 'alice');
-    routes['GET api/apps'] = listing(cards, { pins: ['web'] });
+    routes['GET api/apps'] = listing(apps, { pins: ['web'] });
     await user.click(button('Pin'));
     await waitFor(() => expect(button('Unpin')).toBeTruthy());
     expect(within(screen.getByRole('article', { name: 'web' })).getByLabelText('user')).toBe(input);
