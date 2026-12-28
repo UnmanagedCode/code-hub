@@ -64,8 +64,8 @@ For a sibling dir you don't want to (or can't) add a `.hub.json` to, register it
 | cloudflared binary | `cloudflared` (from `PATH`) | `CODEHUB_CLOUDFLARED_BIN` |
 | tailscale binary | `tailscale` (from `PATH`) | `CODEHUB_TAILSCALE_BIN` |
 | LAN share TLS | on (HTTPS, self-signed) | Toggle per share from the **Edit** form (`TLS (HTTPS)`); `POST /api/apps/:id/share` accepts `tls?: boolean` (default on) |
-| Default share login | `hub` + random password per share | per-app, in the **Settings** dialog on the app's page, or `PUT /api/apps/:id/settings` |
-| Auto-start / auto-share | off | per-app (main checkouts only; the always-on host code-conductor takes `autoShare` only), in the **Settings** dialog on the app's page, or `PUT /api/apps/:id/settings` (`autoStart`, `autoShare`) |
+| Default share login | `hub` + random password per share | per-app, in **Settings** on the app's page, or `PUT /api/apps/:id/settings` |
+| Auto-start / auto-share | off | per-app (main checkouts only; the always-on host code-conductor takes `autoShare` only), in **Settings** on the app's page, or `PUT /api/apps/:id/settings` (`autoStart`, `autoShare`) |
 | Runtime state | `$CONDUCTOR_PLUGIN_DATA_DIR/state.json` | — |
 | Machine-local registrations | `$CONDUCTOR_PLUGIN_DATA_DIR/registrations.json` | — |
 | Host-relay rendezvous (shared secret, relay address) | `$CONDUCTOR_PLUGIN_DATA_DIR/relay/` (`relay.json` written by code-hub, `host.json` by the relay; dir `0700`) | the relay's `--projects-root` |

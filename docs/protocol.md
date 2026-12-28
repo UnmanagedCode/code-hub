@@ -77,7 +77,7 @@ Robustness, mirroring `.hub.json`/`state.json` conventions: whole-file JSON that
 
 ## App settings: `app-settings.json` (`$CONDUCTOR_PLUGIN_DATA_DIR/app-settings.json`)
 
-Per-app settings (`src/appSettings.js`): the default login a **new** share of the app starts with, in every mode; the app's fixed port; whether code-hub starts the app at boot; how it shares the app once a start reaches ready; and how the project opens on devices that can't reach its apps. Managed via `GET`/`PUT`/`DELETE /api/apps/:id/settings` (below), which the **Settings** dialog on an app's page uses.
+Per-app settings (`src/appSettings.js`): the default login a **new** share of the app starts with, in every mode; the app's fixed port; whether code-hub starts the app at boot; how it shares the app once a start reaches ready; and how the project opens on devices that can't reach its apps. Managed via `GET`/`PUT`/`DELETE /api/apps/:id/settings` (below), which the **Settings** on an app's page uses.
 
 - **Shape:** `{ "<id>": { "username"?: string, "password"?: string, "autoStart"?: true, "autoShare"?: { "mode": "tunnel"|"lan"|"tailscale", "auth": boolean, "tls"?: boolean, "funnelPort"?: 443|8443|10000 }, "port"?: number, "openVia"?: { "mode": "tunnel"|"lan"|"tailscale", "funnelPort"?: 443|8443|10000 } } }`, keyed by **exact app id**. A worktree (`<project>:<key>`) does **not** inherit its parent project's entry, except `openVia`, which is read from the project's.
 - **Per field, independently:**

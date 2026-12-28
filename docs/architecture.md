@@ -131,7 +131,7 @@ frontend/
     components/         the list: AppList, AppRow, AppStatus, SectionHeading, ListFooter, FootNotices, HubSettingsDialog, ReorderPins
                         the app's page: AppPage, PageSection, RouteList, ShareSection, WayButton (ShareQuestion's too), CredEditForm, QrDialog,
                         StopButton, RestartButton, AppLog, LogView, AppSettings
-                        OpenPage (a direct link), and shared: Announcer, CopyButton, ExternalLink, HoldStill, MainButton,
+                        OpenPage (a direct link), and shared: Announcer, CopyButton, ExternalLink, HoldStill, LinkNote, MainButton,
                         ShareQuestion (rendered once, by App)
     components/ui/      copied from code-conductor's web/src/components/ui, one file per component used
     lib/                pure modules (below); api.ts, hold.ts, heldStyle.ts, pointer.ts, safeHref.ts, types.ts;
