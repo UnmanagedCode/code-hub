@@ -188,7 +188,7 @@ describe('rowStatus', () => {
     ['of no use here', {}, { tunnel: { ...tunnel, kind: 'lan' } }, 'Network only, running'],
     ['ending', {}, { tunnel }, 'Not shared, running'],
     ['works', { link: 'yes' }, { tunnel }, 'Shared, running'],
-    ['not seen to answer', { link: 'yes', linkUnsure: true }, { tunnel }, 'Link may not work yet'],
+    ['not seen to answer', { link: 'yes', linkUnsure: true }, { tunnel }, 'Link not confirmed'],
     ['not seen to answer, not needed here', { direct: 'yes', link: 'yes', linkUnsure: true }, { tunnel }, 'Shared, running'],
   ])('link %s', (_, h, over, text, { error, busy } = {}) => {
     const s = rowStatus(app({ status: 'running', here: far(h), ...over }), { error, busy, now: NOW });

@@ -846,7 +846,7 @@ describe('on a device that can\'t reach the app', () => {
     expect(await screen.findByRole('dialog')).toBeTruthy();
   });
 
-  // Invariant: a link that wasn't seen to answer is offered as any other, in the list and on the app's page, which says that it may not work yet
+  // Invariant: a link that wasn't seen to answer is offered as any other, in the list and on the app's page, which says that it isn't confirmed
   // and reports no failure.
   it('a link not seen to answer: Open, with a note', async () => {
     history.replaceState(null, '', '/');
@@ -854,9 +854,9 @@ describe('on a device that can\'t reach the app', () => {
     stubFetch({ 'GET api/apps': listing([running({ tunnel: shared(S), here: far({ link: 'yes', linkUnsure: true }) }), app({ id: 'api' })]) });
     render(<App />);
     expect((await screen.findByRole('link', { name: /^Open web/ })).getAttribute('href')).toBe(`${S}/?__hubauth=t`);
-    await user.click(screen.getByRole('button', { name: says(/^web, .*may not work yet/) }));
+    await user.click(screen.getByRole('button', { name: says(/^web, .*not confirmed/) }));
     const page = within(await screen.findByRole('article', { name: 'web' }));
-    expect(page.getByText(/may not work yet.*try again/)).toBeTruthy();
+    expect(page.getByText(/couldn't confirm.*try again/)).toBeTruthy();
     for (const a of page.getAllByRole('link', { name: 'Open' })) expect(a.getAttribute('href')).toBe(`${S}/?__hubauth=t`);
     expect(page.queryByRole('alert')).toBeNull();
     expect(page.queryByRole('button', { name: /so this device can open it/ })).toBeNull();

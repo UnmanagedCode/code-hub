@@ -98,7 +98,7 @@ export function openView({ link, apps, offline, busy, actionError, past, mayStar
   if (unreached && actionError && past.asked === 'share') return { kind: 'noLink', reason: actionError };
   if (unreached && app.here.linkError) return { kind: 'noLink', reason: app.here.linkError };
   if (app.status === 'unconfirmed') return { kind: 'slow', reason: app.error ?? 'no ready signal', unreached };
-  // A link that may not work yet is left to a tap: its note is on this page.
+  // A link that wasn't seen to answer is left to a tap: its note is on this page.
   if (action.kind === 'open' && !framed && !busy && !linkUnsure(app)) return { kind: 'go', url: action.url };
   return { kind: 'running', unreached, share: unreached && mayStart && past.arrival && !busy };
 }

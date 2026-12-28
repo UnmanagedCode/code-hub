@@ -9,7 +9,7 @@ import { REALM } from './authproxy.js';
 
 // Cloudflare can take over half a minute after cloudflared prints the address to
 // publish its name; the real-tunnel test in tests/smoke.real.test.mjs shows it.
-const LIMIT_MS = 60_000;
+export const LIMIT_MS = 60_000;
 const PAUSE_MS = 1000;
 const TRY_MS = 5000;
 

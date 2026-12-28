@@ -147,7 +147,7 @@ export interface RowStatus {
 export const MAKING = 'Making link';
 export const NOT_SHARED = 'Not shared';
 export const NETWORK_ONLY = 'Network only';
-export const UNSURE = 'Link may not work yet';
+export const UNSURE = 'Link not confirmed';
 /** Of an app whose checkout has moved on since its start. */
 export const OLDER = 'Older commit';
 

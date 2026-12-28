@@ -21,7 +21,7 @@ A row shows a dot, the app's **name** and one **status line**, each cut with "â€
 | Up, git HEAD moved since the start | `Older commit, running`, whatever its share or link is: the app's page tells that | as in the other rows |
 | Up, auto-share on its way / failed | `Making link` / `No link` | Open |
 | Up, and this device [can't reach it](#from-another-device) | `Making link` / `No link` / `Not shared, running` / `Network only, running` | spinner / Share / Share / Share |
-| The same, with a link that opens here | `Shared, running`; for a new cloudflared link that code-hub didn't see answer, `Link may not work yet` | Open |
+| The same, with a link that opens here | `Shared, running`; for a cloudflared link that code-hub didn't see answer, `Link not confirmed` | Open |
 | Up, not confirmed ready | `Slow: <reason>` | Open |
 | Crashed, start refused, or boot auto-start failed | `Failed: <reason>` | Start |
 | Broken manifest, down | `Failed: <what is wrong with it>` | none |
@@ -119,7 +119,7 @@ The first **Start** or **Share** on such a device asks **"This device can't reac
 - A choice made while the app is being started or its link made for someone else isn't used or remembered: the question returns and says so. A choice whose start is refused (a busy port, a broken manifest) isn't remembered either.
 - Only a tap on a device that needs it uses the choice. A start on the computer itself, by MCP or at boot shares nothing because of it. An auto-share that gives this device a link is used as it is.
 - At one of the machine's own addresses only a running app can tell whether it is reachable, so a first Start there is a plain one; Open or Share follows. With a remembered way the app is shared only if it turns out unreachable.
-- **A new cloudflared address** takes a while to answer. Until it does, or `LIMIT_MS` (`src/linkCheck.js`) has passed, the button is a spinner; then it is **Open** either way. When code-hub didn't see the address answer, the row says `Link may not work yet`, and the app's page and the [direct link](#direct-links) page say that the link is new and to try again in a minute. The note stays until the share ends, also when the link works by then: code-hub doesn't check again.
+- **A new cloudflared address** takes a while to answer. Until it does, or `LIMIT_MS` (`src/linkCheck.js`) has passed, the button is a spinner; then it is **Open** either way. When code-hub didn't see the address answer, the row says `Link not confirmed`, and the app's page and the [direct link](#direct-links) page say "code-hub couldn't confirm that this link works. If it doesn't open, try again in a minute." The note stays until the share ends, also when the link works by then: code-hub doesn't check again.
 - A link whose `cloudflared` or funnel process has died is gone at the next listing, and the button makes a new one.
 - A double tap neither chooses a way nor closes the question.
 
@@ -205,7 +205,7 @@ With two or more pins the Pinned heading has a **Reorder** button (two arrows). 
 - **The app runs**: the page goes straight on to it.
 - **It doesn't**: the page starts it once, counts the seconds, and goes on when it is ready. The tab can be closed meanwhile, and Back from the app doesn't return to this page. **Stop** ends the start.
 - **This device can't reach the app**: the same steps, with "Making the link" after the start, and then on to the share's link for that route. The page shares an app that is already up too. Without a remembered way it asks once ([From another device](#from-another-device)); **Cancel** starts nothing and shows the list.
-- **A new link that code-hub didn't see answer** ([From another device](#from-another-device)): the page doesn't go on by itself but offers **Open**, with the note.
+- **A link that code-hub didn't see answer** ([From another device](#from-another-device)): the page doesn't go on by itself but offers **Open**, with the note.
 - **The link couldn't be made**: the reason, **Try again** and **Share another way**.
 - **A start that is already under way**, here or elsewhere, is followed; no second one is sent.
 - **Slow**: the reason, **Open anyway** and **Stop**. It still goes on by itself once the app is ready.

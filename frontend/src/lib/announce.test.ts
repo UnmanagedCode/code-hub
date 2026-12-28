@@ -36,7 +36,7 @@ it('says how the link goes on a device that needs one', () => {
   const up = (here: Partial<App['here']>) => web({ status: 'running', here: far(here) });
   expect(announcement(web({ status: 'starting' }), up({ link: 'wait' }))).toBe('web is running: making link');
   expect(announcement(up({ link: 'wait' }), up({ link: 'yes' }))).toBe('web is running');
-  expect(announcement(up({ link: 'wait' }), up({ link: 'yes', linkUnsure: true }))).toBe('web is running: link may not work yet');
+  expect(announcement(up({ link: 'wait' }), up({ link: 'yes', linkUnsure: true }))).toBe('web is running: link not confirmed');
   expect(announcement(up({ link: 'wait' }), up({ linkError: 'no answer\ndetails' }))).toBe('web has no link: no answer');
   expect(announcement(web({ status: 'starting' }), up({}))).toBe('web is running: not shared');
   expect(announcement(web({ status: 'starting' }), web({ status: 'running', here: far(), tunnel: shared('https://192.0.2.1:5001', { kind: 'lan' }) }))).toBe('web is running: network only');

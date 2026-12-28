@@ -420,7 +420,7 @@ describe('on a device that can\'t reach the app', () => {
     const { calls, goTo } = open({ first: at({ status: 'running', tunnel: shared(S) }, { ...answered, link: 'yes', linkUnsure: true }) });
     await title('web is running');
     expect(screen.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe(`${S}/?__hubauth=t`);
-    expect(screen.getByText(/may not work yet.*try again/)).toBeTruthy();
+    expect(screen.getByText(/couldn't confirm.*try again/)).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(goTo).not.toHaveBeenCalled();
     expect(writes(calls)).toStrictEqual([]);

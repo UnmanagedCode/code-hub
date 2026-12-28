@@ -94,7 +94,7 @@ export const isMoot = (app: Pick<App, 'status' | 'here'>, error: ActionError): b
   (error.action === 'start' && (app.status === 'starting' || isUp(app.status)))
   || (error.action === 'share' && (app.here.direct === 'yes' || app.here.link === 'yes' || app.here.link === 'wait'));
 
-/** Whether this device opens the app by a new link that code-hub didn't see answer. */
+/** Whether this device opens the app by a link that code-hub didn't see answer. */
 export const linkUnsure = (app: Pick<App, 'here'>): boolean => app.here.direct === 'no' && app.here.linkUnsure;
 
 /** What Stop must say before it ends a share, or null when the app isn't shared. */

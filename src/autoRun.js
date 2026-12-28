@@ -4,9 +4,12 @@
 // code-hub restart. Its collaborators (start, share, the settings read) are
 // injected by appManager, so this module imports nothing from it.
 
+import { LIMIT_MS as LINK_CHECK_MS } from './linkCheck.js';
+
 // Server cap on one settle wait: readiness (30s) + a tunnel/funnel coming up
-// (30s) + waiting out an exiting funnel, with headroom.
-export const SETTLE_WAIT_MS = 90_000;
+// (30s) + waiting out an exiting funnel, with headroom, and then the check of a
+// cloudflared link.
+export const SETTLE_WAIT_MS = 90_000 + LINK_CHECK_MS;
 
 // id → { gen, autoShareStatus, autoShareError, autoStartError }
 const states = new Map();
