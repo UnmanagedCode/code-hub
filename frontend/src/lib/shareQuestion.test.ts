@@ -50,6 +50,15 @@ describe('choices', () => {
     expect(problems('project', true)).toStrictEqual({ tailscale: null, tunnel: null, lan: null });
     expect(problems('project', false).lan).toBe('It is off.');
   });
+  // Invariant: each way has its own name, and a line saying who can open it and whether its address lasts.
+  it('titles each way by its name, with its line', () => {
+    const titles = Object.fromEntries(choices(here().ways, 'now').map(({ mode, title, text }) => [mode, { title, text }]));
+    expect(titles).toStrictEqual({
+      tailscale: { title: 'Tailscale', text: 'Anyone with the link, same address each time' },
+      tunnel: { title: 'Cloudflare', text: 'Anyone with the link, new address each time' },
+      lan: { title: 'Lan', text: 'Devices on this network' },
+    });
+  });
 });
 
 describe('shareFacts', () => {

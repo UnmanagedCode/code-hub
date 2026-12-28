@@ -117,11 +117,11 @@ The always-on code-conductor opens directly everywhere.
 
 The first **Start** or **Share** on such a device asks **"This device can't reach <app> directly"**. A tap on a way acts at once: code-hub starts the app when it is down, makes the link, and the button becomes Open. It is one request, so the page can be closed right after.
 
-| Way | Link |
-|---|---|
-| **Tailscale** | Anyone with the link, same address each time. The project keeps its Funnel port while that is free, else takes a free one |
-| **Cloudflare** | Anyone with the link, new address each time. cloudflared |
-| **Lan** | Devices on this network. A LAN share; only on a page opened at an address such a share has |
+| Way | Line under it | Link |
+|---|---|---|
+| **Tailscale** | Anyone with the link, same address each time | The project keeps its Funnel port while that is free, else takes a free one |
+| **Cloudflare** | Anyone with the link, new address each time | cloudflared |
+| **Lan** | Devices on this network | a LAN share; the browser warns about its certificate the first time. Only on a page opened at an address such a share has |
 
 - A way that can't work now is off and says why.
 - **The project remembers the choice**, for all its worktrees and every device, and doesn't ask again. **Start without sharing** (an app that is down) is not remembered. **Cancel** changes nothing.
@@ -180,11 +180,11 @@ The **On other devices** section.
 - **A link that this device needs and that failed** shows its reason and **Share another way**, which asks as above.
 - **The ways to share**, while the app is up and not shared, each with who can open the link and whether its address lasts. A tap shares at once:
 
-  | Way | Shares by |
-  |---|---|
-  | **Tailscale** | Anyone with the link, same address each time. [Tailscale](#tailscale). It first unfolds the **Funnel ports** the listing reports; a tap on one shares on it. A port another app holds is off, with ":<port> used by <app>" under them; one this app holds stays usable (sharing on it shares again) |
-  | **Cloudflare** | Anyone with the link, new address each time. [cloudflared](#cloudflared) |
-  | **Lan** | Devices on this network. [the network](#network) |
+  | Way | Line under it | Shares by |
+  |---|---|---|
+  | **Tailscale** | Anyone with the link, same address each time | [Tailscale](#tailscale). It first unfolds the **Funnel ports** the listing reports; a tap on one shares on it. A port another app holds is off, with ":<port> used by <app>" under them; one this app holds stays usable (sharing on it shares again) |
+  | **Cloudflare** | Anyone with the link, new address each time | [cloudflared](#cloudflared) |
+  | **Lan** | Devices on this network | [the network](#network) |
 
   A way that can't be used is off and says why: cloudflared isn't installed; tailscale isn't available (`tailscaled` isn't running, or the node has no MagicDNS name) or has all its Funnel ports in use. The ways can come up under a finger, when an app gets up, a share ends or one fails; like any control that has just arrived they take no tap for a moment.
 - An app that is down says "Start it to share it.", one that is starting "You can share it once it is up." While a share starts the section says "Sharing…"; a failed one shows its error above the ways, or, when the app has another share, above that one and without the ways, which would end it.
