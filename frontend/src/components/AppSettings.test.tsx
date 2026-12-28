@@ -177,7 +177,7 @@ describe('the settings form', () => {
   it('tick auto-share, choose tailscale, Save → one PUT {autoShare:{mode:"tailscale",auth:true,funnelPort:443}}, a reload, closed', async () => {
     const { user, form, calls } = await openSettings([app({ id: 'web' })]);
     await user.click(within(form).getByRole('checkbox', { name: 'Share automatically when started' }));
-    await user.click(within(form).getByRole('radio', { name: 'tailscale' }));
+    await user.click(within(form).getByRole('radio', { name: 'A Tailscale link' }));
     const before = gets(calls);
     await user.click(within(form).getByRole('button', { name: 'Save' }));
     await waitFor(closed);
@@ -190,7 +190,7 @@ describe('the settings form', () => {
   it('choosing tailscale shows Funnel port radios defaulting to :443; picking :8443 saves funnelPort 8443', async () => {
     const { user, form, calls } = await openSettings([app({ id: 'web' })]);
     await user.click(within(form).getByRole('checkbox', { name: 'Share automatically when started' }));
-    await user.click(within(form).getByRole('radio', { name: 'tailscale' }));
+    await user.click(within(form).getByRole('radio', { name: 'A Tailscale link' }));
     const group = within(form).getByRole('radiogroup', { name: 'Funnel port' });
     const radios = within(group).getAllByRole('radio') as HTMLInputElement[];
     expect(radios.map((r) => [r.labels?.[0]?.textContent, r.checked])).toStrictEqual([[':443', true], [':8443', false], [':10000', false]]);
@@ -206,7 +206,7 @@ describe('the settings form', () => {
     const other = app({ id: 'api', settings: settings({ autoShare: { mode: 'tailscale', auth: true, funnelPort: 8443 } }) });
     const { user, form, calls } = await openSettings([app({ id: 'web' }), other]);
     await user.click(within(form).getByRole('checkbox', { name: 'Share automatically when started' }));
-    await user.click(within(form).getByRole('radio', { name: 'tailscale' }));
+    await user.click(within(form).getByRole('radio', { name: 'A Tailscale link' }));
     expect(within(form).queryByRole('alert')).toBeNull();
     await user.click(within(form).getByRole('radio', { name: ':8443' }));
     expect(within(form).getByRole('alert').textContent).toContain("'api'");
@@ -222,7 +222,7 @@ describe('the settings form', () => {
   it('LAN shows no Funnel port radios', async () => {
     const { user, form } = await openSettings([app({ id: 'web' })]);
     await user.click(within(form).getByRole('checkbox', { name: 'Share automatically when started' }));
-    expect((within(form).getByRole('radio', { name: 'LAN' }) as HTMLInputElement).checked).toBe(true);
+    expect((within(form).getByRole('radio', { name: 'A link on this network' }) as HTMLInputElement).checked).toBe(true);
     expect(within(form).queryByRole('radiogroup', { name: 'Funnel port' })).toBeNull();
   });
 
@@ -230,7 +230,7 @@ describe('the settings form', () => {
   it('LAN auto-share shows Authentication and TLS; unticking TLS sends tls:false', async () => {
     const { user, form, calls } = await openSettings([app({ id: 'web' })]);
     await user.click(within(form).getByRole('checkbox', { name: 'Share automatically when started' }));
-    expect((within(form).getByRole('radio', { name: 'LAN' }) as HTMLInputElement).checked).toBe(true);
+    expect((within(form).getByRole('radio', { name: 'A link on this network' }) as HTMLInputElement).checked).toBe(true);
     expect(within(form).getByRole('checkbox', { name: 'Authentication' })).toBeTruthy();
     await user.click(within(form).getByRole('checkbox', { name: 'TLS (HTTPS)' }));
     await user.click(within(form).getByRole('button', { name: 'Save' }));

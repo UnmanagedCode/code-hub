@@ -219,7 +219,6 @@ export function tlsChanging(editing: CredDraft, shared: Partial<Tunnel>): boolea
 
 export interface ShareMode {
   mode: ShareKind;
-  label: string;
   /** Why the mode can't be picked now, or null when it can. */
   disabledReason: string | null;
 }
@@ -227,9 +226,9 @@ export interface ShareMode {
 // The share picker's modes in order. LAN needs nothing installed.
 export function shareModes(cloudflaredAvailable: boolean, tailscaleAvailable: boolean): ShareMode[] {
   return [
-    { mode: 'lan', label: 'LAN', disabledReason: null },
-    { mode: 'tunnel', label: 'cloudflared', disabledReason: cloudflaredAvailable ? null : 'cloudflared not installed' },
-    { mode: 'tailscale', label: 'tailscale', disabledReason: tailscaleAvailable ? null : 'tailscale not available' },
+    { mode: 'tailscale', disabledReason: tailscaleAvailable ? null : 'tailscale not available' },
+    { mode: 'tunnel', disabledReason: cloudflaredAvailable ? null : 'cloudflared not installed' },
+    { mode: 'lan', disabledReason: null },
   ];
 }
 

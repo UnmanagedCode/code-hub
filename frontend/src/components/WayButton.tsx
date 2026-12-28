@@ -19,7 +19,7 @@ export function WayButton({ title, text, problem, off = !!problem, mark, onPick,
     >
       {mark}
       <span id={id} className="font-semibold">{title}</span>
-      <span id={`${id}-about`} className={cn('text-[13px] font-normal text-muted-foreground', problem && 'text-foreground')}>{problem ?? text}</span>
+      <span id={`${id}-about`} className={cn('text-[0.8125rem] font-normal text-muted-foreground', problem && 'text-foreground')}>{problem ?? text}</span>
     </Button>
   );
 }

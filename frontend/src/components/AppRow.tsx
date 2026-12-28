@@ -39,7 +39,7 @@ export function AppRow({ app, find, allLinks, onToggleLinks, onOpen }: {
       >
         <StatusDot app={app} />
         <span className="relative truncate font-semibold underline decoration-muted-foreground/55 decoration-1 underline-offset-4 group-hover:decoration-current">{rowTitle(app)}<span className="sr-only">, </span></span>
-        <span className="col-start-2 truncate text-[13px] text-muted-foreground tabular-nums"><AppStatus app={app} before={before} after={after} /></span>
+        <span className="col-start-2 truncate text-[0.8125rem] text-muted-foreground tabular-nums"><AppStatus app={app} before={before} after={after} /></span>
       </button>
       {button && <MainButton app={app} action={action} name={label} quiet className={`${MAIN} ml-[calc(1.5rem+10px)] @min-[14rem]:ml-0`} />}
     </div>

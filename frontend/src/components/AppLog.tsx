@@ -6,7 +6,7 @@ import { useHub } from '@/hub';
 import { failure } from '@/lib/appView';
 import type { App } from '@/lib/types';
 
-const NOTE = 'text-[13px] text-muted-foreground';
+const NOTE = 'text-[0.8125rem] text-muted-foreground';
 
 /** The end of the app's output, loaded when asked for. None for an app whose failure shows its log already, nor for the always-on one, which code-hub doesn't run. */
 export function AppLog({ app }: { app: App }) {

@@ -40,8 +40,8 @@ function useClearance() {
 function Stale() {
   const { updatedAt, fetching, reload } = useHub();
   return (
-    <Alert variant="warning" className="flex items-center justify-between gap-2 py-0 pr-1 pl-3">
-      <AlertDescription className="min-w-0 py-0.5 leading-5">Not updated since {updatedAt!.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</AlertDescription>
+    <Alert variant="warning" className="flex flex-wrap items-center justify-between gap-x-2 py-0 pr-1 pl-3">
+      <AlertDescription className="min-w-0 flex-[1_1_7.5rem] py-0.5 leading-5 wrap-normal">Not updated since {updatedAt!.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</AlertDescription>
       {/* `aria-disabled`, never `disabled`, which would drop the focus. */}
       <Button
         variant="ghost"

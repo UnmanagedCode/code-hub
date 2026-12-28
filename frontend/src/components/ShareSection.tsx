@@ -15,7 +15,7 @@ import { shareFacts, WAY_NAME, wayText } from '@/lib/shareQuestion';
 import { credRowValues, pickLink, qrImageSrc, shareChooserModes, sharePanelView, type PanelLink, type SharePanelView } from '@/lib/shareState';
 import type { App, ShareKind } from '@/lib/types';
 
-const NOTE = 'text-[13px] text-muted-foreground';
+const NOTE = 'text-[0.8125rem] text-muted-foreground';
 /** In the order of the question that a device's first Start or Share asks. */
 const WAYS: ShareKind[] = ['tailscale', 'tunnel', 'lan'];
 
@@ -123,9 +123,9 @@ function Notice({ notice }: { notice: { level: 'warn' | 'note'; text: string } }
 
 function CredRow({ label, value, display }: { label: string; value: string; display: string }) {
   return (
-    <div className="flex items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <span className="min-w-10 shrink-0 text-xs text-muted-foreground">{label}</span>
-      <span className="min-w-0 flex-1 font-mono text-sm">{display}</span>
+      <span className="min-w-0 flex-[1_1_4rem] font-mono text-sm">{display}</span>
       <CopyButton value={value} label={`Copy ${label}`} />
     </div>
   );
@@ -165,7 +165,7 @@ function LiveShare({ app, view: v }: { app: App; view: Extract<SharePanelView, {
       )}
       <span className="font-mono text-sm break-all">{link.url}</span>
       <div className="flex flex-wrap gap-2">
-        <CopyButton value={link.openUrl} label="Copy link" text="Copy link" className={BUTTON} />
+        <CopyButton value={link.openUrl} label="Copy share link" text="Copy share link" className={BUTTON} />
         <Button asChild variant="outline" className={BUTTON}>
           <ExternalLink url={link.openUrl} fallback="none">
             Open

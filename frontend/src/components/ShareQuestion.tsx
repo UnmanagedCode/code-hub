@@ -77,13 +77,13 @@ function Asked({ app, question: { about, reason }, linked, onCancel }: { app: Ap
               problem={problem}
               off={saving || !!problem}
               aria-pressed={now ? undefined : set}
-              mark={set && <span aria-hidden className="flex items-center gap-1 text-[13px] font-semibold"><CheckIcon />Set now</span>}
+              mark={set && <span aria-hidden className="flex items-center gap-1 text-[0.8125rem] font-semibold"><CheckIcon />Set now</span>}
               onPick={() => pick(mode)}
             />
           );
         })}
       </div>
-      <p className="text-[13px] text-muted-foreground">
+      <p className="text-[0.8125rem] text-muted-foreground">
         Open signs you in. Anyone else needs the shared link or the login, both on the app's page. It stays shared until you stop it, stop sharing or code-hub restarts. Its worktrees use the same choice.
       </p>
       <div className="flex flex-wrap justify-end gap-2">

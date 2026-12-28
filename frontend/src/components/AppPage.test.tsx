@@ -68,7 +68,7 @@ describe('content renders as text', () => {
       tunnel: { kind: 'lan', url: 'http://192.0.2.1:6000/', auth: false, links: [link('http://192.0.2.1:6000/', { urls: ['http://192.0.2.1:6000/', 'http://198.51.100.1:6000/'] })] },
     }));
     const links = [...container.querySelectorAll('a')];
-    expect(links.length).toBeGreaterThanOrEqual(5);
+    expect(links.length).toBeGreaterThanOrEqual(4);
     for (const a of links) {
       expect(a.getAttribute('target')).toBe('_blank');
       expect(a.getAttribute('rel')).toBe('noopener noreferrer');
@@ -78,12 +78,16 @@ describe('content renders as text', () => {
 
 describe('route URLs', () => {
   const routes = [{ name: 'Main', path: '/', urls: ['http://172.17.0.2:5000/', 'http://10.0.0.5:5000/'] }];
-  // Invariant: the page shows one address, the one that its Open leads to; the machine's others, which nobody has tried, it leaves out.
+  // Invariant: the page shows one address, the one that its Open leads to, and what several links have in common only once; the machine's others, which nobody has tried, it leaves out.
   it('the address that opens here, and no other', async () => {
     await renderPage(app({ id: 'web', status: 'ready', routes }));
     const opens = screen.getByRole('link', { name: 'Open' }).getAttribute('href');
     expect(opens).toBe('http://172.17.0.2:5000/');
-    expect(otherLinks(screen.getByRole('list', { name: 'Links' })).filter((a) => a.dataset.main === undefined).map((a) => a.getAttribute('href'))).toStrictEqual([opens]);
+    const addresses = (el: HTMLElement) => el.textContent!.match(/http:\/\/[\d.:]+/g);
+    expect(addresses(pageOf('web'))).toStrictEqual(['http://172.17.0.2:5000']);
+    cleanup();
+    await renderPage(app({ id: 'web', status: 'ready', routes: [...routes, { name: 'Editor', path: '/edit', urls: ['http://172.17.0.2:5000/edit', 'http://10.0.0.5:5000/edit'] }] }));
+    expect(addresses(pageOf('web'))).toStrictEqual(['http://172.17.0.2:5000']);
   });
   // Invariant: a device that doesn't reach the app itself, or may not, is given none of its addresses.
   it.each(['no', 'unknown', 'check'] as const)('none where the app is reached directly: %s', async (direct) => {
@@ -91,19 +95,19 @@ describe('route URLs', () => {
     expect(container.textContent).not.toMatch(/172\.17\.0\.2|10\.0\.0\.5/);
   });
   // Invariant: while the app is shared each route hands out its own link of the share, by a button that names the route; without a share, or with a link that is refused, there is none.
-  it('Copy link per route', async () => {
+  it('Copy share link per route', async () => {
     const user = userEvent.setup();
     const two = [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }, { name: 'Editor', path: '/edit', urls: ['http://127.0.0.1:5000/edit'] }];
     const tunnel = shared('https://s.example', {}, '/', '/edit');
     const { unmount } = await renderPage(app({ id: 'web', status: 'running', routes: two, tunnel }));
     for (const [i, name] of ['Main', 'Editor'].entries()) {
-      await user.click(screen.getByRole('button', { name: `Copy link to ${name}` }));
+      await user.click(screen.getByRole('button', { name: `Copy share link to ${name}` }));
       expect(await navigator.clipboard.readText()).toBe(tunnel.links[i].openUrl);
     }
     unmount();
     const none = async (over: Partial<AppT>) => {
       const page = await renderPage(app({ id: 'web', status: 'running', routes: two, ...over }));
-      expect(screen.queryByRole('button', { name: /^Copy link to/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Copy share link to/ })).toBeNull();
       page.unmount();
     };
     await none({});
@@ -117,11 +121,16 @@ it('gives no address of an app that is down, which would lead nowhere', async ()
 });
 
 describe('direct links', () => {
-  // Invariant: each route has its own direct link, in a new tab, and a Copy for the same address.
+  // Invariant: each route has its own direct link, in a new tab, and a Copy for the same address. Those of several routes are
+  // folded away until they are asked for, and stay unfolded through a visit to the list.
   it('one per route, with a Copy', async () => {
     const user = userEvent.setup();
     const routes = [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }, { name: 'Editor', path: '/edit?a=1&b=x y', urls: ['http://127.0.0.1:5000/edit?a=1&b=x%20y'] }];
     await renderPage(app({ id: 'web:feat', name: 'web', isWorktree: true, branch: 'feat', status: 'running', routes }));
+    expect(screen.queryByRole('link', { name: /^Direct link/ })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Direct links' }));
+    await user.click(screen.getByRole('button', { name: 'Back to list' }));
+    await user.click(await screen.findByRole('button', { name: says(/^feat, /) }));
     for (const r of routes) {
       const a = screen.getByRole('link', { name: `Direct link to ${r.name}` }) as HTMLAnchorElement;
       expect(parseDirectLink(new URL(a.href).search)).toStrictEqual({ app: 'web:feat', route: r.path });
@@ -196,7 +205,7 @@ describe('share panel', () => {
   it('a failed copy says Copy failed', async () => {
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn(async () => { throw new Error('denied'); }) } });
     await renderPage(web());
-    const copy = screen.getByRole('button', { name: 'Copy link' });
+    const copy = screen.getByRole('button', { name: 'Copy share link' });
     await act(async () => { fireEvent.click(copy); });
     expect(copy.textContent).toBe('Copy failed');
   });
@@ -283,7 +292,7 @@ describe('share links per route', () => {
       expect(within(share).queryByRole('link', { name: `${extra}/app/` })).toBeNull();
     }
     expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe(`${base}/edit?__hubauth=T`);
-    await user.click(within(share).getByRole('button', { name: 'Copy link' }));
+    await user.click(within(share).getByRole('button', { name: 'Copy share link' }));
     expect(writeText).toHaveBeenCalledWith(`${base}/edit?__hubauth=T`);
     const thumb = within(share).getByRole('button', { name: 'Enlarge QR code' });
     expect(qrIn(thumb)).toContain('Editor');
@@ -297,15 +306,6 @@ describe('share links per route', () => {
   });
 });
 
-describe('share links of an unconfirmed app', () => {
-  // Invariant: a shared app that is alive but unconfirmed hands out its links as a ready one does.
-  it('the panel offers the route picker and the chosen link', async () => {
-    const links = ['/app/', '/edit'].map((path) => link(`https://h.example${path}`, { name: path, path, openUrl: `https://h.example${path}?__hubauth=T` }));
-    await renderPage(app({ id: 'web', status: 'unconfirmed', error: 'no answer from /up after 30s', tunnel: { kind: 'tunnel', url: 'https://h.example', auth: true, links } }));
-    const share = screen.getByRole('region', { name: 'Share' });
-    expect(within(share).getAllByRole('radio')).toHaveLength(2);
-    expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('https://h.example/app/?__hubauth=T');
-    expect(within(share).getByRole('button', { name: 'Copy link' })).toBeTruthy();
 // Invariant: the page of a live share says who can open it and whether its address lasts, for each way to share.
 it.each<[string, Partial<Tunnel>, Partial<AppT>, RegExp, RegExp]>([
   ['Tailscale', { kind: 'tailscale' }, {}, /^Anyone with the link$/, /^Same address each time/],
@@ -320,6 +320,15 @@ it.each<[string, Partial<Tunnel>, Partial<AppT>, RegExp, RegExp]>([
   expect(share.getByText(address)).toBeTruthy();
 });
 
+describe('share links of an unconfirmed app', () => {
+  // Invariant: a shared app that is alive but unconfirmed hands out its links as a ready one does.
+  it('the panel offers the route picker and the chosen link', async () => {
+    const links = ['/app/', '/edit'].map((path) => link(`https://h.example${path}`, { name: path, path, openUrl: `https://h.example${path}?__hubauth=T` }));
+    await renderPage(app({ id: 'web', status: 'unconfirmed', error: 'no answer from /up after 30s', tunnel: { kind: 'tunnel', url: 'https://h.example', auth: true, links } }));
+    const share = screen.getByRole('region', { name: 'Share' });
+    expect(within(share).getAllByRole('radio')).toHaveLength(2);
+    expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('https://h.example/app/?__hubauth=T');
+    expect(within(share).getByRole('button', { name: 'Copy share link' })).toBeTruthy();
   });
 });
 
@@ -372,7 +381,7 @@ describe('a paused share', () => {
     await renderPage(app({ id: 'web', status: 'starting', tunnel }));
     const share = screen.getByRole('region', { name: 'Share' });
     expect(within(share).getByText(pausedNotice({ status: 'starting' }, tunnel)!)).toBeTruthy();
-    expect(within(share).getByRole('button', { name: 'Copy link' })).toBeTruthy();
+    expect(within(share).getByRole('button', { name: 'Copy share link' })).toBeTruthy();
   });
 });
 

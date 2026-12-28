@@ -311,10 +311,10 @@ test('sharePanelView: extraUrls and the fixed-port notice', () => {
 
 // Invariant: LAN is always pickable; cloudflared and tailscale say why when they aren't.
 test('shareModes: order, and a reason exactly when a mode is unavailable', () => {
-  expect(shareModes(true, true).map((m) => [m.mode, m.label, m.disabledReason])).toStrictEqual([
-    ['lan', 'LAN', null], ['tunnel', 'cloudflared', null], ['tailscale', 'tailscale', null],
+  expect(shareModes(true, true).map((m) => [m.mode, m.disabledReason])).toStrictEqual([
+    ['tailscale', null], ['tunnel', null], ['lan', null],
   ]);
-  expect(shareModes(false, false).map((m) => m.disabledReason)).toStrictEqual([null, 'cloudflared not installed', 'tailscale not available']);
+  expect(shareModes(false, false).map((m) => m.disabledReason)).toStrictEqual(['tailscale not available', 'cloudflared not installed', null]);
 });
 
 // Invariant: only a LAN draft whose TLS differs from the live share's (absent = on) is a TLS change.

@@ -39,6 +39,9 @@ export interface Hub extends AppsFeed {
   /** The route whose link and QR code an app's share shows, by its key (`PanelLink`). */
   shareRoute: Record<string, string>;
   chooseShareRoute: (id: string, key: string) => void;
+  /** The apps whose page shows the direct links of its several links. */
+  directLinks: Record<string, true>;
+  toggleDirectLinks: (id: string) => void;
   /** The logs asked for on the apps' pages. */
   logs: Record<string, LogState>;
   /** Loads the end of an app's log, once: nothing follows it. */
@@ -126,6 +129,7 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
   const [credEdit, setCredEdit] = useState<Record<string, CredDraft>>({});
   const [shareRoute, setShareRoute] = useState<Record<string, string>>({});
   const [settingsEdit, setSettingsEdit] = useState<Record<string, SettingsEdit>>({});
+  const [directLinks, setDirectLinks] = useState<Record<string, true>>({});
   const [logs, setLogs] = useState<Record<string, LogState>>({});
   const [orderKey, setOrderKey] = useState(0);
   // Set by a pin action: the first load after this many sorts the list, whichever brings a listing.
@@ -165,6 +169,7 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
     };
     setCredEdit(pruned);
     setShareRoute(pruned);
+    setDirectLinks(pruned);
     setLogs(pruned);
     setSettingsEdit(pruned);
   }, [data]);
@@ -299,6 +304,7 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
       setShareFor(id, typeof s === 'object' && 'funnel' in s ? undefined : { funnel: true });
     },
     chooseShareRoute: (id: string, key: string) => setShareRoute((m) => ({ ...m, [id]: key })),
+    toggleDirectLinks: (id: string) => setDirectLinks((m) => (m[id] ? omit(m, id) : { ...m, [id]: true })),
     doShare: async (id: string, mode: ShareKind, funnelPort?: number) => {
       setShareFor(id, 'loading');
       try {
@@ -372,6 +378,6 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
   }), [action, clearShare, press, reach, refresh, setShareFor, start]);
 
   const pinOrder = pinMove ? withMove(storedPins, pinMove) : storedPins;
-  const hub: Hub = { ...feed, data, question, share, credEdit, shareRoute, logs, settingsEdit, orderKey, reload, busy, actionError, pinMove, pinOrder, ...actions };
+  const hub: Hub = { ...feed, data, question, share, credEdit, shareRoute, directLinks, logs, settingsEdit, orderKey, reload, busy, actionError, pinMove, pinOrder, ...actions };
   return <HubContext.Provider value={hub}>{children}</HubContext.Provider>;
 }

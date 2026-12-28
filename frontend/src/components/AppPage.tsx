@@ -89,7 +89,7 @@ function Versions({ app, onOpen }: { app: App; onOpen: (id: string) => void }) {
           >
             <StatusDot app={v} />
             <span className="font-semibold">{v.isWorktree ? rowTitle(v) : 'Main checkout'}<span className="sr-only">, </span></span>
-            <span className="col-start-2 text-[13px] text-muted-foreground tabular-nums"><AppStatus app={v} /></span>
+            <span className="col-start-2 text-[0.8125rem] text-muted-foreground tabular-nums"><AppStatus app={v} /></span>
           </button>
         ))}
       </div>
@@ -112,7 +112,7 @@ function Details({ app, onOpen }: { app: App; onOpen: (id: string) => void }) {
             {c.restart && <RestartButton app={app} disabled={c.restart.disabled} className={BUTTON} />}
             {c.stop && <StopButton app={app} disabled={c.stop.disabled} className={BUTTON} />}
           </div>
-          {app.tunnel && <p className="text-[13px] text-muted-foreground">Restart keeps the link. Stop ends it.</p>}
+          {app.tunnel && <p className="text-[0.8125rem] text-muted-foreground">Restart keeps the link. Stop ends it.</p>}
         </Section>
       )}
       <AppLog app={app} />

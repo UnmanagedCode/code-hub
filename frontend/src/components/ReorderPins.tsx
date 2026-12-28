@@ -29,7 +29,7 @@ function PinRow({ app, hint }: { app: App; hint: string }) {
       <StatusDot app={app} />
       <div className="grid min-w-0">
         <span className="truncate font-semibold">{app.name}</span>
-        <span className="truncate text-[13px] text-muted-foreground tabular-nums"><AppStatus app={app} /></span>
+        <span className="truncate text-[0.8125rem] text-muted-foreground tabular-nums"><AppStatus app={app} /></span>
       </div>
       <span className="text-sm whitespace-nowrap text-muted-foreground">{app.routes.length > 1 && `${app.routes.length} links`}</span>
       {/* The rows' container handles its events (lib/usePinDrag.ts). `aria-disabled`, never `disabled`, which would drop the focus after every move. */}
@@ -79,7 +79,7 @@ export function ReorderPins({ list, onDone }: { list: AppListState; onDone: () =
           {pins.map((app) => <PinRow key={app.id} app={app} hint={hint} />)}
         </div>
       </section>
-      <p id={hint} className="mx-1 mt-2.5 text-[13px] text-muted-foreground">
+      <p id={hint} className="mx-1 mt-2.5 text-[0.8125rem] text-muted-foreground">
         Drag the dots. With a keyboard: Space picks up, the arrow keys move, Space drops, Escape cancels.
       </p>
       <p role="status" className="sr-only">

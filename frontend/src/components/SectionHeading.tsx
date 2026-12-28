@@ -27,11 +27,11 @@ export function SectionHeading({ id, title, count, counts, note, open = true, on
     <>
       <span className={cn(onToggle && 'col-start-2')}>
         {title}{' '}
-        <span className="text-[13px] font-normal text-muted-foreground">
+        <span className="text-[0.8125rem] font-normal text-muted-foreground">
           {count}<span className="sr-only"> app{count === 1 ? '' : 's'}{says && ', '}</span>
         </span>
       </span>
-      {says && <span className={cn('text-[13px] font-normal text-muted-foreground', onToggle && 'col-start-2')}>{says}</span>}
+      {says && <span className={cn('text-[0.8125rem] font-normal text-muted-foreground', onToggle && 'col-start-2')}>{says}</span>}
     </>
   );
   return (

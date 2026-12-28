@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { LoaderCircleIcon } from 'lucide-react';
+import { BUTTON } from '@/components/PageSection';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useHub } from '@/hub';
@@ -14,6 +15,7 @@ function Confirm({ app, warning, onClose }: { app: App; warning: string; onClose
   const { watch, tooSoon } = useDialogContentHold();
   return (
     <DialogContent
+      className="grid-cols-[minmax(0,1fr)]"
       onClickCapture={(e) => { if (tooSoon(e.nativeEvent)) { e.preventDefault(); e.stopPropagation(); } }}
       onPointerDownOutside={(e) => { if (tooSoon(e.detail.originalEvent)) e.preventDefault(); }}
     >
@@ -22,8 +24,8 @@ function Confirm({ app, warning, onClose }: { app: App; warning: string; onClose
         <DialogDescription className="wrap-anywhere">{warning}</DialogDescription>
       </DialogHeader>
       <DialogFooter>
-        <Button variant="outline" onClick={onClose}>Cancel</Button>
-        <Button variant="destructive" onClick={() => { onClose(); void hub.stop(app.id); }}>Stop and end share</Button>
+        <Button variant="outline" className={BUTTON} onClick={onClose}>Cancel</Button>
+        <Button variant="destructive" className={BUTTON} onClick={() => { onClose(); void hub.stop(app.id); }}>Stop and end share</Button>
       </DialogFooter>
     </DialogContent>
   );

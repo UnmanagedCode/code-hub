@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useHub, type SettingsEdit } from '@/hub';
 import { automationFor, autoShareClashWarning, mainCheckoutSettingsAllowed, portErrorFor, portNote, portPlaceholder, settingsSummary, type SettingsDraft } from '@/lib/settingsForm';
+import { WAY_NAME } from '@/lib/shareQuestion';
 import { PASSWORD_MASK, shareModes } from '@/lib/shareState';
 import type { App } from '@/lib/types';
 
@@ -55,7 +56,7 @@ function Form({ app, edit: { draft, saving, error } }: { app: App; edit: Setting
         void hub.saveSettings(app.id);
       }}
     >
-      <p className="text-[13px] text-muted-foreground">Stored for this app only; a worktree has its own.</p>
+      <p className="text-[0.8125rem] text-muted-foreground">Stored for this app only; a worktree has its own.</p>
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-1 text-sm font-medium">Default share login</legend>
         <div className="grid grid-cols-[3rem_1fr] items-center gap-2">
@@ -102,7 +103,7 @@ function Form({ app, edit: { draft, saving, error } }: { app: App; edit: Setting
           {automation.autoShare && check('autoShare', automation.autoShare.label)}
           {automation.autoShare && draft.autoShare && (
             <div className="ml-6 flex flex-col gap-2">
-              <div role="radiogroup" aria-label="Auto-share via" className="flex flex-wrap gap-3">
+              <div role="radiogroup" aria-label="Share by" className="flex flex-wrap gap-3">
                 {modes.map((m) => (
                   <label key={m.mode} className="flex items-center gap-1.5 text-sm">
                     <input
@@ -113,7 +114,7 @@ function Form({ app, edit: { draft, saving, error } }: { app: App; edit: Setting
                       onChange={() => set({ mode: m.mode })}
                       className="accent-primary"
                     />
-                    {m.label}
+                    {WAY_NAME[m.mode].replace(/^a/, 'A')}
                   </label>
                 ))}
               </div>
