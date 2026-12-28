@@ -17,6 +17,7 @@ function Asked({ app, question: { about, reason }, linked, onCancel }: { app: Ap
   const title = useRef<HTMLHeadingElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [opener] = useState(() => document.activeElement);
   const { apps, funnelPorts } = hub.data!;
   const now = about === 'now';
   const up = isUp(app.status);
@@ -52,6 +53,12 @@ function Asked({ app, question: { about, reason }, linked, onCancel }: { app: Ap
     <DialogContent
       className={SHEET}
       onOpenAutoFocus={(e) => { e.preventDefault(); title.current!.focus(); }}
+      // A choice moves the app's row to another section, where its button is a new one.
+      onCloseAutoFocus={(e) => {
+        if (opener?.isConnected || document.activeElement !== document.body) return;
+        e.preventDefault();
+        document.querySelector<HTMLElement>(`[data-still="${CSS.escape(`app:${app.id}`)}"] [data-main]`)?.focus({ preventScroll: true });
+      }}
       // The second tap of the double tap that brought this up, or one meant for what stood here before a change.
       onClickCapture={(e) => { if (tooSoon(e.nativeEvent)) { e.preventDefault(); e.stopPropagation(); } }}
       onPointerDownOutside={(e) => { if (tooSoon(e.detail.originalEvent)) e.preventDefault(); }}

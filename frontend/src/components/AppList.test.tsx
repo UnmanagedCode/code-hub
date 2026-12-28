@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { CLOSED_SECTIONS_KEY } from '@/lib/useClosedSections';
 import type { App as AppT } from '@/lib/types';
-import { app, isOff, json, listing, passHold, rows, says, stubFetch } from '@/test/fixtures';
+import { app, far, isOff, json, listing, passHold, rows, says, stubFetch } from '@/test/fixtures';
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); Reflect.deleteProperty(document, 'visibilityState'); });
 
@@ -283,15 +283,242 @@ describe('the order on screen', () => {
     expect(rows()).toStrictEqual(['c', 'a', 'b']);
   });
 
-  // Invariant: a start leaves the app's row in its section.
-  it('a start from its row does not move it', async () => {
-    const { user, routes, calls } = await mount({ 'GET api/apps': listing(three()), 'POST api/apps/c/start': { id: 'c' } });
-    routes['GET api/apps'] = listing(three({ c: { status: 'running' } }));
-    passHold();
-    await user.click(screen.getByRole('button', { name: 'Start c' }));
-    await waitFor(() => expect(gets(calls)).toBe(2));
-    await waitFor(() => expect(screen.getByRole('button', { name: says(/^c, Running/) })).toBeTruthy());
+  const HELD = () => new Promise<Response>(() => {});
+  /** The apps by id with `over`, and a start (or another request) of `id` that waits for `answer`. */
+  async function acting(first: AppT[], id: string, { pins = [] as string[], url = `POST api/apps/${id}/start` } = {}) {
+    let answer: (r: Response) => void = () => {};
+    const stub = await mount({
+      'GET api/apps': listing(first, { pins }),
+      [url]: () => new Promise<Response>((r) => { answer = r; }),
+      ...Object.fromEntries(first.map((a) => [`GET api/apps/${a.id}/settled?until=started`, HELD])),
+    });
+    const show = (apps: AppT[]) => { stub.routes['GET api/apps'] = listing(apps, { pins }); };
+    return {
+      ...stub,
+      show,
+      start: async (name = `Start ${id}`) => { passHold(); await stub.user.click(screen.getByRole('button', { name })); },
+      /** The answer to the request; the listing after it is `apps`. */
+      answer: async (apps: AppT[], reply: Response = json({ id })) => { show(apps); await act(async () => answer(reply)); },
+      tab: async (apps: AppT[]) => { show(apps); await tabReturn(); },
+    };
+  }
+  const up = { status: 'running' } as const;
+
+  // Invariant: a start moves its row at the tap to the end of the running section, before the server has answered, and
+  // nothing that becomes of it moves it again.
+  it.each<[string, Partial<AppT>, RegExp]>([
+    ['running', up, /^b, Running/], ['slow', { status: 'unconfirmed', error: 'no answer' }, /^b, Slow/], ['crashed', { status: 'crashed', error: 'exited' }, /^b, Failed/],
+  ])('a start moves its row at the tap, and it stays there: %s', async (_, end, name) => {
+    const { start, answer, tab } = await acting(three({ c: up }), 'b');
+    await start();
+    expect(rows()).toStrictEqual(['c', 'b', 'a']);
+    expect(heading(/^Running now 2 apps, 1 running$/)).toBeTruthy();
+    expect(heading(/^Other apps 1 app$/)).toBeTruthy();
+    await answer(three({ c: up, b: { status: 'starting' } }));
+    await screen.findByRole('button', { name: says(/^b, Starting, \d/) });
+    expect(rows()).toStrictEqual(['c', 'b', 'a']);
+    await tab(three({ c: up, b: end }));
+    await screen.findByRole('button', { name: says(name) });
+    expect(rows()).toStrictEqual(['c', 'b', 'a']);
+  });
+  // Invariant: a pinned app keeps its place when it is started, and beside pins the section is Also running.
+  it('a start with pins', async () => {
+    const pinned = await acting(three(), 'a', { pins: ['c', 'a'] });
+    await pinned.start();
+    expect(rows()).toStrictEqual(['c', 'a', 'b']);
+    pinned.routes['POST api/apps/b/start'] = HELD;
+    await pinned.start('Start b');
+    expect(rows()).toStrictEqual(['c', 'a', 'b']);
+    expect(heading(/^Also running 1 app/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Other apps/ })).toBeNull();
+  });
+  // Invariant: only the started app moves: one that has crashed elsewhere stays where it is.
+  it('a start leaves the others where they are', async () => {
+    const { start, answer, tab } = await acting(three(), 'c');
+    const crashed = { a: { status: 'crashed', error: 'exited' } } as const;
+    await tab(three(crashed));
+    await screen.findByRole('button', { name: says(/^a, Failed/) });
+    await start();
+    expect(rows()).toStrictEqual(['c', 'a', 'b']);
+    await answer(three({ ...crashed, c: up }));
+    await screen.findByRole('button', { name: says(/^c, Running/) });
+    expect(rows()).toStrictEqual(['c', 'a', 'b']);
+  });
+  // Invariant: a start from here moves the row for once: a later stop on another device leaves it until a Refresh.
+  it('stopped elsewhere after a start here', async () => {
+    const { start, answer, tab, refresh } = await acting(three(), 'c');
+    await start();
+    await answer(three({ c: up }));
+    await screen.findByRole('button', { name: says(/^c, Running/) });
+    await tab(three());
+    await screen.findByRole('button', { name: says(/^c, Edited/) });
+    expect(rows()).toStrictEqual(['c', 'a', 'b']);
+    await refresh();
     expect(rows()).toStrictEqual(['a', 'b', 'c']);
+  });
+  // Invariant: a refused start stays in the running section and says why, also after later listings.
+  it('a refused start', async () => {
+    const { start, answer, tab } = await acting(three(), 'c');
+    await start();
+    await answer(three(), json({ error: 'port 3000 is busy' }, 409));
+    await screen.findByRole('button', { name: says('c, Failed: port 3000 is busy') });
+    expect(heading(/^Running now or failed 1 app, 1 failed$/)).toBeTruthy();
+    await tab(three());
+    expect(rows()).toStrictEqual(['c', 'a', 'b']);
+  });
+  // Invariant: a Refresh during a start, whose listing knows nothing of it yet, keeps the row in the running section.
+  it('a Refresh during a start', async () => {
+    const { start, refresh } = await acting(three(), 'c');
+    await start();
+    await refresh();
+    expect(rows()).toStrictEqual(['c', 'a', 'b']);
+  });
+
+  const asks = () => json({ error: 'No Tailscale address is free.', code: 'ASK' }, 409);
+  const away = { here: far({ openVia: { mode: 'tailscale' } }) };
+  const REACH = { url: 'POST api/apps/b/reach' };
+  const NEW = /new address each time/;
+  // Invariant: when the server answers a start with a question, nothing was started: the row is back in its place, and a
+  // choice moves it again.
+  it('a start that asks', async () => {
+    const { user, start, answer } = await acting(three({ b: away }), 'b', REACH);
+    await start();
+    expect(rows()).toStrictEqual(['b', 'a', 'c']);
+    await answer(three({ b: away }), asks());
+    const dialog = await screen.findByRole('dialog');
+    expect(rows()).toStrictEqual(['a', 'b', 'c']);
+    passHold();
+    await user.click(within(dialog).getByRole('button', { name: NEW }));
+    expect(rows()).toStrictEqual(['b', 'a', 'c']);
+  });
+  // Invariant: the same when the listing after it fails: the next one that comes decides.
+  it('a start that asks, and the listing after it fails', async () => {
+    const { start, answer, routes, tab } = await acting(three({ b: away }), 'b', REACH);
+    await start();
+    const fail = () => json({ error: 'down' }, 502);
+    await answer([], asks());
+    routes['GET api/apps'] = fail;
+    await tab(three({ b: away }));
+    await waitFor(() => expect(rows()).toStrictEqual(['a', 'b', 'c']));
+  });
+  // Invariant: a start on the app's page, also through the question, shows in the list on the way back.
+  it.each([false, true])('a start on the page (through the question: %s)', async (asked) => {
+    const over = asked ? { here: far() } : {};
+    const { user, start } = await acting(three({ b: over }), 'b', asked ? REACH : {});
+    await user.click(screen.getByRole('button', { name: says(/^b, /) }));
+    await screen.findByRole('article', { name: 'b' });
+    await start('Start');
+    if (asked) {
+      const dialog = await screen.findByRole('dialog');
+      passHold();
+      await user.click(within(dialog).getByRole('button', { name: NEW }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      passHold();
+    }
+    await user.click(await screen.findByRole('button', { name: 'Back to list' }));
+    await waitFor(() => expect(rows()).toStrictEqual(['b', 'a', 'c']));
+  });
+
+  const STOP = { url: 'POST api/apps/b/stop' };
+  /** Opens the page of `b` and stops it there. */
+  const stop = async (user: ReturnType<typeof userEvent.setup>, title: RegExp = /^b, /) => {
+    await user.click(screen.getByRole('button', { name: says(title) }));
+    await user.click(await screen.findByRole('button', { name: 'Stop' }));
+  };
+  const back = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByRole('button', { name: 'Back to list' }));
+    await screen.findByRole('searchbox');
+  };
+  // Invariant: a Stop takes its row to its place by last edit among the other apps, with the first listing that comes after it.
+  it.each([false, true])('a Stop on the page (the listing after it fails: %s)', async (fails) => {
+    const { user, answer, routes, tab } = await acting(three({ b: up }), 'b', STOP);
+    expect(rows()).toStrictEqual(['b', 'a', 'c']);
+    await stop(user);
+    if (fails) {
+      await answer([]);
+      routes['GET api/apps'] = () => json({ error: 'down' }, 502);
+    } else await answer(three());
+    if (fails) await tab(three());
+    await back(user);
+    await waitFor(() => expect(rows()).toStrictEqual(['a', 'b', 'c']));
+  });
+  // Invariant: a refused Stop moves nothing.
+  it('a refused Stop', async () => {
+    const { user, answer } = await acting(three({ b: up }), 'b', STOP);
+    await stop(user);
+    await answer(three({ b: up }), json({ error: 'nope' }, 500));
+    await screen.findByRole('alert');
+    await back(user);
+    expect(rows()).toStrictEqual(['b', 'a', 'c']);
+  });
+  // Invariant: a stopped worktree of a listed project leaves the list.
+  it('a Stop of a worktree', async () => {
+    const tree = (over: Partial<AppT> = {}) => app({ id: 'a:k', name: 'a', isWorktree: true, branch: 'fix', ...over });
+    const { user, answer } = await acting([...three(), tree(up)], 'a:k', { url: 'POST api/apps/a%3Ak/stop' });
+    expect(rows()).toStrictEqual(['a:k', 'a', 'b', 'c']);
+    await stop(user, /^fix, /);
+    await answer([...three(), tree()]);
+    await back(user);
+    expect(rows()).toStrictEqual(['a', 'b', 'c']);
+  });
+
+  const folded = () => JSON.parse(localStorage.getItem(CLOSED_SECTIONS_KEY)!) as string[];
+  // Invariant: a start unfolds the section its row goes to, at once and for good, and no other; folding it again while the app
+  // is still starting counts.
+  it('a start into a folded section', async () => {
+    localStorage.setItem(CLOSED_SECTIONS_KEY, '["found","running"]');
+    const { user, start, answer } = await acting(three({ c: up }), 'b');
+    expect(rows()).toStrictEqual(['a', 'b']);
+    await start();
+    expect(rows()).toStrictEqual(['c', 'b', 'a']);
+    expect(folded()).toStrictEqual(['found']);
+    await user.click(heading(/^Running now/));
+    await answer(three({ c: up, b: up }));
+    await screen.findByRole('button', { name: /^Running now 2 apps, 2 running/ });
+    expect(rows()).toStrictEqual(['a']);
+    expect(folded()).toStrictEqual(['found', 'running']);
+  });
+  // Invariant: a Stop unfolds nothing: the heading counts the app, and with no row to go back to the focus goes to the list's title.
+  it('a Stop into a folded section', async () => {
+    localStorage.setItem(CLOSED_SECTIONS_KEY, '["rest"]');
+    const { user, answer } = await acting(three({ b: up }), 'b', STOP);
+    await stop(user);
+    await answer(three());
+    await back(user);
+    expect(rows()).toStrictEqual([]);
+    const other = heading(/^Other apps 3 apps$/);
+    expect(other.getAttribute('aria-expanded')).toBe('false');
+    expect(folded()).toStrictEqual(['rest']);
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'Apps' }));
+  });
+  // Invariant: a start that asks folds and unfolds nothing among the other apps.
+  it('a start on the page that asks, with the other apps folded', async () => {
+    localStorage.setItem(CLOSED_SECTIONS_KEY, '["rest"]');
+    const { user, start, answer } = await acting(three({ a: up, b: away }), 'b', REACH);
+    await user.type(search(), 'b');
+    await user.click(screen.getByRole('button', { name: says(/^b, /) }));
+    await start('Start');
+    await answer(three({ a: up, b: away }), asks());
+    passHold();
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    passHold();
+    await back(user);
+    await user.clear(search());
+    expect(rows()).toStrictEqual(['a']);
+    expect(folded()).toStrictEqual(['rest']);
+  });
+  // Invariant: a start during a search moves nothing in it; without the search the app is among the running.
+  it('a start during a search', async () => {
+    const { user, start, answer } = await acting([app({ id: 'x1' }), app({ id: 'x2' }), app({ id: 'x3' })], 'x2');
+    await user.type(search(), 'x');
+    await start();
+    expect(rows()).toStrictEqual(['x1', 'x2', 'x3']);
+    await answer([app({ id: 'x1' }), app({ id: 'x2', ...up }), app({ id: 'x3' })]);
+    await screen.findByRole('button', { name: says(/^x2, Running/) });
+    expect(rows()).toStrictEqual(['x1', 'x2', 'x3']);
+    await user.clear(search());
+    expect(rows()).toStrictEqual(['x2', 'x1', 'x3']);
   });
 
   // Invariant: a new search text works the order out anew.

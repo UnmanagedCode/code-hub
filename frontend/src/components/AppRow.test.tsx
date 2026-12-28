@@ -52,8 +52,7 @@ it('Start, spinner, Open in one spot', async () => {
     'POST api/apps/web/start': () => { routes['GET api/apps'] = listing([web({ status: 'starting', startingForMs: 4000 })]); return json({ id: 'web' }); },
     'GET api/apps/web/settled?until=started': () => new Promise<Response>((r) => { ready = () => r(json({ id: 'web' })); }),
   });
-  const place = document.querySelector('[data-main]')!.parentElement!;
-  const only = (name: string) => { expect(mains()).toStrictEqual([name]); expect(place.lastElementChild).toBe(document.querySelector('[data-main]')); };
+  const only = (name: string) => { expect(mains()).toStrictEqual([name]); expect(document.querySelector('[data-row]')!.parentElement!.lastElementChild).toBe(document.querySelector('[data-main]')); };
   only('Start web');
   passHold();
   await user.click(screen.getByRole('button', { name: 'Start web' }));

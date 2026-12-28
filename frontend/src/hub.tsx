@@ -51,6 +51,8 @@ export interface Hub extends AppsFeed {
   /** Loads the listing and then, if one arrived, has the list's order worked out anew. */
   reload: () => Promise<void>;
   busy: Record<string, BusyAction>;
+  /** The loads sent by the time an app's last start or stop from this page was answered: the first listing from a later one decides its section. None while one is on its way. */
+  acted: Record<string, number>;
   actionError: Record<string, ActionError>;
   start: (id: string) => Promise<void>;
   /** The main button's Start or Share: starts the app, makes it openable on this device, or asks how to share it. */
@@ -135,6 +137,7 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
   // Set by a pin action: the first load after this many sorts the list, whichever brings a listing.
   const [sortAfter, setSortAfter] = useState<number | null>(null);
   const [busy, setBusy] = useState<Record<string, BusyAction>>({});
+  const [acted, setActed] = useState<Record<string, number>>({});
   // `after`: the loads sent by then, which tell nothing about it.
   const [actionError, setActionError] = useState<Record<string, ActionError & { after: number }>>({});
   const [pinMove, setPinMove] = useState<OpenPinMove | null>(null);
@@ -201,6 +204,7 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
   // stopped app).
   const action = useCallback(async (id: string, kind: BusyAction, run: () => Promise<void>) => {
     setBusy((m) => ({ ...m, [id]: kind }));
+    setActed((m) => omit(m, id));
     setActionError((m) => omit(m, id));
     try {
       await run();
@@ -209,6 +213,10 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
       setActionError((m) => ({ ...m, [id]: error }));
     } finally {
       if (kind === 'pin') setSortAfter(loads());
+      if (kind === 'start' || kind === 'stop') {
+        const after = loads();
+        setActed((m) => ({ ...m, [id]: after }));
+      }
       await refresh();
       setBusy((m) => omit(m, id));
     }
@@ -378,6 +386,6 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
   }), [action, clearShare, press, reach, refresh, setShareFor, start]);
 
   const pinOrder = pinMove ? withMove(storedPins, pinMove) : storedPins;
-  const hub: Hub = { ...feed, data, question, share, credEdit, shareRoute, directLinks, logs, settingsEdit, orderKey, reload, busy, actionError, pinMove, pinOrder, ...actions };
+  const hub: Hub = { ...feed, data, question, share, credEdit, shareRoute, directLinks, logs, settingsEdit, orderKey, reload, busy, acted, actionError, pinMove, pinOrder, ...actions };
   return <HubContext.Provider value={hub}>{children}</HubContext.Provider>;
 }
