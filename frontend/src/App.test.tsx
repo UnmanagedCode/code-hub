@@ -1026,11 +1026,17 @@ describe('on a wide screen', () => {
     await waitFor(() => expect(said()).toBe('db is running'));
   });
 
-  // Invariant: without a listing one of the two says that it is on its way, or offers to try again.
+  // Invariant: without a listing the list alone says that it is on its way, and then offers to try again; the page beside it does neither.
   it('no listing yet', async () => {
     setWidth(1280);
-    stubFetch({ 'GET api/apps': () => json({ error: 'down' }, 502) });
+    let answer = () => {};
+    stubFetch({ 'GET api/apps': () => new Promise<Response>((r) => { answer = () => r(json({ error: 'down' }, 502)); }) });
     render(<App />);
-    expect(await screen.findAllByRole('button', { name: 'Retry' })).toHaveLength(1);
+    const loading = () => screen.queryAllByRole('status', { name: 'Loading apps…' });
+    expect(loading()).toStrictEqual([pane('list').getByRole('status', { name: 'Loading apps…' })]);
+    expect(pane('page').getByRole('article')).toBeTruthy();
+    await act(async () => answer());
+    expect(await screen.findAllByRole('button', { name: 'Retry' })).toStrictEqual([pane('list').getByRole('button', { name: 'Retry' })]);
+    expect(loading()).toStrictEqual([]);
   });
 });

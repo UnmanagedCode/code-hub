@@ -130,7 +130,7 @@ The first **Start** or **Share** on such a device asks **"This device can't reac
 
 ## The app's page
 
-`?app=<app id>`, so it can be bookmarked and reloaded. Embedded in code-conductor it takes the list's place the same way.
+`?app=<app id>`, so it can be bookmarked and reloaded. It takes the list's place, or shows beside the list on a [wide screen](#wide-screens); embedded in code-conductor the same, by the width of code-hub's frame.
 
 - **Going back:** **Back to list** stays at the top of the screen; Escape does the same, except in a dialog or a field. Standalone, so does the browser's Back. The list returns as it was: search, folded sections, opened groups, scroll position, and the focus on the row that led away. On a [wide screen](#wide-screens) the same ways close the page beside the list.
 - **Pin** / **Unpin**, at the top right, for a project's main checkout, the always-on one included (see [Pins](#pins)); a worktree has none.
@@ -282,7 +282,7 @@ From 56.25rem on (900 px at normal text size), an app's page shows beside the li
 - **Alone** the list, and Reorder, is a centred column of the usual width. With a page open the list is a pane of 340 to 420 px and the page has the rest, its content up to 45rem wide. That is as wide as it needs to be, whatever code-conductor's session width.
 - **Each pane scrolls by itself.** The row of the open app is marked. Another row opens that app in the page's pane, from its start.
 - **Closing:** [the ways back to the list](#the-apps-page) close the page. The list keeps its scroll position and the focus goes to the row of the app that was open, also where that row is scrolled away. The browser's Back closes the page however many apps were opened one after another.
-- **Start and Stop on the page** move the app's row in the list as they do [from the list](#what-moves-and-when), but the list doesn't scroll after it: the rows on screen that stay in their section stay where they are. The page stays still as well, whichever side was pressed.
+- **Start and Stop on the page** move the app's row in the list as they do [from the list](#what-moves-and-when), but the list doesn't scroll after it. One row or heading that stays in its section keeps its place on screen: the one in use in the list, else the first on screen. With none in use, and any of the search and Refresh on screen, the scroll position stays instead. Other rows can still shift, where the app's row left a gap or needs room. The page stays still as well, whichever side was pressed.
 - **Reorder** closes the page and has the list's place alone; **Done** leads back to the list.
 - **When the window gets wider or narrower** across the limit, an open page stays open at the same place, with what is typed in it.
 

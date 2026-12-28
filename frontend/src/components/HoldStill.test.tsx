@@ -769,8 +769,9 @@ describe('a page beside the list', () => {
     expect(posts()).toStrictEqual(['api/apps/x3/start']);
   });
 
-  // Invariant: Stop on the page takes the row to Other apps and scrolls the list no more than that, also when the row was the
-  // one in use in the list before; the focus and the scroll position of the page stay in the page.
+  // Invariant: Stop on the page takes the row to Other apps, while the first row on screen stays where it is and the ones below
+  // close up, also when the moved row was the one in use in the list before. The page keeps its scroll position, and the focus
+  // goes from Stop to Start on the page.
   it.each([false, true])('Stop on the page (the row was started in the list: %s)', async (started) => {
     const running = Array.from({ length: 8 }, (_, i) => app({ id: `r${i}`, ...up }));
     const { list } = await mount([...running, app({ id: 'web', ...(started ? {} : up) }), ...rest(16)], 'web');
@@ -780,15 +781,21 @@ describe('a page beside the list', () => {
       passHold();
     }
     scroller('list').scrollTop = 450;
-    const stays = row('r8') ?? row('x0');
-    const top = list.top(stays);
-    expect(list.top(row('web'))).toBeGreaterThanOrEqual(0);
+    const first = rows().find((id) => list.top(row(id!)) >= 0)!;
+    expect(first).toMatch(/^r\d$/);
+    const [held, below] = [list.top(row(first)), list.top(row('x0'))];
+    const height = list.top(button(/^Other apps/)) - list.top(row('web'));
+    expect(list.top(row('web'))).toBeGreaterThan(held);
+    scroller('page').scrollTop = 100;
+    expect(scroller('page').scrollTop).toBe(100);
+    act(() => { inPage('Stop').focus(); });
     tap(list, inPage('Stop'));
     await waitFor(() => expect(pane('page').queryByRole('button', { name: 'Stop' })).toBeNull());
     expect(rows().indexOf('web')).toBeGreaterThan(rows().indexOf('x15'));
-    // Its row and nothing else went from above.
-    expect(Math.abs(list.top(stays) - top)).toBeLessThanOrEqual(50);
-    expect(document.activeElement === document.body || scroller('page').contains(document.activeElement)).toBe(true);
+    expect(list.top(row(first))).toBe(held);
+    expect(list.top(row('x0'))).toBe(below - height);
+    expect(scroller('page').scrollTop).toBe(100);
+    expect(document.activeElement).toBe(inPage('Start'));
   });
 
   // Invariant: a start from the list, with another app's page open, keeps the row under the finger and leaves that page as it was.
@@ -875,6 +882,28 @@ describe('a page beside the list', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(main()));
     expect(main().getAttribute('aria-label')).toMatch(/^(Starting|Making)/);
+  });
+
+  // Invariant: when the button that the question came from is gone by the time it closes, the focus goes to the app's button in
+  // the pane that it came from, though the other pane has one too. Here a link made meanwhile puts Open in the place of Share in both.
+  it.each(['list', 'page'])('the question, asked from the %s by a button that goes', async (where) => {
+    const { set } = await mount([app({ id: 'web', ...up, here: far(), routes: links('web', 1) })], 'web');
+    const user = userEvent.setup();
+    const main = (name: string) => scroller(name).querySelector<HTMLElement>('[data-still="app:web"] [data-main]')!;
+    const opener = main(where);
+    act(() => opener.focus());
+    await user.keyboard('{Enter}');
+    const dialog = await screen.findByRole('dialog');
+    set('web', { here: far({ link: 'yes' }), tunnel: shared('https://s.example', {}, '/1') });
+    await tabReturn();
+    await waitFor(() => expect([main('list').tagName, main('page').tagName]).toStrictEqual(['A', 'A']));
+    expect(opener.isConnected).toBe(false);
+    passHold();
+    passHold(); // a question that has changed holds longer
+    act(() => { within(dialog).getByRole('button', { name: 'Cancel' }).focus(); });
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(main(where)));
   });
 
   // Invariant: a focus whose control goes is handed on within its own pane.
