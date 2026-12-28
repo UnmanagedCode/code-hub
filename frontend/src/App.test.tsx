@@ -122,7 +122,7 @@ describe('actions', () => {
   // Invariant: a refused share — a 409 for a held Funnel port included — shows the server's message on the page.
   it('a share 409 renders in the share panel\'s alert', async () => {
     const user = userEvent.setup();
-    const error = "'other' already has a tailscale share on Funnel port 443 — unshare it, or share on another port";
+    const error = "'other' already has a tailscale share on Funnel port 443 — stop sharing that app, or share on another port";
     stubFetch({ 'GET api/apps': listing([running()], { tailscaleAvailable: true }), 'POST api/apps/web/share': () => json({ error }, 409) });
     render(<App />);
     const page = await screen.findByRole('article', { name: 'web' });

@@ -911,12 +911,12 @@ const funnelPidOf = async (id) => {
 };
 
 // Invariant: a listing that notices a shared app has died keeps its record and
-// shows the share paused; Unshare then kills the funnel, frees its slot and lets
+// shows the share paused; Stop sharing then kills the funnel, frees its slot and lets
 // the record go. The record is the ONLY place a funnel child's pid is written
 // down, so dropping it with the share alive would strand the funnel. Driven
 // through an ADOPTED record (live pid, no runner runtime): an app started in
 // this process reports 'crashed'/'exited' instead.
-test('list() keeps a dead adopted app while it is shared, and Unshare kills its funnel', async (t) => {
+test('list() keeps a dead adopted app while it is shared, and Stop sharing kills its funnel', async (t) => {
   const root = await mkRoot();
   const appChild = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
   t.after(async () => {
@@ -1062,9 +1062,9 @@ test('a dead holder does not block the next share even with no poll in between',
 });
 
 // Invariant: Start on a shared app whose process died hands the live funnel to
-// the new record, so the link is unchanged and Unshare still reaches the child
+// the new record, so the link is unchanged and Stop sharing still reaches the child
 // and frees its Funnel port.
-test('starting an app whose process died keeps its live funnel, which Unshare then ends', async (t) => {
+test('starting an app whose process died keeps its live funnel, which Stop sharing then ends', async (t) => {
   const root = await mkRoot();
   await mkProject(root, 'app', { start: fakeAppCmd() }, { git: true });
   await mkProject(root, 'other', { start: fakeAppCmd() }, { git: true });

@@ -399,7 +399,7 @@ test('a refused restart does not end the wait for a start under way', { skip: FI
 });
 
 for (const [name, end] of Object.entries({
-  Unshare: (base) => j(base, 'DELETE', '/api/apps/app/share'),
+  'Stop sharing': (base) => j(base, 'DELETE', '/api/apps/app/share'),
   Stop: (base) => j(base, 'POST', '/api/apps/app/stop'),
 })) {
   // Invariant: a paused share can be ended without starting the app: its child, its proxy and its Funnel port go.
@@ -416,8 +416,8 @@ for (const [name, end] of Object.entries({
   });
 }
 
-// Invariant: the share a restart kept is still the app's to end: Unshare closes its proxy and kills its child.
-test('Unshare after a restart closes the proxy and ends the child', async (t) => {
+// Invariant: the share a restart kept is still the app's to end: Stop sharing closes its proxy and kills its child.
+test('Stop sharing after a restart closes the proxy and ends the child', async (t) => {
   const { base } = await boot(t);
   const { tunnel, child } = await shared(base, MODES.tunnel);
   assert.equal((await restart(base)).status, 200);
@@ -480,9 +480,9 @@ test('an auto-shared app keeps its one tunnel through a restart', async (t) => {
   assert.equal((await children()).length, 1);
 });
 
-// Invariant: an Unshare between the two processes ends the share while the restart
+// Invariant: Stop sharing between the two processes ends the share while the restart
 // goes on, and no auto-share undoes it.
-test('Unshare in the gap of an auto-shared app stays unshared', async (t) => {
+test('Stop sharing in the gap of an auto-shared app stays unshared', async (t) => {
   const { base, children } = await autoShared(t);
   const gap = holdGap();
   const restarting = restart(base);
@@ -750,7 +750,7 @@ test('a fixed-port app that now binds every interface is refused, naming its own
 });
 
 // Invariant: an app slow to boot fails after its start has answered; its crash then names its own
-// LAN share and Unshare, over REST and MCP, and Unshare does let it start.
+// LAN share and Stop sharing, over REST and MCP, and Stop sharing does let it start.
 test('a slow fixed-port app that fails on its own LAN share says so once crashed', { skip: FIXED_PORT_SKIP }, async (t) => {
   quiet(t);
   const booted = await fixedLanApp(t);

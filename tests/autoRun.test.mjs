@@ -51,7 +51,7 @@ test('settled unconfirmed → no share → failed with the not-confirmed message
 test('a rejecting share marks failed with its message, and run resolves', async (t) => {
   quiet(t);
   const gen = autoRun.begin('held', { autoShare: true });
-  const msg = "'other' already has a tailscale share on Funnel port 443 — unshare it, or share on another port";
+  const msg = "'other' already has a tailscale share on Funnel port 443 — stop sharing that app, or share on another port";
   const p = autoRun.run({ id: 'held', gen, settled: Promise.resolve('ready'), isCurrent: () => true, readConfig: async () => CFG, share: async () => { throw Object.assign(new Error(msg), { statusCode: 409 }); } });
   await assert.doesNotReject(p);
   assert.equal(autoRun.view('held').autoShareStatus, 'failed');
@@ -243,13 +243,13 @@ test('a share rejecting after the start stopped being current records no failure
   assert.deepEqual(autoRun.view('raced'), { autoShareStatus: null, autoShareError: null, autoStartError: null });
 });
 
-// Invariant: a share cancelled by a deliberate Unshare (its error flagged
+// Invariant: a share cancelled by a deliberate Stop sharing (its error flagged
 // `unshared`) records no failure, even while the start is still current.
-test('a share rejected as cancelled by an unshare records no failure', async () => {
+test('a share rejected as cancelled by Stop sharing records no failure', async () => {
   const gen = autoRun.begin('unshared', { autoShare: true });
   await autoRun.run({
     id: 'unshared', gen, settled: Promise.resolve('ready'), isCurrent: () => true, readConfig: async () => CFG,
-    share: async () => { throw Object.assign(new Error("the share of 'unshared' was cancelled by an unshare while it was starting"), { statusCode: 409, unshared: true }); },
+    share: async () => { throw Object.assign(new Error("the share of 'unshared' was cancelled by Stop sharing while it was starting"), { statusCode: 409, unshared: true }); },
   });
   assert.deepEqual(autoRun.view('unshared'), { autoShareStatus: null, autoShareError: null, autoStartError: null });
 });

@@ -1076,10 +1076,10 @@ const sharing = new Map();
 
 function abandoned(id, op) {
   const e = new Error(op.cancelled
-    ? `the share of '${id}' was cancelled by an unshare while it was starting`
+    ? `the share of '${id}' was cancelled by Stop sharing while it was starting`
     : `'${id}' was stopped or replaced while its share was starting — share it again`);
   e.statusCode = 409;
-  // A deliberate Unshare is not a failure: autoRun records nothing for it.
+  // A deliberate Stop sharing is not a failure: autoRun records nothing for it.
   if (op.cancelled) e.unshared = true;
   return e;
 }
@@ -1287,7 +1287,7 @@ async function shareRecord(id, op, { mode, auth, tls, funnelPort, pickPort }) {
       // are true, so it is reported in preference to the 409.
       if (!(await tailscale.available())) throw tailscaleUnavailable();
       // Always another app's: shares of one app run one at a time (share()).
-      const e = new Error(`'${blocker}' already has a tailscale share on Funnel port ${funnelPort} — unshare it, or share on another port`);
+      const e = new Error(`'${blocker}' already has a tailscale share on Funnel port ${funnelPort} — stop sharing that app, or share on another port`);
       e.statusCode = 409; throw e;
     }
     // Claim the port's slot SYNCHRONOUSLY — no await between the check above
