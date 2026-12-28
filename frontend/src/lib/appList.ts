@@ -172,7 +172,7 @@ export function rowNotes(app: App, about: Parameters<typeof rowStatus>[1], find:
   return state === 'failed' ? { before: hits, after: project } : { before: line(hits, project), after: count };
 }
 
-/** Whether a row has a main button: not for an app that is down and can't be started. */
+/** Whether an app has a main button: not for an app that is down and can't be started. */
 export const hasButton = (app: App): boolean => app.status === 'starting' || isUp(app.status) || canStart(app);
 
 const ALL_SHOW = 4;

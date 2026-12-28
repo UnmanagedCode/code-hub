@@ -2,6 +2,7 @@ import { CopyButton } from '@/components/CopyButton';
 import { ExternalLink } from '@/components/ExternalLink';
 import { MainButton } from '@/components/MainButton';
 import { useHub } from '@/hub';
+import { hasButton } from '@/lib/appList';
 import { isUp } from '@/lib/appView';
 import { directLinkUrl } from '@/lib/directLink';
 import { mainAction } from '@/lib/mainAction';
@@ -10,7 +11,7 @@ import type { App } from '@/lib/types';
 const ROW = 'flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md bg-muted/50 px-3 py-2';
 const MAIN = 'h-11 rounded-lg';
 
-/** An app's links, each with its addresses. Until they can be opened, the app's one main button stands above them. */
+/** An app's links, each with its addresses. Until they can be opened, the app's one main button stands above them, if it has one. */
 export function RouteList({ app }: { app: App }) {
   const busy = useHub().busy[app.id];
   const several = app.routes.length > 1;
@@ -19,7 +20,7 @@ export function RouteList({ app }: { app: App }) {
   const apart = app.routes.length !== 1 && (down || !app.routes.length);
   return (
     <ul className="flex flex-col gap-2" aria-label="Links">
-      {apart && (
+      {apart && hasButton(app) && (
         <li className={ROW}>
           <span className="min-w-0 flex-[1_1_8rem] text-sm text-muted-foreground">
             {several && (action.kind === 'wait' ? 'The links can be opened in a moment.' : `Start makes all ${app.routes.length} links available.`)}
@@ -37,7 +38,7 @@ export function RouteList({ app }: { app: App }) {
               <span className="text-sm font-medium">{r.name}</span>
               <code className="font-mono text-xs text-muted-foreground">{r.path}</code>
             </div>
-            {!apart && <MainButton app={app} action={mainAction(app, busy, r, location.hostname)} name={several ? r.name : undefined} className={MAIN} />}
+            {!apart && hasButton(app) && <MainButton app={app} action={mainAction(app, busy, r, location.hostname)} name={several ? r.name : undefined} className={MAIN} />}
             <div className="flex w-full flex-wrap items-center gap-x-3">
               {primary && <ExternalLink url={primary} className="font-mono text-sm text-primary hover:underline" />}
               {rest.map((u) => <ExternalLink key={u} url={u} className="font-mono text-xs text-muted-foreground hover:underline" />)}

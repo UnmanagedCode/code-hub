@@ -60,12 +60,10 @@ it('keeps its place and the focus from Start to Open', async () => {
 it('leaves the focus where it is', async () => {
   const { settle } = await startable();
   screen.getByRole('button', { name: 'Settings' }).focus();
-  await settle({});
   passHold();
   await act(async () => { slot().click(); });
   await settle({ status: 'running' });
-  // The next look at the app is a second away.
-  await screen.findByRole('link', { name: 'Open' }, { timeout: 3000 });
+  await screen.findByRole('link', { name: 'Open' });
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Settings' }));
 });
 
@@ -148,9 +146,11 @@ it('shows a disabled Open when no address can be opened', async () => {
 // Invariant: Start is never `disabled`, which would refuse the focus; off, it sends nothing.
 it('a Start that is off takes the focus and starts nothing', async () => {
   const user = userEvent.setup();
-  const { calls } = stubFetch({ 'GET api/apps': web({ sourceMissing: true }) });
+  // Off while another action of the app is under way.
+  const { calls } = stubFetch({ 'GET api/apps': web(), 'PUT api/apps/web/pin': () => new Promise<Response>(() => {}) });
   render(<App />);
   const start = await screen.findByRole('button', { name: 'Start' });
+  await user.click(screen.getByRole('button', { name: 'Pin' }));
   start.focus();
   expect(document.activeElement).toBe(start);
   expect(isOff(start)).toBe(true);

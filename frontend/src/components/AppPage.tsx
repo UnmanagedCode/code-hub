@@ -53,10 +53,11 @@ function Notices({ app }: { app: App }) {
   const failed = failure(app);
   const slow = readinessNotice(app);
   const error = hub.actionError[app.id];
+  const gone = app.sourceMissing && !isUp(app.status) && app.status !== 'starting';
   const restart = controlsFor(app, !!hub.busy[app.id]).restart;
   return (
     <>
-      {failed && <Trouble>{failed.reason}</Trouble>}
+      {(gone || failed) && <Trouble>{gone && <p>Its source was removed.</p>}{failed && <p>{failed.reason}</p>}</Trouble>}
       {failed?.log && <LogView log={failed.log} />}
       {slow && <Alert variant="warning"><AlertDescription>{slow}</AlertDescription></Alert>}
       {app.manifestError && <Trouble>{app.manifestError}</Trouble>}

@@ -6,7 +6,7 @@ import { App } from '@/App';
 import { parseDirectLink } from '@/lib/directLink';
 import { PASSWORD_MASK, pausedNotice } from '@/lib/shareState';
 import type { App as AppT, HubEnvironment, RelayInfo, Tunnel } from '@/lib/types';
-import { app, isOff, link, listing, says, stubFetch } from '@/test/fixtures';
+import { app, isOff, json, link, listing, says, stubFetch } from '@/test/fixtures';
 
 const EVIL_HTML = '<img src=x onerror="alert(1)">';
 const EVIL_SCRIPT = '<script>alert(1)</script>';
@@ -303,12 +303,12 @@ describe('a paused share', () => {
     await waitFor(() => expect(calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.url}`)).toStrictEqual(['DELETE api/apps/web/share']));
   });
 
-  // Invariant: the panel promises that Start brings the link back exactly when Start is enabled.
+  // Invariant: the panel promises that Start brings the link back exactly when there is a Start.
   it.each([[{}, true], [{ sourceMissing: true }, false], [{ manifestError: 'bad json' }, false]] as const)('with %o the promise of Start is there: %s', async (over, promised) => {
     await renderPage(app({ id: 'web', status: 'stopped', tunnel, ...over }));
     const share = screen.getByRole('region', { name: 'Share' });
     expect(/\bStart\b/.test(share.textContent ?? '')).toBe(promised);
-    expect(isOff(screen.getByRole('button', { name: 'Start' }))).toBe(!promised);
+    expect(!!screen.queryByRole('button', { name: 'Start' })).toBe(promised);
     expect(within(share).getByRole('button', { name: 'Unshare' })).toBeTruthy();
   });
 
@@ -331,16 +331,28 @@ describe('a paused share', () => {
 describe('control states', () => {
   const btn = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
 
-  // Invariant: Start is disabled when the source is gone or the manifest is broken, enabled otherwise.
-  it('Start: disabled with the source removed or a manifest error', async () => {
-    const { unmount } = await renderPage(app({ id: 'a', status: 'stopped' }));
+  // Invariant: an app that is down and can't be started has no main button, however many links it has, and no promise of one.
+  it.each([1, 2])('Start: none with the source removed or a manifest error (%i links)', async (n) => {
+    const routes = Array.from({ length: n }, (_, i) => ({ name: `Link ${i}`, path: `/${i}`, urls: [] }));
+    const { unmount } = await renderPage(app({ id: 'a', status: 'stopped', routes }));
     expect(isOff(btn('Start'))).toBe(false);
     unmount();
-    const second = await renderPage(app({ id: 'a', status: 'stopped', sourceMissing: true }));
-    expect(isOff(btn('Start'))).toBe(true);
-    second.unmount();
-    await renderPage(app({ id: 'a', status: 'stopped', manifestError: 'bad json' }));
-    expect(isOff(btn('Start'))).toBe(true);
+    for (const over of [{ sourceMissing: true }, { manifestError: 'bad json' }]) {
+      const page = await renderPage(app({ id: 'a', status: 'stopped', routes, ...over }));
+      expect(document.querySelector('[data-main]')).toBeNull();
+      expect(screen.queryByText(/^Start makes/)).toBeNull();
+      expect(screen.getByText('Link 0')).toBeTruthy();
+      page.unmount();
+    }
+  });
+
+  // Invariant: a page says that the source was removed, as the row does, before how the app ended.
+  it('the source removed: said first, then the exit', async () => {
+    const { unmount } = await renderPage(app({ id: 'a', status: 'crashed', error: 'stopped by SIGKILL\nlog', sourceMissing: true }));
+    expect(screen.getByRole('alert').textContent).toMatch(/^Its source was removed.*stopped by SIGKILL/s);
+    unmount();
+    await renderPage(app({ id: 'a', status: 'stopped', sourceMissing: true }));
+    expect(screen.getByRole('alert').textContent).toMatch(/^Its source was removed/);
   });
 
   // Invariant: a running app whose source is gone can be stopped but not restarted.
@@ -509,6 +521,28 @@ describe('controls of the page', () => {
     vi.restoreAllMocks();
   });
 
+  // Invariant: loaded by its address, the page says that its app is on its way, or why it isn't and offers Retry, and
+  // keeps showing the app when a later load fails, saying so.
+  it('loading, failed, stale', async () => {
+    const user = userEvent.setup();
+    let answer = () => {};
+    const { routes } = stubFetch({ 'GET api/apps': () => new Promise<Response>((r) => { answer = () => r(json({ error: 'boom' }, 502)); }) });
+    history.replaceState(null, '', '/?app=web');
+    render(<App />);
+    expect(document.querySelector('[aria-label^="Loading"]')).toBeTruthy();
+    await act(async () => answer());
+    expect((await screen.findByRole('alert')).textContent).toContain('boom');
+    expect(screen.getByRole('button', { name: 'Back to list' })).toBeTruthy();
+    routes['GET api/apps'] = listing([app({ id: 'web' })]);
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await screen.findByRole('article', { name: 'web' });
+    expect(screen.queryByRole('alert')).toBeNull();
+    routes['GET api/apps'] = () => json({ error: 'down' }, 502);
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await screen.findByText(/^Can't reach code-hub/);
+    expect(screen.getByRole('article', { name: 'web' })).toBeTruthy();
+  });
+
   // Invariant: an app that isn't listed is named, with the way back.
   it('an unknown app', async () => {
     stubFetch({ 'GET api/apps': listing([app({ id: 'web' })]) });
@@ -582,6 +616,33 @@ describe('going back', () => {
     expect(screen.getByRole('button', { name: /^Other apps/ }).getAttribute('aria-expanded')).toBe('false');
     expect(screen.getByRole('button', { name: 'Show fewer links of tools' })).toBeTruthy();
     vi.restoreAllMocks();
+  });
+
+  // Invariant: back on the list, the row that led away is scrolled to when it is not on screen any more, and only then.
+  it.each([[-60, true], [100, false], [100_000, true]])('a row at %i px: scrolled to: %s', async (top, scrolled) => {
+    const user = userEvent.setup();
+    history.replaceState(null, '', '/');
+    stubFetch({ 'GET api/apps': listing([app({ id: 'web' })]) });
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: says(/^web, /) }));
+    await screen.findByRole('article', { name: 'web' });
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this.matches('[data-row]') ? new DOMRect(0, top, 200, 50) : new DOMRect(0, 0, 0, 0);
+    });
+    const seen: Element[] = [];
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) { seen.push(this); });
+    await user.click(screen.getByRole('button', { name: 'Back to list' }));
+    const row = await screen.findByRole('button', { name: says(/^web, /) });
+    expect(seen).toStrictEqual(scrolled ? [row] : []);
+    vi.restoreAllMocks();
+  });
+
+  // Invariant: Escape in a select closes its list in a browser, and does not leave the page.
+  it('Escape in the route picker stays', async () => {
+    await renderPage(app({ id: 'web', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:5001', auth: false, links: [link('http://192.0.2.1:5001'), link('http://192.0.2.1:5001/b', { name: 'B', path: '/b' })] } }));
+    screen.getByRole('combobox').focus();
+    await userEvent.setup().keyboard('{Escape}');
+    expect(screen.getByRole('article', { name: 'web' })).toBeTruthy();
   });
 
   // Invariant: Escape that closes a dialog, or is pressed in a field, does not leave the page.
