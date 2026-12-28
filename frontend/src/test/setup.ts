@@ -11,4 +11,5 @@ afterEach(() => {
   window.dispatchEvent(new Event('blur')); // lifts a pointer the test left down
   restoreClock();
   forgetBridge();
+  Reflect.deleteProperty(window, 'ccBridge');
 });

@@ -17,9 +17,10 @@ export interface AppListState {
  * The list's own state: the search, the order on screen and which groups are opened up. The order is worked out anew
  * when `hub.orderKey` or the search changes, and for as long as the pins are `reordering`; any other listing leaves every
  * row where it is, but that of an app started or stopped on this page. A start moves its row at once and unfolds the
- * section it goes to; `openSection` is called while rendering.
+ * section it goes to; `openSection` is called while rendering. `session`: the app id of the open session's worktree, whose
+ * row is on top.
  */
-export function useAppList(reordering: boolean, openSection: (id: string) => void): AppListState {
+export function useAppList(reordering: boolean, openSection: (id: string) => void, session: string | null): AppListState {
   const { data, loaded, actionError, orderKey, busy, acted } = useHub();
   const [find, setFind] = useState('');
   const [allLinks, setAllLinks] = useState<ReadonlySet<string>>(new Set());
@@ -27,8 +28,8 @@ export function useAppList(reordering: boolean, openSection: (id: string) => voi
   const fresh = useMemo(() => {
     // Until a listing tells what came of it, a start counts as under way.
     const starting = (id: string) => busy[id] === 'start' && !(acted[id] < loaded);
-    return data && planList(data.apps.map((a) => (starting(a.id) ? { ...a, status: 'starting' } : a)), data.pins, find, actionError);
-  }, [data, loaded, find, actionError, busy, acted]);
+    return data && planList(data.apps.map((a) => (starting(a.id) ? { ...a, status: 'starting' } : a)), data.pins, find, actionError, session);
+  }, [data, loaded, find, actionError, busy, acted, session]);
   let plan: Plan | null = null;
   if (data && fresh) {
     const same = held && held.orderKey === orderKey && held.find === find;

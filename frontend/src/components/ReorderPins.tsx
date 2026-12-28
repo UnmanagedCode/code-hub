@@ -1,6 +1,6 @@
 import { useId } from 'react';
 import { GripVerticalIcon, XIcon } from 'lucide-react';
-import { HEADING_ACTION, ListTop } from '@/components/AppList';
+import { HEADING_ACTION, ListTop, SessionRow } from '@/components/AppList';
 import { AppStatus, StatusDot } from '@/components/AppStatus';
 import { FootNotices } from '@/components/FootNotices';
 import { SectionHeading } from '@/components/SectionHeading';
@@ -62,6 +62,7 @@ export function ReorderPins({ list, onDone }: { list: AppListState; onDone: () =
     <>
       <h1 tabIndex={-1} className="sr-only">Reorder pinned apps</h1>
       <ListTop find={list.find} setFind={list.setFind} off />
+      <SessionRow list={list} current={null} onOpen={() => {}} off />
       <section>
         <SectionHeading
           id="pinned"

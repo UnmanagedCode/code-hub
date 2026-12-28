@@ -2,7 +2,7 @@ import { act, render, renderHook, screen, waitFor } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
-import { app, listing, passHold, says, setWidth, stubFetch } from '@/test/fixtures';
+import { app, json, listing, passHold, says, setWidth, stubFetch, worktree } from '@/test/fixtures';
 import { usePlace } from './usePlace';
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -183,5 +183,48 @@ describe('a page beside the list', () => {
     await waitFor(() => expect(pane('list')).toBeTruthy());
     expect(document.documentElement.scrollTop).toBe(150);
     document.documentElement.scrollTop = 0;
+  });
+});
+
+describe('from a worktree\'s menu in code-conductor', () => {
+  // As cc takes an open frame to an address.
+  const menu = (key: string) => act(async () => {
+    history.replaceState(null, '', `/?ccProject=web&ccWorktree=${key}`);
+    window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+  });
+  const page = (id: string) => document.querySelector(`article[data-still="app:${id}"]`);
+
+  // Invariant: the menu item shows the worktree's page, over the list and over another app's page, and Back to list leaves a bare address.
+  it.each(['/', '/?app=web'])('from %s', async (url) => {
+    vi.spyOn(window, 'top', 'get').mockReturnValue({} as Window & typeof globalThis);
+    history.replaceState(null, '', url);
+    const { calls } = stubFetch({ 'GET api/apps': listing([app({ id: 'web' }), worktree('web:k')]) });
+    render(<App />);
+    await screen.findByRole('button', { name: url === '/' ? /^Other apps/ : 'Edit settings' });
+    await menu('k');
+    expect(page('web:k')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Start' })).toBeTruthy();
+    passHold();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Back to list' }));
+    expect(page('web:k')).toBeNull();
+    expect(location.search).toBe('');
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toStrictEqual(['GET api/apps']); // nothing was started
+  });
+
+  // Invariant: a worktree newer than the listing is looked for once, without saying that it is missing meanwhile; one that isn't
+  // there then is said to be. Nothing but reads is sent.
+  it.each([true, false])('an app that is not listed yet (there by then: %s)', async (comes) => {
+    const { routes, calls } = stubFetch({ 'GET api/apps': listing([app({ id: 'web' })]) });
+    render(<App />);
+    await screen.findByRole('button', { name: /^Other apps/ });
+    let answer = () => {};
+    routes['GET api/apps'] = () => new Promise<Response>((r) => { answer = () => r(json(listing([app({ id: 'web' }), ...(comes ? [worktree('web:k')] : [])]))); });
+    await menu('k');
+    expect(page('web:k')).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'No such app' })).toBeNull();
+    await act(async () => answer());
+    if (comes) expect(await screen.findByRole('button', { name: 'Start' })).toBeTruthy();
+    else expect(await screen.findByRole('heading', { name: 'No such app' })).toBeTruthy();
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toStrictEqual(['GET api/apps', 'GET api/apps']);
   });
 });

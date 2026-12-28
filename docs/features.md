@@ -36,25 +36,31 @@ A row shows a dot, the app's **name** and one **status line**, each cut with "�
 
 ### Sections
 
+**This session's worktree** is a tinted box over the sections, inside code-conductor only: one row, the app of the worktree that the open session works in, with the status and button it has anywhere. It is there whatever the app's state, in every layout of code-conductor, and nowhere else in the list. A Start or Stop leaves it on top. It doesn't fold.
+
+- There is none when the session works in a project's main checkout, when no session is open, or when code-hub doesn't know an app for the worktree (its project has no `.hub.json` or registration, or is on a remote system).
+- With code-conductor open on several devices, each shows its own open session.
+
 | Section | Holds | Order |
 |---|---|---|
 | **Pinned** | the pinned apps, running or not | the one you choose (see [Reorder](#reorder)) |
-| **Also running** (**Running now** without pins; `… or failed` when one is) | every other app or worktree that is up, starting or crashed, whose start was refused, or whose boot auto-start failed | failed, slow, starting, running, then the always-on code-conductor; within each the last edited first |
+| **Also running** (**Running now** with neither pins nor a session's worktree above it; `… or failed` when one is) | every other app or worktree that is up, starting or crashed, whose start was refused, or whose boot auto-start failed | failed, slow, starting, running, then the always-on code-conductor; within each the last edited first |
 | **Other apps** | the other main checkouts, and worktrees whose project isn't listed | last edited first; without a commit date last |
 
-- A stopped worktree of a listed project isn't in the list: the search finds it, and its project's page lists it under **Versions**.
+- A stopped worktree of a listed project isn't in the list, unless it is the open session's: the search finds it, and its project's page lists it under **Versions**.
 - Tapping a heading folds its section. It says how many apps are in it and how many of them are running, shared and failed, open or folded. A folded section unfolds, and stays unfolded, when an app started here moves into it. It stays folded when the app was started from the results of a search: once that is cleared, the heading counts the app. A Stop unfolds nothing. Which sections are folded is remembered in this browser (`localStorage`, key `code-hub:closedSections`). If the browser refuses storage, or the stored value is damaged, a console warning is logged and the list works with what it has.
 - An empty section doesn't show.
 
 ### Search
 
-**Find an app** looks in app names, branches and link names, in folded sections and among stopped worktrees too, ignoring case. The results are one section, **Found**. A matching link's name shows on the app's row; in a group too long to show whole only the matching ones show. Clearing the search brings the sections back as they were.
+**Find an app** looks in app names, branches and link names, in folded sections and among stopped worktrees too, ignoring case. The results are one section, **Found**. A matching link's name shows on the app's row; in a group too long to show whole only the matching ones show. The open session's worktree comes first when it matches, without its box. Clearing the search brings the sections back as they were.
 
 ### What moves, and when
 
 - **Rows keep their places** when apps change elsewhere (a crash, another device, MCP), also on a tab return: only their text and buttons change. The order is worked out anew on a page load, on a **Refresh** that brings a listing, when the search changes, and when you pin, unpin or reorder. An app that newly belongs in a section joins at its end.
 - **An app started here moves at once**, at the tap, to the end of Also running (or Running now), and stays there, running, slow or failed, until the order is next worked out anew. No other row changes its section or order. If code-hub answers the start with the [question how to share it](#from-another-device), nothing was started and the row goes back until you choose.
 - **An app stopped here** goes to its place by last edit in Other apps, once the listing after the Stop is in; a stopped worktree of a listed project leaves the list.
+- **When another session is opened in code-conductor**, its worktree goes to the top. The one that was there goes to the end of Also running if it is up or failed, to its place in Other apps if its project isn't listed, else out of the list. No other row changes its section or order, folded sections stay folded (but for an app that is being started here), an open page stays open, and the results of a search stay as they are. The change waits while a finger or a mouse button is down. The row under the pointer isn't held in place then: the search and Refresh stay where they are, or once scrolled away the first row on screen. The keyboard focus isn't taken from code-conductor.
 - **Started or stopped here, a pinned app stays in Pinned**, and the results of a search keep their order until the search changes.
 - **The row in use stays where it is on screen** when something above it grows or shrinks: the one just tapped, under the pointer or with the focus. A tap in the question how to share an app counts for that app's row, not for what lies behind the question. A swipe that scrolled leaves none in use. The row of an app you start is in use too, so it stays under the finger while it moves to its section. Where the page can't scroll far enough for that, because few apps are running, the page shows from its top and the row stands higher up, on screen. On an app's page it is the section in use that stays: when what you tapped is replaced, as by **Stop sharing**, the section shows from its heading. In the list, with none in use, the search and Refresh stay where they are while any part of them shows; once they are scrolled away, the first row or heading on screen does.
 - **A tap on a control that has only just arrived in its spot does nothing** for a moment (`HOLD_MS`, `frontend/src/lib/hold.ts`), so a double tap never presses what the first tap brought up. The same goes for the whole page behind a dialog that has just closed; a keyboard counts at once.
@@ -63,6 +69,7 @@ A row shows a dot, the app's **name** and one **status line**, each cut with "�
 ### Refreshing
 
 - There is **no periodic refresh**. The list reloads on first load, after every action (Start, Stop, Restart, sharing, Stop sharing, Save, a Settings save, a pin, unpin or move), on **Refresh**, whose icon spins meanwhile, and when you **return to the tab** (the page becoming visible again).
+- When a session is opened whose worktree isn't in the listing, as one just made, the list reloads once. So does an app's page opened for an app that isn't in it.
 - While an app is `starting`, or an auto-share is in flight, or a link this device needs is being made or checked, the page waits for code-hub to say that it is over (`GET /api/apps/:id/settled`) and then reloads. A start ends when the app is ready, slow or failed; its auto-share doesn't hold it up. If the wait fails, the page tries again at growing intervals until the app has settled.
 - Anything else that changes behind the page — an app crashing later, a cloudflared or funnel dying, a new commit, project or worktree, a start made from another tab or by MCP — shows on the next Refresh or tab return.
 
@@ -144,7 +151,7 @@ The first **Start** or **Share** on such a device asks **"This device can't reac
   - A failed action (Start, Stop, Restart, Stop sharing, Save, pin, unpin) shows its error with a dismiss button; the app's next action clears it.
 - **Sections**, in this order: [Link or Links](#links), [On other devices](#share), Versions, Process ([Stop and Restart](#stop-and-restart), while the app is up, with its **port**), [Log](#log), [Settings](#settings).
 - **Versions**, when the project has worktrees: the main checkout and every worktree with its status, each leading to its own page. The one on screen is marked.
-- An id that code-hub doesn't list says so, with Back to list.
+- An id that code-hub doesn't list says so once a reload didn't bring it either, with Back to list.
 
 ### Log
 
@@ -237,7 +244,7 @@ A pinned app is in the **Pinned** section, running or not. The pins and their or
 
 ### Reorder
 
-With two or more pins the Pinned heading has a **Reorder** button (two arrows). It shows the pinned apps alone, one row each however many links they have, with a **grip** (six dots). **Done**, in the same spot, leads back, as does the browser's Back standalone. The search and Refresh are off meanwhile.
+With two or more pins the Pinned heading has a **Reorder** button (two arrows). It shows the pinned apps alone, one row each however many links they have, with a **grip** (six dots). **Done**, in the same spot, leads back, as does the browser's Back standalone. The search and Refresh, and the box of the open session's worktree, are off meanwhile.
 
 - **Drag** the grip with a mouse or a finger: the row follows the pointer, the others make room, and on release it lands in the place nearest to it, also when released outside the pinned rows or the window. Moving it to the top or bottom edge scrolls the page, until the first or last place shows whole. A press that does not really move the pointer changes nothing, and one that starts near an edge scrolls only once it moves toward that edge. Swiping anywhere but on a grip scrolls as usual.
 - **Keyboard**, on a focused grip: Space or Enter picks the row up, Up and Down move it, Space or Enter drops it. The page keeps the row in view, and a screen reader hears each place (`web: place 2 of 5`).
@@ -275,12 +282,16 @@ A link opened from another program, such as a mail client, counts as your own. A
 
 **Inside code-conductor's view** the page doesn't turn into the app: it shows **Open**, which opens a new tab.
 
+### From a worktree's menu in code-conductor
+
+**Show app** in a worktree's ⋮ menu opens [the page](#the-apps-page) of that worktree's app in code-hub. It starts nothing: Start or Open is on the page. The item is on every worktree. For one without an app, the page says that code-hub doesn't have it.
+
 ## Wide screens
 
 From 56.25rem on (900 px at normal text size), an app's page shows beside the list instead of in its place. In code-conductor the width of code-hub's own frame counts, so its side pane stays one column.
 
 - **Alone** the list, and Reorder, is a centred column of the usual width. With a page open the list is a pane of 340 to 420 px and the page has the rest, its content up to 45rem wide. That is as wide as it needs to be, whatever code-conductor's session width.
-- **Each pane scrolls by itself.** The row of the open app is marked. Another row opens that app in the page's pane, from its start.
+- **Each pane scrolls by itself.** The row of the open app is marked, also on top as the open session's worktree. Another row opens that app in the page's pane, from its start.
 - **Closing:** [the ways back to the list](#the-apps-page) close the page. The list keeps its scroll position and the focus goes to the row of the app that was open, also where that row is scrolled away. The browser's Back closes the page however many apps were opened one after another.
 - **Start and Stop on the page** move the app's row in the list as they do [from the list](#what-moves-and-when), but the list doesn't scroll after it. One row or heading that stays in its section keeps its place on screen: the one in use in the list, else the first on screen. With none in use, and any of the search and Refresh on screen, the scroll position stays instead. Other rows can still shift, where the app's row left a gap or needs room. The page stays still as well, whichever side was pressed.
 - **Reorder** closes the page and has the list's place alone; **Done** leads back to the list.

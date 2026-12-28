@@ -44,6 +44,13 @@ test('conductor.plugin.json: required top-level fields', async () => {
   assert.equal(manifest.mcp.scope, 'project');
 });
 
+// Invariant: cc shows one item of code-hub, on worktrees only, and it leads to the page that reads what cc adds to the address.
+test('conductor.plugin.json: one menu item, for a worktree, at the UI\'s own path', async () => {
+  const { menuItems, frontend } = await readJson('conductor.plugin.json');
+  assert.deepEqual(menuItems.map(({ scope, path: at }) => ({ scope, at })), [{ scope: 'worktree', at: frontend.path }]);
+  assert.ok(menuItems[0].label);
+});
+
 test('conductor.plugin.json: mcp.tools declare the expected tools with shallow schemas', async () => {
   const manifest = await readJson('conductor.plugin.json');
   const names = manifest.mcp.tools.map((t) => t.name);

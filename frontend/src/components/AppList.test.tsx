@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { CLOSED_SECTIONS_KEY } from '@/lib/useClosedSections';
 import type { App as AppT } from '@/lib/types';
-import { app, far, isOff, json, listing, passHold, rows, says, setWidth, stubFetch } from '@/test/fixtures';
+import { app, fakeCc, far, isOff, json, listing, passHold, rows, says, setWidth, stubFetch, worktree } from '@/test/fixtures';
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); Reflect.deleteProperty(document, 'visibilityState'); });
 
@@ -684,5 +684,104 @@ describe('refusals', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('nope');
     await user.click(screen.getByRole('button', { name: 'Back to list' }));
     expect(await screen.findByRole('button', { name: says('web, Not running') })).toBeTruthy();
+  });
+});
+
+describe('the open session\'s worktree', () => {
+  const route = (id: string) => ({ routes: [{ name: 'Main', path: '/', urls: [`http://127.0.0.1:5000/${id}`] }] });
+  const up = { status: 'running' } as const;
+  const apps = (over: Partial<AppT> = {}) => [app({ id: 'web' }), app({ id: 'api', ...up }), worktree('web:one', { ...route('one'), ...over }), worktree('web:two', { ...route('two'), ...up })];
+  const session = (key: string | null) => ({ project: 'web', worktree: key });
+  const top = () => screen.queryByRole('heading', { name: "This session's worktree" })?.closest('section') ?? null;
+  const main = () => top()!.querySelector('[data-main]')!.getAttribute('aria-label');
+  async function open(listed: AppT[], key: string | null, more: Parameters<typeof stubFetch>[0] = {}) {
+    const cc = fakeCc();
+    cc.tell(session(key));
+    const page = await mount({ 'GET api/apps': listing(listed), ...more });
+    return { ...page, tell: (next: string | null) => act(async () => cc.tell(session(next))) };
+  }
+
+  // Invariant: a stopped worktree of the open session is the first row, once, with its main button, and stays there through a Start here and a Stop here.
+  it('on top through Start and Stop', async () => {
+    const { user, routes } = await open(apps(), 'one', {
+      'POST api/apps/web%3Aone/start': () => { routes['GET api/apps'] = listing(apps(up)); return json({ id: 'web:one' }); },
+      'POST api/apps/web%3Aone/stop': () => { routes['GET api/apps'] = listing(apps()); return json({ id: 'web:one' }); },
+    });
+    const order = ['web:one', 'api', 'web:two', 'web'];
+    expect(rows()).toStrictEqual(order);
+    expect(main()).toBe('Start web — code-conductor/one');
+    expect(heading(/^Also running 2 apps/)).toBeTruthy();
+    passHold();
+    await user.click(within(top()!).getByRole('button', { name: /^Start/ }));
+    await waitFor(() => expect(main()).toBe('Open web — code-conductor/one'));
+    expect(rows()).toStrictEqual(order);
+    await user.click(screen.getByRole('button', { name: says(/^one, /) }));
+    await user.click(await screen.findByRole('button', { name: 'Stop' }));
+    await screen.findByRole('button', { name: 'Start' });
+    await user.click(screen.getByRole('button', { name: 'Back to list' }));
+    await waitFor(() => expect(rows()).toStrictEqual(order));
+    expect(main()).toBe('Start web — code-conductor/one');
+  });
+
+  // Invariant: a change of session swaps the top row and moves no other, without a request for a worktree that is listed; a
+  // session in a main checkout has no top row.
+  it('a change of session', async () => {
+    const { calls, tell } = await open(apps(up), 'one');
+    expect(rows()).toStrictEqual(['web:one', 'api', 'web:two', 'web']);
+    await tell('two');
+    expect(rows()).toStrictEqual(['web:two', 'api', 'web:one', 'web']);
+    await tell(null);
+    expect(top()).toBeNull();
+    expect(rows()).toStrictEqual(['api', 'web:one', 'web:two', 'web']);
+    expect(heading(/^Running now 3 apps/)).toBeTruthy();
+    expect(gets(calls)).toBe(1);
+  });
+
+  // Invariant: a worktree that isn't in the listing is looked for once, whatever comes of it, and again only for another session.
+  it('a worktree that is not listed', async () => {
+    const { routes, calls, tell } = await open(apps(), 'one');
+    await tell('gone');
+    await waitFor(() => expect(gets(calls)).toBe(2));
+    expect(top()).toBeNull();
+    await tell('gone');
+    await tabReturn();
+    expect(gets(calls)).toBe(3); // the tab return's own
+    routes['GET api/apps'] = listing([...apps(), worktree('web:new')]);
+    await tell('new');
+    await waitFor(() => expect(rows()[0]).toBe('web:new'));
+    expect(gets(calls)).toBe(4);
+  });
+
+  // Invariant: a change of session moves nothing among the results of a search, and shows once it is cleared.
+  it('during a search', async () => {
+    const { user, tell } = await open(apps(up), 'one');
+    await user.type(search(), 'web');
+    expect(rows()).toStrictEqual(['web:one', 'web:two', 'web']);
+    await tell('two');
+    expect(rows()).toStrictEqual(['web:one', 'web:two', 'web']);
+    expect(top()).toBeNull();
+    await user.clear(search());
+    expect(rows()[0]).toBe('web:two');
+    expect(top()).toBeTruthy();
+  });
+
+  // Invariant: a section stays folded when the change of session brings an app into it.
+  it('a folded section stays folded', async () => {
+    localStorage.setItem(CLOSED_SECTIONS_KEY, '["running"]');
+    const { tell } = await open(apps(up), 'one');
+    await tell('two');
+    expect(rows()).toStrictEqual(['web:two', 'web']);
+    expect(heading(/^Also running 2 apps/).getAttribute('aria-expanded')).toBe('false');
+  });
+
+  // Invariant: beside the list, the page that is open stays when the session changes.
+  it('leaves the open page alone', async () => {
+    setWidth(1280);
+    history.replaceState(null, '', '/?app=web%3Aone');
+    const { tell } = await open(apps(up), 'one');
+    expect(top()!.querySelector('[data-row]')!.getAttribute('aria-current')).toBe('page');
+    await tell('two');
+    expect(top()!.querySelector('[data-row]')!.getAttribute('aria-current')).toBeNull();
+    expect(screen.getByRole('article', { name: /one/ })).toBeTruthy();
   });
 });

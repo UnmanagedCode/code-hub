@@ -1,18 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { ActionError, BusyAction } from '@/hub';
-import { app, far, link } from '@/test/fixtures';
+import { app, far, link, worktree } from '@/test/fixtures';
 import { keepPlan, linkHits, linksShown, planList, rowNotes, rowStatus, rowTitle, sectionCounts, sectionTitle, type Plan } from './appList';
 import type { App, Route } from './types';
 
 const HOUR = 3_600_000;
 const NOW = Date.parse('2026-05-01T12:00:00Z');
 const ago = (hours: number) => new Date(NOW - hours * HOUR).toISOString();
-const wt = (project: string, key: string, over: Partial<App> = {}) =>
-  app({ id: `${project}:${key}`, project, name: project, isWorktree: true, branch: `code-conductor/${key}`, ...over });
+const wt = (project: string, key: string, over: Partial<App> = {}) => worktree(`${project}:${key}`, over);
 const tunnel = { url: 'https://s.example', links: [link('https://s.example')] };
 const refused = (text = 'port 3000 is busy', action: BusyAction = 'start'): ActionError => ({ action, text });
 const show = (plan: Plan) => plan.map((s) => `${s.id}: ${s.ids.join(' ')}`);
-const plan = (apps: App[], pins: string[] = [], find = '', errors: Record<string, ActionError> = {}) => show(planList(apps, pins, find, errors));
+const plan = (apps: App[], pins: string[] = [], find = '', errors: Record<string, ActionError> = {}, session: string | null = null) => show(planList(apps, pins, find, errors, session));
 const named = (...names: string[]): Route[] => names.map((name) => ({ name, path: `/${name}`, urls: [`http://127.0.0.1:5000/${name}`] }));
 const several = named('Main', 'Editor', 'Admin');
 
@@ -90,6 +89,37 @@ describe('planList', () => {
   });
 });
 
+describe('planList with a session open', () => {
+  const up = { status: 'running' } as const;
+  const others = [app({ id: 'pin' }), app({ id: 'web', ...up }), wt('web', 'other', up), app({ id: 'x' })];
+
+  // Invariant: the session's worktree is first and in no other section, whatever its state and whether or not its project is
+  // listed; everything else is where it is without a session.
+  it.each<[string, Partial<App>, Record<string, ActionError>?]>([
+    ['stopped', {}], ['starting', { status: 'starting' }], ['running', up], ['slow', { status: 'unconfirmed', error: 'x' }],
+    ['crashed', { status: 'crashed', error: 'x' }], ['refused', {}, { 'web:k': refused(), 'lost:k': refused() }], ['outdated', { ...up, outOfDate: true }],
+  ])('%s: on top, once', (_, over, errors = {}) => {
+    for (const project of ['web', 'lost']) {
+      const apps = [...others, wt(project, 'k', over)];
+      const rest = plan(others, ['pin'], '', errors);
+      expect(rest).toStrictEqual(['pinned: pin', 'running: web web:other', 'rest: x']);
+      expect(plan(apps, ['pin'], '', errors, `${project}:k`)).toStrictEqual([`session: ${project}:k`, ...rest]);
+    }
+  });
+
+  // Invariant: a main checkout and an app that isn't listed are never on top, and change nothing.
+  it.each(['pin', 'web', 'x', 'web:gone'])('%s: nothing on top', (id) => {
+    expect(plan(others, ['pin'], '', {}, id)).toStrictEqual(plan(others, ['pin']));
+  });
+
+  // Invariant: a search has no section but its own: the session's worktree is found once, first, and only when it matches.
+  it('find', () => {
+    const apps = [...others, wt('web', 'k')];
+    expect(plan(apps, ['web'], 'web', {}, 'web:k')).toStrictEqual(['found: web:k web web:other']);
+    expect(plan(apps, ['web'], 'other', {}, 'web:k')).toStrictEqual(['found: web:other']);
+  });
+});
+
 describe('keepPlan', () => {
   const at = (...apps: App[]) => ({ apps, fresh: planList(apps, [], '', {}) });
   const first = at(app({ id: 'a' }), app({ id: 'b' }), app({ id: 'c', status: 'running' }));
@@ -153,6 +183,40 @@ describe('keepPlan', () => {
   });
 });
 
+describe('keepPlan when the session changes', () => {
+  const day = (n: number) => ({ lastCommitAt: `2026-05-0${n}T00:00:00Z` });
+  const up = { status: 'running' } as const;
+  // `b` runs and `r` is down by now, and both stand where they were until a Refresh.
+  const apps = [app({ id: 'a', ...day(9) }), app({ id: 'b', ...day(7), ...up }), app({ id: 'c', ...day(3) }), app({ id: 'r' }),
+    wt('a', 'live', up), wt('a', 'bad', { status: 'crashed', error: 'x' }), wt('a', 'down'), wt('lost', 'k', day(5)), wt('a', 'next', { ...up, ...day(8) })];
+  const on = (session: string): Plan => [{ id: 'session', ids: [session] }, { id: 'running', ids: ['r', ...['a:next', 'a:live', 'a:bad'].filter((id) => id !== session)] }, { id: 'rest', ids: ['a', 'b', ...(session === 'lost:k' ? [] : ['lost:k']), 'c'] }];
+  const to = (was: Plan, session: string | null, find = '') => keepPlan(was, planList(apps, [], find, {}, session), apps);
+
+  // Invariant: the old one goes to the end of the running, to its place among the rest or out of the list, the new one leaves
+  // its section for the top, and no other app changes its section or place.
+  it.each([
+    ['a:live', ['session: a:next', 'running: r a:bad a:live', 'rest: a b lost:k c']],
+    ['a:bad', ['session: a:next', 'running: r a:live a:bad', 'rest: a b lost:k c']],
+    ['lost:k', ['session: a:next', 'running: r a:live a:bad', 'rest: a b lost:k c']],
+    ['a:down', ['session: a:next', 'running: r a:live a:bad', 'rest: a b lost:k c']],
+  ])('from %s', (from, then) => {
+    expect(show(to(on(from), 'a:next'))).toStrictEqual(then);
+  });
+  // Invariant: with no worktree's session open any more there is no top row, and the old one is where it belongs.
+  it('to none', () => {
+    expect(show(to(on('a:next'), null))).toStrictEqual(['running: r a:live a:bad a:next', 'rest: a b lost:k c']);
+  });
+  // Invariant: the same session leaves the plan the same object, whatever became of its app; so does a change during a search.
+  it('the same session, and a search', () => {
+    const was = to([], 'a:live');
+    expect(to(was, 'a:live')).toBe(was);
+    const stopped = apps.map((a) => (a.id === 'a:live' ? wt('a', 'live') : a));
+    expect(keepPlan(was, planList(stopped, [], '', {}, 'a:live'), stopped, ['a:live'])).toBe(was);
+    const found = planList(apps, [], 'a', {}, 'a:live');
+    expect(to(found, 'a:next', 'a')).toBe(found);
+  });
+});
+
 describe('sections', () => {
   const apps = [
     app({ id: 'a', status: 'running', tunnel }), app({ id: 'b', status: 'unconfirmed', error: 'x' }), app({ id: 'c', tunnel }),
@@ -170,6 +234,11 @@ describe('sections', () => {
     expect(sectionTitle([r, o], r, 0)).toBe('Running now');
     expect(sectionTitle([r, o], r, 2)).toBe('Running now or failed');
     expect(sectionTitle([r, o], o, 2)).toBe('Other apps');
+  });
+  // Invariant: under a top row the running section says "also", as it does under pins.
+  it('sectionTitle under a top row', () => {
+    const [s, r] = [{ id: 'session', ids: ['a:k'] }, { id: 'running', ids: ['b'] }] as const as unknown as Plan;
+    expect(sectionTitle([s, r], r, 0)).toBe('Also running');
   });
 });
 

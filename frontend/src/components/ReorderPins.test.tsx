@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { REORDER } from '@/lib/place';
 import type { App as AppT } from '@/lib/types';
-import { app, fakeRows, json, listing, passHold, rows, setWidth, stubFetch } from '@/test/fixtures';
+import { app, fakeCc, fakeRows, json, listing, passHold, rows, setWidth, stubFetch, worktree } from '@/test/fixtures';
 
 afterEach(() => { vi.unstubAllGlobals(); Reflect.deleteProperty(document, 'visibilityState'); });
 
@@ -100,6 +100,16 @@ describe('moving a row by its grip', () => {
     await saved();
     expect(order()).toStrictEqual(['b', 'c', 'a']);
     expect(writes(calls)).toStrictEqual([sent('a', { after: 'c' })]);
+  });
+
+  // Invariant: the open session's worktree stays on top, out of reach, and the pins are those of the list.
+  it('with a session open', async () => {
+    fakeCc().tell({ project: 'a', worktree: 'k' });
+    await mount({ 'GET api/apps': listing([...apps(), worktree('a:k')], { pins: ['c', 'a'] }) });
+    await waitFor(() => expect(rows()).toStrictEqual(['a:k']));
+    expect(document.querySelector('[data-row="a:k"]')!.closest('[inert]')).toBeTruthy();
+    expect(document.querySelector('[data-pin]')!.closest('[inert]')).toBeNull();
+    expect(order()).toStrictEqual(['c', 'a']);
   });
 
   // Invariant: the place changes halfway to the next one, up and down.
