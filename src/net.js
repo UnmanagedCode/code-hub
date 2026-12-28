@@ -351,11 +351,17 @@ export function defaultGatewayIPv4() {
   try { return parseDefaultRoute(readFileSync('/proc/net/route', 'utf8'))?.gateway ?? null; } catch { return null; }
 }
 
-// True when a TCP connection to localhost:port is accepted right now.
-export function isListening(port) {
+// True when a TCP connection to host:port is accepted right now, within
+// `timeoutMs` when one is given.
+export function answersAt(host, port, timeoutMs = 0) {
   return new Promise((resolve) => {
-    const sock = net.connect(port, '127.0.0.1');
-    sock.once('connect', () => { sock.destroy(); resolve(true); });
-    sock.once('error', () => { sock.destroy(); resolve(false); });
+    const sock = net.connect({ host, port, timeout: timeoutMs });
+    const done = (answer) => { sock.destroy(); resolve(answer); };
+    sock.once('connect', () => done(true));
+    sock.once('error', () => done(false));
+    sock.once('timeout', () => done(false));
   });
 }
+
+// True when a TCP connection to localhost:port is accepted right now.
+export const isListening = (port) => answersAt('127.0.0.1', port);

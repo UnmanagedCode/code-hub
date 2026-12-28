@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
-import { app, json, link, listing, passHold, stopClock, says, stubFetch } from '@/test/fixtures';
+import { app, far, json, link, listing, passHold, shared, stopClock, says, stubFetch } from '@/test/fixtures';
 import type { App as AppT } from '@/lib/types';
 
 const routes = [
@@ -356,20 +356,80 @@ describe('where it goes', () => {
     expect(goTo).not.toHaveBeenCalled();
     expect(screen.queryByRole('link')).toBeNull();
   });
-  // Invariant: a browser no address is known to reach stays, with the app's Open and its live share's link for the route.
-  it('on another host: Open and the share\'s link, no navigation', async () => {
-    const hostname = vi.spyOn(location, 'hostname', 'get').mockReturnValue('cc.example');
-    const links = [link('https://s.example/', { openUrl: 'https://s.example/?t=1' }), link('https://s.example/edit', { path: '/edit?x=1', openUrl: 'https://s.example/edit?x=1&t=1' })];
-    const shared = (paused: boolean) => web({ status: 'running', tunnel: { kind: 'tunnel', url: 'https://s.example', links, paused } });
-    const { goTo, relist } = open({ search: '?open=web&route=%2Fedit%3Fx%3D1', first: shared(false) });
+});
+
+describe('on a device that can\'t reach the app', () => {
+  const S = 'https://s.example';
+  const at = (over: Partial<AppT>, h: Partial<AppT['here']> = {}) => web({ here: far(h), ...over });
+  const answered = { openVia: { mode: 'tunnel' as const } };
+  const writes = (calls: ReturnType<typeof open>['calls']) => calls.filter((c) => c.method !== 'GET').map((c) => [c.url, c.body]);
+  const never = () => new Promise<Response>(() => {});
+
+  // Invariant: a trusted load with a remembered way starts and shares by itself, in one request, and goes on once to the link for the route.
+  it('remembered way: starts, makes the link, goes on to it', async () => {
+    const stub = open({
+      search: '?open=web&route=%2Fedit%3Fx%3D1', first: at({}, answered),
+      routes: { 'GET api/apps/web/settled': never, 'POST api/apps/web/reach': () => { stub.routes['GET api/apps'] = at({ status: 'starting' }, answered); return json({ id: 'web' }); } },
+    });
+    await title('Starting web');
+    await listedStarting();
+    await stub.relist(at({ status: 'running' }, { ...answered, link: 'wait' }));
+    await title('Making the link for web');
+    expect(stub.goTo).not.toHaveBeenCalled();
+    const tunnel = { ...shared(S), links: [link(S), link(`${S}/edit?x=1`, { path: '/edit?x=1', openUrl: `${S}/edit?x=1&t=1` })] };
+    await stub.relist(at({ status: 'running', tunnel }, { ...answered, link: 'yes' }));
+    await waitFor(() => expect(stub.goTo.mock.calls).toStrictEqual([[`${S}/edit?x=1&t=1`]]));
+    expect(writes(stub.calls)).toStrictEqual([['api/apps/web/reach', {}]]);
+  });
+  // Invariant: the same for an app that is already up.
+  it('already up: shares it by itself, once', async () => {
+    const { calls, relist } = open({ first: at({ status: 'running' }, answered), routes: { 'POST api/apps/web/reach': { id: 'web' } } });
+    await waitFor(() => expect(writes(calls)).toStrictEqual([['api/apps/web/reach', {}]]));
+    await relist(at({ status: 'running' }, answered));
     await title('web is running');
-    expect(screen.getByText(/may not reach it/)).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe('http://127.0.0.1:5000/edit?x=1');
-    expect(screen.getByRole('link', { name: 'Open the shared link' }).getAttribute('href')).toBe('https://s.example/edit?x=1&t=1');
-    await relist(shared(true));
-    await waitFor(() => expect(screen.queryByRole('link', { name: 'Open the shared link' })).toBeNull());
+    expect(writes(calls)).toHaveLength(1);
+  });
+  // Invariant: with no way remembered a trusted load asks, once; Cancel starts nothing and shows the list.
+  it.each(['stopped', 'running'] as const)('no answer yet, %s: asks once, and Cancel shows the list', async (status) => {
+    const user = userEvent.setup();
+    const { calls, relist } = open({ first: at({ status }) });
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByRole('button', { name: 'Start without sharing' })).toBeNull();
+    await relist(at({ status }));
+    passHold();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByRole('button', { name: says(/^web, /) })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(location.search).toBe('');
+    expect(writes(calls)).toStrictEqual([]);
+  });
+  // Invariant: a load the server didn't vouch for neither shares nor asks before a tap.
+  it.each([['stopped', 'Start'], ['running', /^Share /]] as const)('untrusted load, %s: waits for a tap', async (status, name) => {
+    const user = userEvent.setup();
+    const { calls, relist } = open({ meta: false, first: at({ status }, answered), routes: { 'POST api/apps/web/reach': { id: 'web' } } });
+    await title(/^web is /);
+    await relist(at({ status }, answered));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(writes(calls)).toStrictEqual([]);
+    passHold();
+    await user.click(screen.getByRole('button', { name }));
+    await waitFor(() => expect(writes(calls)).toStrictEqual([['api/apps/web/reach', {}]]));
+  });
+  // Invariant: a failed link says why, can be tried again as it was, or another way.
+  it('no link: the reason, Try again and Share another way', async () => {
+    const user = userEvent.setup();
+    const failed = at({ status: 'running', tunnel: shared(S) }, { ...answered, link: 'unanswered', linkError: 'The link does not answer yet.' });
+    const { calls, goTo } = open({ first: failed, routes: { 'POST api/apps/web/reach': { id: 'web' } } });
+    await title('web has no link yet');
+    expect(screen.getByRole('alert').textContent).toContain('The link does not answer yet.');
+    passHold();
+    await user.click(screen.getByRole('button', { name: /^Try again/ }));
+    await waitFor(() => expect(writes(calls)).toStrictEqual([['api/apps/web/reach', {}]]));
+    await title('web has no link yet');
+    await user.click(button('Share another way'));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    expect(writes(calls)).toHaveLength(1);
     expect(goTo).not.toHaveBeenCalled();
-    hostname.mockRestore();
   });
 });
 

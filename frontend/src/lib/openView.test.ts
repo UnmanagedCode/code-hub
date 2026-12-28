@@ -1,17 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { BusyAction } from '@/hub';
 import { ARRIVAL, nextPast, openView, type OpenFacts, type Past } from './openView';
-import { app } from '@/test/fixtures';
+import { app, far, here, shared } from '@/test/fixtures';
 import type { App } from './types';
 
 const routes = [
   { name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/', 'http://192.0.2.1:5000/'] },
   { name: 'Editor', path: '/edit', urls: ['http://127.0.0.1:5000/edit', 'http://192.0.2.1:5000/edit'] },
 ];
+const at = (hostname: string) => ({ hostname, origin: `http://${hostname}:7000` });
 const web = (over: Partial<App> = {}) => app({ id: 'web', routes, ...over });
 const view = (a: App | null, over: Partial<OpenFacts> = {}) => openView({
   link: { app: 'web', route: null }, apps: a ? [a] : [], offline: false, busy: undefined, actionError: undefined,
-  past: ARRIVAL, mayStart: false, pageHost: 'localhost', framed: false, ...over,
+  past: ARRIVAL, mayStart: false, page: at('localhost'), framed: false, ...over,
 });
 /** The past after these listings and actions, in order. */
 const after = (...steps: [Partial<App>, BusyAction?][]): Past => steps.reduce((p, [over, busy]) => nextPast(p, web(over), busy), ARRIVAL);
@@ -83,7 +84,7 @@ describe('after a start', () => {
   });
   // Invariant: slow says why, and goes on once the app is ready.
   it('slow: the reason; ready: goes on', () => {
-    expect(view(web({ status: 'unconfirmed', error: 'no answer' }), { past: after([{}, 'start']) })).toStrictEqual({ kind: 'slow', reason: 'no answer', reachable: true });
+    expect(view(web({ status: 'unconfirmed', error: 'no answer' }), { past: after([{}, 'start']) })).toStrictEqual({ kind: 'slow', reason: 'no answer', unreached: false });
     expect(view(web({ status: 'ready' }), { past: after([{ status: 'unconfirmed' }]) }).kind).toBe('go');
   });
   // Invariant: an app stopped on its way up is not started again by the page.
@@ -107,13 +108,49 @@ describe('after a start', () => {
 describe('where the page is', () => {
   // Invariant: a frame never turns into the app.
   it('in a frame: shows it running', () => {
-    expect(view(web({ status: 'running' }), { framed: true })).toStrictEqual({ kind: 'running', reachable: true });
+    expect(view(web({ status: 'running' }), { framed: true })).toStrictEqual({ kind: 'running', unreached: false, share: false });
   });
-  // Invariant: a browser that no address is known to reach stays on the page; one on the app's host goes on.
+  // Invariant: a page on the app's host goes to the address with that name; one no address has the name of stays.
   it('on another host: by the host name', () => {
-    expect(view(web({ status: 'running' }), { pageHost: 'cc.example' })).toStrictEqual({ kind: 'running', reachable: false });
-    expect(view(web({ status: 'unconfirmed', error: 'x' }), { pageHost: 'cc.example' })).toMatchObject({ kind: 'slow', reachable: false });
-    expect(view(web({ status: 'running' }), { pageHost: '192.0.2.1' })).toStrictEqual({ kind: 'go', url: routes[0].urls[1] });
+    expect(view(web({ status: 'running' }), { page: at('192.0.2.1') })).toStrictEqual({ kind: 'go', url: routes[0].urls[1] });
+    expect(view(web({ status: 'running' }), { page: at('cc.example') }).kind).toBe('running');
+  });
+});
+
+describe('on a device that can\'t reach the app', () => {
+  const S = 'https://s.example';
+  const up = (over: Partial<App['here']> = {}, more: Partial<App> = {}) => web({ status: 'running', here: far(over), ...more });
+  // Invariant: it goes on to the share's link for the linked route once that works, and follows one on its way.
+  it('goes on to the link', () => {
+    const tunnel = shared(S, {}, '/', '/edit');
+    expect(view(up({ link: 'wait' }, { tunnel }))).toStrictEqual({ kind: 'linking' });
+    expect(view(up({ link: 'yes' }, { tunnel }), { link: { app: 'web', route: '/edit' } })).toStrictEqual({ kind: 'go', url: `${S}/edit?__hubauth=t` });
+  });
+  // Invariant: an app that is already up is shared without a tap only on arrival, and only when this load may.
+  it('up, no link: shares by itself once, where it may', () => {
+    const running = (share: boolean) => ({ kind: 'running', unreached: true, share });
+    expect(view(up(), { mayStart: true })).toStrictEqual(running(true));
+    expect(view(up())).toStrictEqual(running(false));
+    expect(view(up(), { mayStart: true, busy: 'share' })).toStrictEqual({ kind: 'linking' });
+    const seen = (...heres: App['here'][]) => heres.reduce((p, h) => nextPast(p, web({ status: 'running', here: h }), undefined), ARRIVAL);
+    expect(view(up(), { mayStart: true, past: seen(here({ direct: 'check' })) })).toStrictEqual(running(true));
+    for (const before of [far({ link: 'yes' }), far({ link: 'wait' }), here()]) expect(view(up(), { mayStart: true, past: seen(before) })).toStrictEqual(running(false));
+  });
+  // Invariant: a link that failed says why, a refusal of this page's own request before an older reason.
+  it('no link: the reason', () => {
+    expect(view(up({ linkError: 'cloudflared is gone' }), { mayStart: true })).toStrictEqual({ kind: 'noLink', reason: 'cloudflared is gone' });
+    expect(view(up({ link: 'unanswered', linkError: 'no answer' }))).toStrictEqual({ kind: 'noLink', reason: 'no answer' });
+    const past = nextPast(ARRIVAL, up(), 'share');
+    expect(view(up({ linkError: 'old' }), { past, actionError: 'refused' })).toStrictEqual({ kind: 'noLink', reason: 'refused' });
+  });
+  // Invariant: a slow app says so, and that this device doesn't reach it.
+  it('slow', () => {
+    expect(view(up({}, { status: 'unconfirmed', error: 'x' }))).toStrictEqual({ kind: 'slow', reason: 'x', unreached: true });
+  });
+  // Invariant: an app that was up under the page and went down is not started by it, though nothing was asked for.
+  it('up without a link, then down: starts nothing', () => {
+    const past = [up(), web({ here: far() })].reduce((p, a) => nextPast(p, a, undefined), ARRIVAL);
+    expect(view(web({ here: far() }), { mayStart: true, past })).toMatchObject({ kind: 'stopped', start: false });
   });
 });
 

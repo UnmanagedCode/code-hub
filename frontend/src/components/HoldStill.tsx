@@ -1,6 +1,7 @@
 import { Component, createRef, type MouseEvent, type ReactNode } from 'react';
 import { hold, holding } from '@/lib/heldStyle';
 import { HOLD_MS } from '@/lib/hold';
+import { DIALOG } from '@/lib/useDialogHold';
 
 type Boxes = Map<Element, DOMRect>;
 interface Before {
@@ -29,22 +30,32 @@ const inList = (place: string) => place === 'list' || place === 'reorder';
  * Keeps a tap from landing on something that has just moved under it. Whatever its content changes to, the row in use
  * keeps its place on screen (with none in use, the search and Refresh do, or once these are scrolled away the first row in
  * view), a control that is new to its spot takes no tap for a moment, and a focus whose control went
- * away is handed on. `place` names what shows. Its parent must hold all the state that can change the layout.
+ * away is handed on. `place` names what shows, `asked` the app that a dialog is about: its row is the one in use until the
+ * page itself is pressed again. Its parent must hold all the state that can change the layout.
  */
 // A class, since only `getSnapshotBeforeUpdate` sees the layout as it is right before a commit changes it.
-export class HoldStill extends Component<{ place: string; children: ReactNode }> {
+export class HoldStill extends Component<{ place: string; asked?: string; children: ReactNode }> {
   private root = createRef<HTMLDivElement>();
   private end = createRef<HTMLDivElement>();
   private room: Animation | null = null;
   /** Where the pointer was last; null once a key was pressed or a touch became a scroll. */
   private pointer: { x: number; y: number } | null = null;
+  /** The app the last dialog was about. */
+  private asked: string | undefined;
   /** What a click is being handled for. */
   private clicked: string | undefined;
   /** The controls as they were before each recent change. */
   private kept: { at: number; controls: Boxes }[] = [];
 
-  private onPointer = (e: PointerEvent) => { this.pointer = { x: e.clientX, y: e.clientY }; };
-  private forgetPointer = () => { this.pointer = null; };
+  private onPointer = (e: PointerEvent) => {
+    if (document.querySelector(DIALOG)) return; // it is the dialog's
+    if (e.type === 'pointerdown') this.asked = undefined;
+    this.pointer = { x: e.clientX, y: e.clientY };
+  };
+  private forgetPointer = () => {
+    this.pointer = null;
+    if (!document.querySelector(DIALOG)) this.asked = undefined;
+  };
 
   componentDidMount() {
     window.addEventListener('pointerdown', this.onPointer, true);
@@ -67,7 +78,8 @@ export class HoldStill extends Component<{ place: string; children: ReactNode }>
   }
 
   componentDidUpdate({ place: was }: { place: string }, _: unknown, before: Before) {
-    const { place } = this.props;
+    const { place, asked } = this.props;
+    if (asked) this.asked = asked;
     // Within Reorder its own drag code scrolls.
     if (!inList(was) || !inList(place)) hold(this.room!, height(0));
     else if (!(was === 'reorder' && place === 'reorder')) this.keepPlace(before);
@@ -85,10 +97,11 @@ export class HoldStill extends Component<{ place: string; children: ReactNode }>
     const root = this.root.current!;
     const top = (el: Element) => el.getBoundingClientRect().top;
     const under = this.pointer && document.elementFromPoint(this.pointer.x, this.pointer.y);
-    const focus = this.still(keyOf(focused));
+    const inView = (el: Element | null) => (el && top(el) >= 0 && top(el) < window.innerHeight ? el : null);
     const inUse = this.still(this.clicked)
+      ?? inView(this.still(this.asked && `app:${this.asked}`))
       ?? (under && root.contains(under) ? under.closest(STILL) : null)
-      ?? (focus && top(focus) >= 0 && top(focus) < window.innerHeight ? focus : null);
+      ?? inView(this.still(keyOf(focused)));
     const bar = root.querySelector(BAR);
     if (!inUse && bar && bar.getBoundingClientRect().bottom > 0) return null;
     const el = inUse ?? [...root.querySelectorAll(STILL)].find((e) => top(e) >= 0);

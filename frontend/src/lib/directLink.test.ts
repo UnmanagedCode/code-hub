@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { directLinkUrl, openTarget, parseDirectLink, takeAutoStart } from './directLink';
+import { shared } from '@/test/fixtures';
+import { directLinkUrl, openTarget, parseDirectLink, sharedTarget, takeAutoStart } from './directLink';
 
 afterEach(() => { vi.restoreAllMocks(); document.head.replaceChildren(); });
 
@@ -42,6 +43,16 @@ describe('openTarget', () => {
     }
     expect(openTarget(route(), 'localhost')).toBe(null);
   });
+});
+
+// Invariant: a LAN share opens at the address the page itself is at, whichever of its addresses the link names; a public link stays as it is.
+it('sharedTarget: the page\'s own address of a LAN share', () => {
+  const route = { name: 'Main', path: '/edit', urls: [] };
+  const lan = shared('https://192.0.2.1:5001', { kind: 'lan', urls: ['https://192.0.2.1:5001', 'https://192.0.2.2:5001'] }, '/', '/edit');
+  expect(sharedTarget(lan, route, '192.0.2.2')).toBe('https://192.0.2.2:5001/edit?__hubauth=t');
+  expect(sharedTarget(lan, route, '192.0.2.1')).toBe('https://192.0.2.1:5001/edit?__hubauth=t');
+  expect(sharedTarget(shared('https://s.example', {}, '/edit'), route, '192.0.2.2')).toBe('https://s.example/edit?__hubauth=t');
+  expect(sharedTarget(null, route, '192.0.2.2')).toBe(null);
 });
 
 describe('takeAutoStart', () => {

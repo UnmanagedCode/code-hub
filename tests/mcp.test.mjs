@@ -280,6 +280,16 @@ test('list_apps leaves out the card pins', async (t) => {
   assert.ok(!('pins' in list));
 });
 
+// Invariant: what an app is to the device that asks is told to a page only: list_apps has no page.
+test('list_apps leaves out what a page\'s device can open', async (t) => {
+  const { base } = await boot(t);
+  const rest = await (await fetch(`${base}/api/apps`)).json();
+  const mcp = await listJson(base);
+  assert.ok('bridgeCheckUrl' in rest && rest.apps.every((a) => a.here));
+  assert.ok(!('bridgeCheckUrl' in mcp) && mcp.apps.every((a) => !('here' in a)));
+});
+
+
 // Invariant: text is prose that keeps the field names agents rely on and
 // declares its one omission (the QR).
 test('list_apps text is prose naming each app, its status and share credentials', async (t) => {

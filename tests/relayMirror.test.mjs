@@ -13,7 +13,7 @@ import * as bridgeForward from '../src/bridgeForward.js';
 import { unregisterInMemory } from '../src/projects.js';
 import {
   requirePython, startRelay, canConnect, waitFor, useConductorOverlay, resetConductorOverlay,
-  mkRoot, rmRoot, mkProject, fakeAppCmd, fakeCloudflaredBin, fakeTailscaleBin, ALT_LOOPBACK, altLoopbackBindable, listeningAddrs,
+  mkRoot, rmRoot, mkProject, fakeAppCmd, fakeCloudflaredBin, fakeTailscaleBin, ALT_LOOPBACK, altLoopbackBindable, listeningAddrs, pidAlive,
 } from './helpers.mjs';
 import * as loopbackMirror from '../src/loopbackMirror.js';
 import { storeRoot } from '../src/projects.js';
@@ -315,3 +315,63 @@ test('M10: a LAN-shared app keeps its mirror as the Start URL; without the relay
   await relay.stop('SIGKILL');
   await waitFor(async () => (await listedApp(base)).urls[0] === `http://localhost:${port}`, { timeout: 3000 });
 });
+
+// Invariant: to a page on localhost a mirrored app opens directly; without the relay, in a
+// container with bridge addresses only, it doesn't, and no LAN share reaches another device.
+test('M11: what a localhost page is told with a relay and without', async (t) => {
+  if (!requirePython(t)) return;
+  t.mock.method(os, 'networkInterfaces', () => ({ eth0: [{ family: 'IPv4', address: '172.17.0.5', internal: false }] }));
+  const { base: atAddress, relay } = await boot(t);
+  const base = atAddress.replace('127.0.0.1', 'localhost'); // the relay advertises 127.0.0.1 as a LAN address
+  await startApp();
+  await mirrorPort(base);
+  const lan = (app) => app.here.ways.find((w) => w.mode === 'lan');
+  const mirrored = await listedApp(base);
+  assert.equal(mirrored.here.direct, 'yes');
+  assert.equal(lan(mirrored).forOthers, true); // the host's network is there, this page isn't on it
+  await relay.stop();
+  await waitFor(() => hostRelay.status().state !== 'up', { timeout: 4000 });
+  const bare = await listedApp(base);
+  assert.equal(bare.here.direct, 'no');
+  assert.ok(lan(bare).problem);
+  assert.equal(lan(bare).forOthers, false);
+});
+
+// Invariant: a listing that waits for a mirror while its app restarts leaves
+// the new process listed, shared and stoppable.
+for (const shared of [true, false]) {
+  test(`M12: a restart during a listing's wait for the mirror keeps the ${shared ? 'shared' : 'unshared'} app`, async (t) => {
+    process.env.CODEHUB_CLOUDFLARED_BIN = fakeCloudflaredBin;
+    process.env.CODEHUB_TAILSCALE_BIN = fakeTailscaleBin;
+    const root = await mkRoot();
+    await mkProject(root, 'app', { start: fakeAppCmd() });
+    await appManager.init();
+    const groups = []; // what a lost record would leave behind
+    let arrive, release;
+    const waiting = new Promise((r) => { arrive = r; });
+    const held = new Promise((r) => { release = r; });
+    t.after(async () => {
+      release();
+      loopbackMirror._setReady(null);
+      await appManager.stop('app').catch(() => {});
+      for (const pid of groups) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } }
+      await rmRoot(root);
+    });
+    groups.push((await appManager.start('app')).pgid);
+    await appManager.awaitSettled('app');
+    const link = shared ? (await appManager.share('app', { mode: 'tunnel' })).url : null;
+    if (shared) groups.push(appManager._record('app').tunnel.pid);
+    loopbackMirror._setReady(() => { arrive(); return held; });
+    const listing = appManager.list({ pageHost: 'localhost' });
+    await waiting;
+    const { pid, pgid } = await appManager.restart('app');
+    groups.push(pgid);
+    release();
+    await listing;
+    const app = (await appManager.list()).apps.find((a) => a.id === 'app');
+    assert.notEqual(app.status, 'stopped');
+    assert.equal(app.tunnel?.url ?? null, link);
+    await appManager.stop('app');
+    await waitFor(() => !pidAlive(pid));
+  });
+}

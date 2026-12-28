@@ -30,7 +30,7 @@ describe('one of each kind', () => {
     ['stopped', {}, 'web, Not running', ['Start web']],
     ['stopped, several links', { routes: links(3) }, 'web, Not running · 3 links', ['Start web']],
     ['stopped, shared', { tunnel }, 'web, Not running, shared', ['Start web']],
-    ['running, shared', { status: 'running', tunnel }, 'web, Running, shared', ['Open web']],
+    ['running, shared', { status: 'running', tunnel }, 'web, Shared, running', ['Open web']],
     ['slow', { status: 'unconfirmed', error: 'no ready signal after 30 s' }, 'web, Slow: no ready signal after 30 s', ['Open web']],
     ['crashed', { status: 'crashed', error: 'exited with code 1\nlog' }, 'web, Failed: exited with code 1', ['Start web']],
     ['a broken manifest', { manifestError: 'bad json' }, 'web, Failed: bad json', []],

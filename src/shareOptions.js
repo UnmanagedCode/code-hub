@@ -8,6 +8,7 @@
 // from the listing (`funnelPorts`), never from a copy of its own.
 export const FUNNEL_PORTS = [443, 8443, 10000];
 export const DEFAULT_FUNNEL_PORT = 443;
+export const SHARE_MODES = ['tunnel', 'lan', 'tailscale'];
 
 function badRequest(msg) {
   const e = new Error(msg); e.statusCode = 400; return e;
@@ -27,7 +28,7 @@ export function withFunnelPortDefault(opts) {
 // kept only where they apply: `tls` for 'lan' (default true), `funnelPort` for
 // 'tailscale' (default DEFAULT_FUNNEL_PORT).
 export function validateShareOptions({ mode, auth = true, tls, funnelPort } = {}) {
-  if (mode !== 'tunnel' && mode !== 'lan' && mode !== 'tailscale') {
+  if (!SHARE_MODES.includes(mode)) {
     throw badRequest(`invalid share mode '${mode}' — must be 'tunnel', 'lan' or 'tailscale'`);
   }
   if (typeof auth !== 'boolean') throw badRequest("'auth' must be a boolean");

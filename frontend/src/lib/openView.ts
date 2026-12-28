@@ -2,29 +2,37 @@
 
 import type { BusyAction } from '@/hub';
 import { canStart, failure, isUp } from './appView';
-import { openTarget, type DirectLink } from './directLink';
+import type { DirectLink } from './directLink';
+import { mainAction, type PageAt } from './mainAction';
 import type { App, Route } from './types';
 
 /** What this page has seen and asked for. */
 export interface Past {
-  /** Nothing yet but an app that is down: the only state in which the page may start it by itself. */
+  /** Nothing yet but one that this page would have to start or share: the only state in which it may do so by itself. */
   arrival: boolean;
+  /** The app was seen up. */
+  up: boolean;
   /** The last thing asked for here. */
-  asked: 'start' | 'stop' | null;
+  asked: 'start' | 'share' | 'stop' | null;
   /** A start, this page's or another's, that hasn't led to a ready app. */
   midway: boolean;
 }
-export const ARRIVAL: Past = { arrival: true, asked: null, midway: false };
+export const ARRIVAL: Past = { arrival: true, up: false, asked: null, midway: false };
 
 /** `past` after a listing or an action; the same object when nothing changed. */
 export function nextPast(past: Past, app: App | undefined, busy: BusyAction | undefined): Past {
   const next = { ...past };
-  if (busy === 'start' || busy === 'stop') next.asked = busy;
+  if (busy === 'start' || busy === 'share' || busy === 'stop') next.asked = busy;
   if (busy === 'start') next.midway = true;
   if (app?.status === 'starting' || app?.status === 'unconfirmed') next.midway = true;
   else if (app && isUp(app.status) && !busy) next.midway = false;
-  if (busy || (app && (app.status === 'starting' || isUp(app.status)))) next.arrival = false;
-  return next.arrival === past.arrival && next.asked === past.asked && next.midway === past.midway ? past : next;
+  if (app && isUp(app.status)) {
+    next.up = true;
+    // While `check` runs the page doesn't know yet.
+    if (app.here.direct === 'yes' || (app.here.direct === 'no' && app.here.link !== 'no')) next.arrival = false;
+  } else if (past.up) next.arrival = false;
+  if (busy || app?.status === 'starting') next.arrival = false;
+  return next.arrival === past.arrival && next.up === past.up && next.asked === past.asked && next.midway === past.midway ? past : next;
 }
 
 export type OpenView =
@@ -38,9 +46,13 @@ export type OpenView =
   | { kind: 'stopped'; midway: boolean; start: boolean }
   | { kind: 'failed'; reason: string; log: string | null }
   | { kind: 'starting' }
-  /** `reachable`: this browser can open the route's address. */
-  | { kind: 'slow'; reason: string; reachable: boolean }
-  | { kind: 'running'; reachable: boolean }
+  | { kind: 'linking' }
+  /** The app is up and its link isn't. */
+  | { kind: 'noLink'; reason: string }
+  /** `unreached`: this device needs a share to open it. */
+  | { kind: 'slow'; reason: string; unreached: boolean }
+  /** `share`: the page is to see to a share now. */
+  | { kind: 'running'; unreached: boolean; share: boolean }
   /** On to the app. */
   | { kind: 'go'; url: string };
 
@@ -52,9 +64,9 @@ export interface OpenFacts {
   busy: BusyAction | undefined;
   actionError: string | undefined;
   past: Past;
-  /** This load may start the app without a tap (`takeAutoStart`). */
+  /** This load may start or share the app without a tap (`takeAutoStart`). */
   mayStart: boolean;
-  pageHost: string;
+  page: PageAt;
   /** The page is inside a frame, which must not turn into the app. */
   framed: boolean;
 }
@@ -63,7 +75,7 @@ export const linkedApp = (apps: App[] | null, link: DirectLink): App | undefined
 export const linkedRoute = (app: App, link: DirectLink): Route | undefined =>
   (link.route === null ? app.routes[0] : app.routes.find((r) => r.path === link.route));
 
-export function openView({ link, apps, offline, busy, actionError, past, mayStart, pageHost, framed }: OpenFacts): OpenView {
+export function openView({ link, apps, offline, busy, actionError, past, mayStart, page, framed }: OpenFacts): OpenView {
   if (offline) return { kind: 'offline' };
   if (!apps) return { kind: 'loading' };
   const app = linkedApp(apps, link);
@@ -80,8 +92,12 @@ export function openView({ link, apps, offline, busy, actionError, past, mayStar
     if (failed) return { kind: 'failed', ...failed };
     return { kind: 'stopped', midway: past.midway, start: mayStart && past.arrival && !busy };
   }
-  const url = openTarget(route, pageHost);
-  if (app.status === 'unconfirmed') return { kind: 'slow', reason: app.error ?? 'no ready signal', reachable: !!url };
-  if (url && !framed && !busy) return { kind: 'go', url };
-  return { kind: 'running', reachable: !!url };
+  const action = mainAction(app, busy, route, page);
+  const unreached = action.kind === 'share';
+  if (action.kind === 'wait' && action.for === 'link') return { kind: 'linking' };
+  if (unreached && actionError && past.asked === 'share') return { kind: 'noLink', reason: actionError };
+  if (unreached && app.here.linkError) return { kind: 'noLink', reason: app.here.linkError };
+  if (app.status === 'unconfirmed') return { kind: 'slow', reason: app.error ?? 'no ready signal', unreached };
+  if (action.kind === 'open' && !framed && !busy) return { kind: 'go', url: action.url };
+  return { kind: 'running', unreached, share: unreached && mayStart && past.arrival && !busy };
 }

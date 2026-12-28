@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { storeRoot, isValidFixedPort, MIN_FIXED_PORT, MAX_FIXED_PORT } from './projects.js';
-import { validateShareOptions, withFunnelPortDefault } from './shareOptions.js';
+import { SHARE_MODES, validateShareOptions, withFunnelPortDefault } from './shareOptions.js';
 import { writePrivate } from './privateFile.js';
 
 // Per-app settings: the default login a NEW share of an app starts with (see
@@ -12,9 +12,11 @@ import { writePrivate } from './privateFile.js';
 // its parent project's entry):
 //   { "<id>": { "username"?: string, "password"?: string,
 //               "autoStart"?: true, "autoShare"?: { mode, auth, tls?, funnelPort? },
-//               "port"?: number } }
+//               "port"?: number, "openVia"?: { mode, funnelPort? } } }
 // Each field is independent; `autoStart` is stored only when true, and an
-// entry with none of the five keys is deleted, never kept. `port` is the app's
+// entry with none of the keys is deleted, never kept. `openVia` is how a device
+// that can't reach the project's apps opens them (see access.js); it is written
+// by setOpenVia alone, and only a project's own entry is read for it. `port` is the app's
 // fixed port, overriding the manifest's (see appManager.start). Whether the
 // toggles and the port may be set for an id (main checkouts only) is
 // appManager's call.
@@ -137,6 +139,7 @@ function badRequest(msg) {
 }
 
 const KEYS = ['username', 'password', 'autoStart', 'autoShare', 'port'];
+const STORED_KEYS = [...KEYS, 'openVia'];
 
 // Per field: key absent → keep. username/password: null → clear, non-empty
 // string → set (trimmed). autoStart: a boolean (false clears). autoShare: null
@@ -174,22 +177,43 @@ function parseChanges(body) {
   return changes;
 }
 
-export function update(id, body) {
-  let changes;
-  try { changes = parseChanges(body); } catch (e) { return Promise.reject(e); }
+// Read-modify-write one entry: `changesFor(entry)` names the keys to set, or to
+// delete with null. Returns the entry as stored, undefined when nothing is left.
+function change(id, changesFor) {
   return serialised(async () => {
     const all = await readAll();
     const entry = { ...all[id] };
-    for (const [key, v] of Object.entries(changes)) {
+    for (const [key, v] of Object.entries(changesFor(entry))) {
       if (v === null) delete entry[key];
       else entry[key] = v;
     }
-    if (KEYS.every((k) => entry[k] === undefined)) delete all[id];
+    if (STORED_KEYS.every((k) => entry[k] === undefined)) delete all[id];
     else all[id] = entry;
     await write(all);
-    return describe(all[id]);
+    return all[id];
   });
 }
+
+export async function update(id, body) {
+  const changes = parseChanges(body);
+  return describe(await change(id, () => changes));
+}
+
+// The remembered way of an entry, or null: ask. A hand-written one that names
+// no share mode counts as none.
+export const openViaOf = (entry) => (SHARE_MODES.includes(entry?.openVia?.mode) ? entry.openVia : null);
+
+// Remember `mode` for `project`, or forget it (null). The same mode again keeps
+// its Funnel port.
+export async function setOpenVia(project, mode) {
+  if (mode !== null && !SHARE_MODES.includes(mode)) throw badRequest(`'mode' must be one of ${SHARE_MODES.join(', ')}, or null`);
+  return openViaOf(await change(project, (entry) => ({ openVia: mode && (openViaOf(entry)?.mode === mode ? entry.openVia : { mode }) })));
+}
+
+// The Funnel port the project's main checkout got, kept as its own unless one is
+// already, or the way has changed meanwhile.
+export const keepFunnelPort = (project, funnelPort) => change(project, (entry) =>
+  (openViaOf(entry)?.mode === 'tailscale' && !entry.openVia.funnelPort ? { openVia: { mode: 'tailscale', funnelPort } } : {}));
 
 export function clear(id) {
   return serialised(async () => {

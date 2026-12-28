@@ -1,18 +1,20 @@
 // App-level UI state and the actions that change it. Every map is keyed by app id, at this level so it survives
 // refreshes and going from the list to an app's page and back.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api } from '@/lib/api';
-import { isMoot } from '@/lib/appView';
+import { api, ApiError } from '@/lib/api';
+import { isMoot, isUp } from '@/lib/appView';
 import { applyCredSave, planCredSave, stepRequest, type SaveStep } from '@/lib/shareSave';
 import { credDraftFor, pruneDrafts } from '@/lib/shareState';
 import type { HubSettingsPatch } from '@/lib/hubSettingsForm';
 import type { SettingsPatch } from '@/lib/settingsForm';
 import { dropMove, visiblePins, withMove, type PinPlace } from '@/lib/pins';
+import { reachesBridge, useBridgeChecked } from '@/lib/bridgeCheck';
+import { onTap, type Question } from '@/lib/shareQuestion';
 import { useApps, type AppsFeed } from '@/lib/useApps';
 import type { CredDraft, ShareKind, ShareState, Tunnel } from '@/lib/types';
 
 /** The control an app's in-flight action belongs to (its button shows the spinner; the pin controls only dim). */
-export type BusyAction = 'start' | 'stop' | 'restart' | 'unshare' | 'save' | 'pin';
+export type BusyAction = 'start' | 'stop' | 'restart' | 'share' | 'unshare' | 'save' | 'pin';
 
 /** Why the server refused an app's last action, and which one it was. */
 export interface ActionError {
@@ -33,6 +35,16 @@ export interface Hub extends AppsFeed {
   busy: Record<string, BusyAction>;
   actionError: Record<string, ActionError>;
   start: (id: string) => Promise<void>;
+  /** The main button's Start or Share: starts the app, makes it openable on this device, or asks how to share it. */
+  press: (id: string) => Promise<void>;
+  /** The question on screen, if any. */
+  question: Question | null;
+  ask: (id: string, about: Question['about']) => void;
+  closeQuestion: () => void;
+  /** Shares the app this way, starting it first when it is down; the project remembers it. `ends`: the URL of the app's link that the question said this ends. */
+  choose: (id: string, mode: ShareKind, ends: string | null) => Promise<void>;
+  /** Sets how the project's other devices open it; null: ask. Throws to its caller, like `saveSettings`. */
+  setOpenVia: (id: string, mode: ShareKind | null) => Promise<void>;
   stop: (id: string) => Promise<void>;
   restart: (id: string) => Promise<void>;
   pin: (id: string) => Promise<void>;
@@ -86,7 +98,11 @@ const appPath = (id: string, suffix: string) => `api/apps/${encodeURIComponent(i
 /** `watched`: the app of a direct link's page (`useApps`). */
 export function HubProvider({ watched = null, children }: { watched?: string | null; children: ReactNode }) {
   const feed = useApps(watched);
-  const { data, refresh, loaded, loads } = feed;
+  const { refresh, loaded, loads } = feed;
+  const data = useBridgeChecked(feed.data);
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const [question, setQuestion] = useState<Question | null>(null);
   const [share, setShare] = useState<Record<string, ShareState>>({});
   const [credEdit, setCredEdit] = useState<Record<string, CredDraft>>({});
   const [orderKey, setOrderKey] = useState(0);
@@ -106,6 +122,7 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
   if (moot.length) setActionError(moot.reduce((m, a) => omit(m, a.id), actionError));
   // The moved app was unpinned, or left the listing.
   if (pinMove && !storedPins.includes(pinMove.id)) setPinMove(null);
+  if (question && data && !data.apps.some((a) => a.id === question.id)) setQuestion(null);
   // The stored order as of the last render, for a drop to start from.
   const storedPinsRef = useRef(storedPins);
   storedPinsRef.current = storedPins;
@@ -168,10 +185,52 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
     if (await refresh()) setOrderKey((k) => k + 1);
   }, [refresh]);
 
+  const start = useCallback((id: string) => action(id, 'start', async () => {
+    await api(appPath(id, 'start'), json('POST'));
+  }), [action]);
+  // One request, so that a phone that goes to sleep leaves nothing half done.
+  const reach = useCallback(async (id: string, choice?: { mode: ShareKind; ends: string | null }) => {
+    const app = dataRef.current?.apps.find((a) => a.id === id);
+    let asks: Question | null = null;
+    await action(id, app && isUp(app.status) ? 'share' : 'start', async () => {
+      try {
+        await api(appPath(id, 'reach'), json('POST', choice ?? {}));
+        setShareFor(id, undefined);
+      } catch (e) {
+        if (!(e instanceof ApiError && e.code === 'ASK')) throw e;
+        asks = { id, about: 'now', reason: e.message };
+      }
+    });
+    // By the listing that came since, which may show what stood in the way.
+    if (asks) setQuestion(asks);
+  }, [action, setShareFor]);
+  const press = useCallback(async (id: string) => {
+    const find = () => dataRef.current?.apps.find((a) => a.id === id);
+    let app = find();
+    const check = dataRef.current?.bridgeCheckUrl;
+    if (app?.here.direct === 'check' && check) {
+      setBusy((m) => ({ ...m, [id]: 'start' }));
+      const direct = await reachesBridge(check) ? 'yes' : 'no';
+      setBusy((m) => omit(m, id));
+      app = find();
+      if (app) app = { ...app, here: { ...app.here, direct } };
+    }
+    if (!app) return;
+    const tap = onTap(app, dataRef.current!.funnelPorts);
+    if (tap === 'ask') setQuestion({ id, about: 'now' });
+    else await (tap === 'start' ? start : reach)(id);
+  }, [start, reach]);
+
   const actions = useMemo(() => ({
-    start: (id: string) => action(id, 'start', async () => {
-      await api(appPath(id, 'start'), json('POST'));
-    }),
+    start,
+    press,
+    ask: (id: string, about: Question['about']) => setQuestion({ id, about }),
+    closeQuestion: () => setQuestion(null),
+    choose: (id: string, mode: ShareKind, ends: string | null) => reach(id, { mode, ends }),
+    setOpenVia: async (id: string, mode: ShareKind | null) => {
+      await api(appPath(id, 'open-via'), json('PUT', { mode }));
+      await refresh();
+    },
     // Stop ends any share server-side; clear it here too, or the panel would keep
     // showing the defunct URL until a re-share overwrites it.
     stop: (id: string) => action(id, 'stop', async () => {
@@ -248,9 +307,9 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
       await refresh();
     },
     dismissError: (id: string) => setActionError((m) => omit(m, id)),
-  }), [action, clearShare, refresh, setShareFor]);
+  }), [action, clearShare, press, reach, refresh, setShareFor, start]);
 
   const pinOrder = pinMove ? withMove(storedPins, pinMove) : storedPins;
-  const hub: Hub = { ...feed, share, credEdit, orderKey, reload, busy, actionError, pinMove, pinOrder, ...actions };
+  const hub: Hub = { ...feed, data, question, share, credEdit, orderKey, reload, busy, actionError, pinMove, pinOrder, ...actions };
   return <HubContext.Provider value={hub}>{children}</HubContext.Provider>;
 }

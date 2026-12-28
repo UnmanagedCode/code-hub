@@ -10,6 +10,10 @@ import * as conductorProjects from '../src/conductorProjects.js';
 import * as appSettings from '../src/appSettings.js';
 import * as hubSettings from '../src/hubSettings.js';
 import { HUB_SETTINGS_FILENAME } from '../src/hubSettings.js';
+import { _setLinkCheck } from '../src/linkCheck.js';
+
+// A fake cloudflared's link answers nowhere, and no test uses the network.
+_setLinkCheck(async () => true);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES = path.join(__dirname, 'fixtures');

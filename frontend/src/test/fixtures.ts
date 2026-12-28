@@ -2,7 +2,7 @@
 import { fireEvent } from '@testing-library/react';
 import { vi } from 'vitest';
 import { HOLD_MS } from '@/lib/hold';
-import type { App, AppsResponse, ShareLink } from '@/lib/types';
+import type { App, AppsResponse, Here, ShareLink, Tunnel } from '@/lib/types';
 
 export const app = (over: Partial<App> = {}): App => ({
   id: 'demo',
@@ -27,7 +27,26 @@ export const app = (over: Partial<App> = {}): App => ({
   error: null,
   manifestError: null,
   alwaysOn: false,
+  here: here(),
   ...over,
+});
+
+/** A device that reaches the app itself, with every way to share it open, unless `over` says otherwise. */
+export const here = (over: Partial<Here> = {}): Here => ({
+  direct: 'yes',
+  link: 'no',
+  linkError: null,
+  openVia: null,
+  ways: (['tailscale', 'tunnel', 'lan'] as const).map((mode) => ({ mode, problem: null, forOthers: false })),
+  ...over,
+});
+/** A device that doesn't. */
+export const far = (over: Partial<Here> = {}): Here => here({ direct: 'no', ...over });
+
+/** A share with a link for each path. */
+export const shared = (url: string, over: Partial<Tunnel> = {}, ...paths: string[]): Tunnel => ({
+  kind: 'tunnel', url, auth: true, username: 'hub', password: 'pw',
+  links: (paths.length ? paths : ['/']).map((path) => link(url + (path === '/' ? '' : path), { path, openUrl: `${url}${path}?__hubauth=t` })), ...over,
 });
 
 /** A share's link for one route: plain (`openUrl` is the address) and QR-less unless `over` says otherwise. */
@@ -42,6 +61,7 @@ export const listing = (apps: App[], over: Partial<AppsResponse> = {}): AppsResp
   hubSettings: { bridgeFallback: true },
   environment: 'host',
   pins: [],
+  bridgeCheckUrl: null,
   apps,
   ...over,
 });

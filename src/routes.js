@@ -1,10 +1,12 @@
 import express from 'express';
 import * as appManager from './appManager.js';
 import * as mcp from './mcp.js';
+import { pageHostOf } from './access.js';
 import { refuseForeignWrites } from './requestOrigin.js';
 
 // Thin HTTP layer over appManager. Error convention matches code-conductor:
-// a thrown error with an optional `statusCode` becomes `{ error }`.
+// a thrown error with an optional `statusCode` becomes `{ error }`, plus `code`
+// for the one the page acts on.
 export function buildRoutes() {
   const r = express.Router();
   r.use(refuseForeignWrites);
@@ -12,13 +14,15 @@ export function buildRoutes() {
 
   const wrap = (fn) => async (req, res) => {
     try { res.json(await fn(req)); }
-    catch (e) { res.status(e.statusCode || 500).json({ error: e.message }); }
+    catch (e) { res.status(e.statusCode || 500).json({ error: e.message, ...(e.code === appManager.ASK && { code: e.code }) }); }
   };
 
   r.get('/health', wrap(() => ({ ok: true })));
 
-  r.get('/apps', wrap(() => appManager.list()));
+  r.get('/apps', wrap((req) => appManager.list({ pageHost: pageHostOf(req.headers.host) })));
   r.post('/apps/:id/start', wrap((req) => appManager.start(req.params.id)));
+  r.post('/apps/:id/reach', wrap((req) => appManager.reach(req.params.id, req.body, { pageHost: pageHostOf(req.headers.host) })));
+  r.put('/apps/:id/open-via', wrap((req) => appManager.setOpenVia(req.params.id, req.body)));
   r.post('/apps/:id/stop', wrap((req) => appManager.stop(req.params.id)));
   r.post('/apps/:id/restart', wrap((req) => appManager.restart(req.params.id)));
   r.post('/apps/:id/share', wrap((req) => appManager.share(req.params.id, { mode: req.body?.mode, auth: req.body?.auth, tls: req.body?.tls, funnelPort: req.body?.funnelPort })));

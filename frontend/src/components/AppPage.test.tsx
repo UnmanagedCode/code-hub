@@ -195,7 +195,7 @@ describe('refused URLs', () => {
     const c = pageOf('x');
     const routes = within(c).getByRole('list', { name: 'Links' });
     expect(within(routes).getAllByText('javascript:alert(1)')).toHaveLength(1);
-    expect(isOff(within(c).getByRole('button', { name: /open/i }))).toBe(true);
+    expect(isOff(within(c).getByRole('button', { name: 'Open' }))).toBe(true);
     expect(otherLinks(c)).toHaveLength(0);
     expectOnlyRealButtons(c);
   });

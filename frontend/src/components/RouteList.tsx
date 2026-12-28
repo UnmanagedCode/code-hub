@@ -5,7 +5,7 @@ import { useHub } from '@/hub';
 import { hasButton } from '@/lib/appList';
 import { isUp } from '@/lib/appView';
 import { directLinkUrl } from '@/lib/directLink';
-import { mainAction } from '@/lib/mainAction';
+import { linksReady, mainAction } from '@/lib/mainAction';
 import type { App } from '@/lib/types';
 
 const ROW = 'flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md bg-muted/50 px-3 py-2';
@@ -15,15 +15,16 @@ const MAIN = 'h-11 rounded-lg';
 export function RouteList({ app }: { app: App }) {
   const busy = useHub().busy[app.id];
   const several = app.routes.length > 1;
-  const action = mainAction(app, busy, app.routes[0], location.hostname);
-  const down = action.kind === 'start' || action.kind === 'wait';
-  const apart = app.routes.length !== 1 && (down || !app.routes.length);
+  const action = mainAction(app, busy, app.routes[0], location);
+  const apart = app.routes.length !== 1 && !(app.routes.length && linksReady(app, action));
+  const cant = action.kind === 'share' && <span className="text-sm text-muted-foreground">This device can't reach the app yet.</span>;
+  const waits = action.kind === 'wait' || action.kind === 'none';
   return (
     <ul className="flex flex-col gap-2" aria-label="Links">
       {apart && hasButton(app) && (
         <li className={ROW}>
           <span className="min-w-0 flex-[1_1_8rem] text-sm text-muted-foreground">
-            {several && (action.kind === 'wait' ? 'The links can be opened in a moment.' : `Start makes all ${app.routes.length} links available.`)}
+            {cant || (several && (waits ? 'The links can be opened in a moment.' : `Start makes all ${app.routes.length} links available.`))}
           </span>
           <MainButton app={app} action={action} className={MAIN} />
         </li>
@@ -37,8 +38,9 @@ export function RouteList({ app }: { app: App }) {
             <div className="flex min-w-0 flex-[1_1_8rem] flex-col gap-0.5">
               <span className="text-sm font-medium">{r.name}</span>
               <code className="font-mono text-xs text-muted-foreground">{r.path}</code>
+              {!apart && cant}
             </div>
-            {!apart && hasButton(app) && <MainButton app={app} action={mainAction(app, busy, r, location.hostname)} name={several ? r.name : undefined} className={MAIN} />}
+            {!apart && hasButton(app) && <MainButton app={app} action={mainAction(app, busy, r, location)} name={several ? r.name : undefined} className={MAIN} />}
             <div className="flex w-full flex-wrap items-center gap-x-3">
               {primary && <ExternalLink url={primary} className="font-mono text-sm text-primary hover:underline" />}
               {rest.map((u) => <ExternalLink key={u} url={u} className="font-mono text-xs text-muted-foreground hover:underline" />)}

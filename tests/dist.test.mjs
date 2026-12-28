@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { createServer } from '../server.js';
-import { CSP, DEFAULT_DIST } from '../src/webui.js';
+import { csp, DEFAULT_DIST } from '../src/webui.js';
 import { headTags } from './_frontendFiles.mjs';
 import { fakeCloudflaredBin, fakeTailscaleBin, mkRoot, rmRoot } from './helpers.mjs';
 
@@ -90,7 +90,7 @@ test('the server serves the built page and its assets', async (t) => {
   const base = `http://127.0.0.1:${server.address().port}`;
   const r = await fetch(`${base}/`);
   assert.equal(r.status, 200);
-  assert.equal(r.headers.get('content-security-policy'), CSP);
+  assert.equal(r.headers.get('content-security-policy'), csp());
   assert.equal(await r.text(), html);
   const local = refs().filter((u) => !HOST.includes(u));
   assert.ok(local.length >= 5, local.join(', '));
@@ -98,6 +98,6 @@ test('the server serves the built page and its assets', async (t) => {
     const a = await fetch(new URL(u, `${base}/`));
     assert.equal(a.status, 200, u);
     assert.match(a.headers.get('content-type'), TYPES[u.split('.').pop()], u);
-    assert.equal(a.headers.get('content-security-policy'), CSP, u);
+    assert.equal(a.headers.get('content-security-policy'), csp(), u);
   }
 });

@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { appsToFollow, nextPause } from './transitions';
-import { app } from '@/test/fixtures';
+import { app, far } from '@/test/fixtures';
 
 const waits = (...args: Parameters<typeof appsToFollow>) => Object.fromEntries([...appsToFollow(...args)].map(([id, f]) => [id, f.wait]));
 
@@ -39,4 +39,12 @@ test('nextPause doubles up to a bound', () => {
   expect(nextPause(1000)).toBe(2000);
   const far = nextPause(1e9);
   expect(nextPause(far)).toBe(far);
+});
+
+// Invariant: an app whose link is being checked is followed until the check settles, after its share has.
+test('appsToFollow: a link being checked', () => {
+  const at = (link: 'wait' | 'yes' | 'unanswered') => waits([app({ id: 'a', status: 'running', here: far({ link }) })], false, null);
+  expect(at('wait')).toStrictEqual({ a: 'settled' });
+  expect(at('yes')).toStrictEqual({});
+  expect(at('unanswered')).toStrictEqual({});
 });

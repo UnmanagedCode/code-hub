@@ -46,6 +46,7 @@ function send(port, method, p, headers = {}, body) {
 
 const WRITES = [
   ['POST', '/api/apps/app/start'], ['POST', '/api/apps/app/stop'], ['POST', '/api/apps/app/restart'],
+  ['POST', '/api/apps/app/reach'], ['PUT', '/api/apps/app/open-via'],
   ['POST', '/api/apps/app/share'], ['DELETE', '/api/apps/app/share'],
   ['PATCH', '/api/apps/app/share/credentials'], ['PATCH', '/api/apps/app/share/auth'],
   ['PUT', '/api/apps/app/settings'], ['DELETE', '/api/apps/app/settings'],

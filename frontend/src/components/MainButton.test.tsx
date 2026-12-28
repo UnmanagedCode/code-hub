@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '@/App';
-import { app, isOff, json, listing, passHold, stopClock, stubFetch } from '@/test/fixtures';
+import { app, far, isOff, json, listing, passHold, shared, stopClock, stubFetch } from '@/test/fixtures';
 import type { App as AppT } from '@/lib/types';
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -158,4 +158,26 @@ it('a Start that is off takes the focus and starts nothing', async () => {
   await user.click(start);
   await user.keyboard('{Enter}');
   expect(calls.filter((c) => c.method === 'POST')).toStrictEqual([]);
+});
+
+// Invariant: a tap meant for Open, on a button that has just become Share, asks nothing; a later one does.
+it('a click on what has just become Share does nothing', async () => {
+  const user = userEvent.setup();
+  stopClock();
+  const stub = stubFetch({ 'GET api/apps': web({ status: 'running', here: far({ link: 'yes' }), tunnel: shared('https://s.example') }) });
+  render(<App />);
+  await waitFor(() => expect(slot().textContent).toBe('Open'));
+  passHold();
+  stub.routes['GET api/apps'] = web({ status: 'running', here: far() });
+  await act(async () => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  Reflect.deleteProperty(document, 'visibilityState');
+  await waitFor(() => expect(slot().textContent).toBe('Share'));
+  await user.click(slot());
+  expect(screen.queryByRole('dialog')).toBeNull();
+  passHold();
+  await user.click(slot());
+  expect(await screen.findByRole('dialog')).toBeTruthy();
 });

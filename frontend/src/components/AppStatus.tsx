@@ -26,11 +26,11 @@ export function StatusDot({ app, className }: { app: App; className?: string }) 
 export const FAILED_TEXT = 'font-semibold text-destructive';
 
 /**
- * The status line, with a start's seconds. On its own, so a tick draws nothing else. `brief` leaves the reason of a
- * marked state out, for a place that gives it elsewhere.
+ * The status line, with a start's seconds. On its own, so a tick draws nothing else. `brief` leaves out the reason of a
+ * marked state and that the app is outdated, for a place that gives them elsewhere.
  */
 export function AppStatus({ app, before, after, brief = false }: { app: App; before?: string; after?: string; brief?: boolean }) {
-  const status = useStatus(app);
+  const status = useStatus(brief ? { ...app, outOfDate: false } : app);
   const { state, mark } = status;
   const text = brief && mark ? '' : status.text;
   const seconds = useElapsed(app.startingForMs, useHub().updatedAt);

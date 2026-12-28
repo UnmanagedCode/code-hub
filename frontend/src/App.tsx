@@ -4,6 +4,7 @@ import { AppList } from '@/components/AppList';
 import { AppPage } from '@/components/AppPage';
 import { HoldStill } from '@/components/HoldStill';
 import { OpenPage } from '@/components/OpenPage';
+import { ShareQuestion } from '@/components/ShareQuestion';
 import { ReorderPins } from '@/components/ReorderPins';
 import { HubProvider, useHub } from '@/hub';
 import { useAppList } from '@/lib/useAppList';
@@ -15,13 +16,13 @@ const replacePage = (url: string) => location.replace(url);
 
 /** The page for the place, and the list's state, which outlives a visit to any other place. */
 function Shown({ places: { place, openApp, openReorder, toList }, goTo }: { places: Places; goTo: (url: string) => void }) {
-  const { data } = useHub();
+  const { data, question } = useHub();
   const list = useAppList(place.kind === 'reorder');
   const { closed, toggleSection } = useClosedSections();
   if (place.kind === 'link') return <OpenPage key={JSON.stringify(place.link)} link={place.link} goTo={goTo} onLeave={toList} />;
   const reorder = place.kind === 'reorder' && data;
   return (
-    <HoldStill place={place.kind === 'app' ? `app:${place.id}` : reorder ? 'reorder' : 'list'}>
+    <HoldStill asked={question?.id} place={place.kind === 'app' ? `app:${place.id}` : reorder ? 'reorder' : 'list'}>
       {place.kind === 'app' ? <AppPage id={place.id} onOpen={openApp} onBack={toList} />
         : reorder ? <ReorderPins list={list} onDone={toList} />
         : <AppList list={list} closed={closed} onToggleSection={toggleSection} onOpen={openApp} onReorder={openReorder} />}
@@ -34,7 +35,7 @@ export function App({ goTo = replacePage }: { goTo?: (url: string) => void }) {
   const places = usePlace();
   const page = useRef<HTMLElement>(null);
   useDialogHold(page);
-  const { place } = places;
+  const { place, toList } = places;
   const link = place.kind === 'link' ? place.link.app : null;
   return (
     <HubProvider watched={link}>
@@ -43,6 +44,7 @@ export function App({ goTo = replacePage }: { goTo?: (url: string) => void }) {
         <div className="mx-auto max-w-[45rem]">
           <Shown places={places} goTo={goTo} />
         </div>
+        <ShareQuestion linked={link} onCancel={toList} />
         <Announcer only={place.kind === 'app' ? place.id : link} />
       </main>
     </HubProvider>

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { buildRoutes } from './src/routes.js';
 import { DEFAULT_DIST, mountUi, securityHeaders, terminalHandlers } from './src/webui.js';
 import * as appManager from './src/appManager.js';
+import * as bridgeCheck from './src/bridgeCheck.js';
 import * as hostRelay from './src/hostRelay.js';
 import { migrateLegacyStore } from './src/migrateStore.js';
 import { installProcessGuards } from './src/processGuard.js';
@@ -44,6 +45,7 @@ export async function start({ port = Number(process.env.PORT) || 7000, host = pr
   await migrateLegacyStore();
   await appManager.init(); // reconcile persisted running-apps against live pids
   await hostRelay.init(); // in a container or WSL 2 (NAT): find and dial the host relay, in the background
+  await bridgeCheck.init(); // before the first page: its origin is part of the CSP
   const server = createServer();
   await listenWithRetry(server, port, host);
   const addr = server.address();
