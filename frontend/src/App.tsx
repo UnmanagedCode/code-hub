@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { Announcer } from '@/components/Announcer';
 import { AppList } from '@/components/AppList';
 import { AppPage } from '@/components/AppPage';
@@ -7,26 +7,63 @@ import { OpenPage } from '@/components/OpenPage';
 import { ShareQuestion } from '@/components/ShareQuestion';
 import { ReorderPins } from '@/components/ReorderPins';
 import { HubProvider, useHub } from '@/hub';
+import { PaneContext, type PaneName } from '@/lib/pane';
 import { useAppList } from '@/lib/useAppList';
 import { useClosedSections } from '@/lib/useClosedSections';
 import { useDialogHold } from '@/lib/useDialogHold';
 import { usePlace, type Places } from '@/lib/usePlace';
+import { cn } from '@/lib/utils';
 
 const replacePage = (url: string) => location.replace(url);
 
-/** The page for the place, and the list's state, which outlives a visit to any other place. */
-function Shown({ places: { place, openApp, openReorder, toList }, goTo }: { places: Places; goTo: (url: string) => void }) {
-  const { data, question } = useHub();
+/** The column that content stands in; `capped` by code-conductor's session width, as anything is that shows alone. */
+function Column({ capped, children }: { capped: boolean; children: ReactNode }) {
+  return (
+    <div className={cn('mx-auto p-3 sm:p-4', capped && 'max-w-[var(--cc-session-width,42rem)]')}>
+      {/* A session width of `none` would pull a row's name and button apart. */}
+      <div className="@container mx-auto max-w-[45rem]">{children}</div>
+    </div>
+  );
+}
+
+/** The list or an app's page. With `wide` it scrolls by itself, else with the window. Positioned, so that what is hidden for screen readers only scrolls along. */
+function Pane({ name, wide, place, alone, children }: { name: PaneName; wide: boolean; place: string; alone: boolean; children: ReactNode }) {
+  const { question } = useHub();
+  const beside = name === 'list' ? 'w-[clamp(21.25rem,36%,26.25rem)] shrink-0 border-r' : 'min-w-0 flex-1';
+  return (
+    <div data-pane={name} data-scroll={wide ? '' : undefined} className={wide ? cn('relative h-dvh overflow-y-auto [overflow-anchor:none]', alone ? 'w-full' : beside) : undefined}>
+      <Column capped={!wide || alone}>
+        <PaneContext value={name}>
+          <HoldStill asked={question?.pane === name ? question.id : undefined} place={place} wide={wide}>{children}</HoldStill>
+        </PaneContext>
+      </Column>
+    </div>
+  );
+}
+
+/** What the place shows, and the list's state, which outlives a visit to any other place. */
+function Shown({ places: { place, wide, openApp, openReorder, toList }, goTo }: { places: Places; goTo: (url: string) => void }) {
+  const { data } = useHub();
   const { closed, toggleSection, openSection } = useClosedSections();
   const list = useAppList(place.kind === 'reorder', openSection);
-  if (place.kind === 'link') return <OpenPage key={JSON.stringify(place.link)} link={place.link} goTo={goTo} onLeave={toList} />;
+  if (place.kind === 'link') return <Column capped><OpenPage key={JSON.stringify(place.link)} link={place.link} goTo={goTo} onLeave={toList} /></Column>;
   const reorder = place.kind === 'reorder' && data;
+  const open = place.kind === 'app' ? place.id : null;
+  // Keyed, so that a pane which stays keeps its content when the other one comes or goes.
   return (
-    <HoldStill asked={question?.id} place={place.kind === 'app' ? `app:${place.id}` : reorder ? 'reorder' : 'list'}>
-      {place.kind === 'app' ? <AppPage id={place.id} onOpen={openApp} onBack={toList} />
-        : reorder ? <ReorderPins list={list} onDone={toList} />
-        : <AppList list={list} closed={closed} onToggleSection={toggleSection} onOpen={openApp} onReorder={openReorder} />}
-    </HoldStill>
+    <>
+      {(wide || open === null) && (
+        <Pane key="list" name="list" wide={wide} place={reorder ? 'reorder' : 'list'} alone={open === null}>
+          {reorder ? <ReorderPins list={list} onDone={toList} />
+            : <AppList list={list} closed={closed} current={open} onToggleSection={toggleSection} onOpen={openApp} onReorder={openReorder} />}
+        </Pane>
+      )}
+      {open !== null && (
+        <Pane key="page" name="page" wide={wide} place={`app:${open}`} alone={false}>
+          <AppPage id={open} beside={wide} onOpen={openApp} onBack={toList} />
+        </Pane>
+      )}
+    </>
   );
 }
 
@@ -35,17 +72,15 @@ export function App({ goTo = replacePage }: { goTo?: (url: string) => void }) {
   const places = usePlace();
   const page = useRef<HTMLElement>(null);
   useDialogHold(page);
-  const { place, toList } = places;
+  const { place, wide, toList } = places;
   const link = place.kind === 'link' ? place.link.app : null;
+  const open = place.kind === 'app' ? place.id : null;
   return (
     <HubProvider watched={link}>
-      <main ref={page} className="mx-auto min-h-full max-w-[var(--cc-session-width,42rem)] p-3 [overflow-anchor:none] sm:p-4">
-        {/* A session width of `none` would pull a row's name and button apart. */}
-        <div className="@container mx-auto max-w-[45rem]">
-          <Shown places={places} goTo={goTo} />
-        </div>
+      <main ref={page} className={cn('min-h-full [overflow-anchor:none]', wide && !link && 'flex')}>
+        <Shown places={places} goTo={goTo} />
         <ShareQuestion linked={link} onCancel={toList} />
-        <Announcer only={place.kind === 'app' ? place.id : link} />
+        <Announcer only={wide && open ? null : open ?? link} open={open} />
       </main>
     </HubProvider>
   );

@@ -9,6 +9,7 @@ import type { HubSettingsPatch } from '@/lib/hubSettingsForm';
 import { settingsDraftFor, settingsPatch, type SettingsDraft } from '@/lib/settingsForm';
 import { dropMove, visiblePins, withMove, type PinPlace } from '@/lib/pins';
 import { reachesBridge, useBridgeChecked } from '@/lib/bridgeCheck';
+import type { PaneName } from '@/lib/pane';
 import { onTap, type Question } from '@/lib/shareQuestion';
 import { useApps, type AppsFeed } from '@/lib/useApps';
 import type { App, AppLog, CredDraft, LogState, ShareKind, ShareState, Tunnel } from '@/lib/types';
@@ -55,14 +56,14 @@ export interface Hub extends AppsFeed {
   acted: Record<string, number>;
   actionError: Record<string, ActionError>;
   start: (id: string) => Promise<void>;
-  /** The main button's Start or Share: starts the app, makes it openable on this device, or asks how to share it. */
-  press: (id: string) => Promise<void>;
+  /** The main button's Start or Share: starts the app, makes it openable on this device, or asks how to share it. `pane`: where the button is, here and below. */
+  press: (id: string, pane: PaneName | null) => Promise<void>;
   /** The question on screen, if any. */
   question: Question | null;
-  ask: (id: string, about: Question['about']) => void;
+  ask: (id: string, about: Question['about'], pane: PaneName | null) => void;
   closeQuestion: () => void;
   /** Shares the app this way, starting it first when it is down; the project remembers it. `ends`: the URL of the app's link that the question said this ends. */
-  choose: (id: string, mode: ShareKind, ends: string | null) => Promise<void>;
+  choose: (id: string, mode: ShareKind, ends: string | null, pane: PaneName | null) => Promise<void>;
   /** Sets how the project's other devices open it; null: ask. Throws to its caller, which shows the error in place. */
   setOpenVia: (id: string, mode: ShareKind | null) => Promise<void>;
   stop: (id: string) => Promise<void>;
@@ -230,7 +231,7 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
     await api(appPath(id, 'start'), json('POST'));
   }), [action]);
   // One request, so that a phone that goes to sleep leaves nothing half done.
-  const reach = useCallback(async (id: string, choice?: { mode: ShareKind; ends: string | null }) => {
+  const reach = useCallback(async (id: string, pane: PaneName | null, choice?: { mode: ShareKind; ends: string | null }) => {
     const app = dataRef.current?.apps.find((a) => a.id === id);
     let asks: Question | null = null;
     await action(id, app && isUp(app.status) ? 'share' : 'start', async () => {
@@ -239,13 +240,13 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
         setShareFor(id, undefined);
       } catch (e) {
         if (!(e instanceof ApiError && e.code === 'ASK')) throw e;
-        asks = { id, about: 'now', reason: e.message };
+        asks = { id, about: 'now', reason: e.message, pane };
       }
     });
     // By the listing that came since, which may show what stood in the way.
     if (asks) setQuestion(asks);
   }, [action, setShareFor]);
-  const press = useCallback(async (id: string) => {
+  const press = useCallback(async (id: string, pane: PaneName | null) => {
     const find = () => dataRef.current?.apps.find((a) => a.id === id);
     let app = find();
     const check = dataRef.current?.bridgeCheckUrl;
@@ -258,16 +259,16 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
     }
     if (!app) return;
     const tap = onTap(app, dataRef.current!.funnelPorts);
-    if (tap === 'ask') setQuestion({ id, about: 'now' });
-    else await (tap === 'start' ? start : reach)(id);
+    if (tap === 'ask') setQuestion({ id, about: 'now', pane });
+    else await (tap === 'start' ? start(id) : reach(id, pane));
   }, [start, reach]);
 
   const actions = useMemo(() => ({
     start,
     press,
-    ask: (id: string, about: Question['about']) => setQuestion({ id, about }),
+    ask: (id: string, about: Question['about'], pane: PaneName | null) => setQuestion({ id, about, pane }),
     closeQuestion: () => setQuestion(null),
-    choose: (id: string, mode: ShareKind, ends: string | null) => reach(id, { mode, ends }),
+    choose: (id: string, mode: ShareKind, ends: string | null, pane: PaneName | null) => reach(id, pane, { mode, ends }),
     setOpenVia: async (id: string, mode: ShareKind | null) => {
       await api(appPath(id, 'open-via'), json('PUT', { mode }));
       await refresh();

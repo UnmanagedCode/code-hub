@@ -1,5 +1,6 @@
 // Opening an app on a device that can't reach it: what a tap on the main button does, and the question it may ask.
 
+import type { PaneName } from './pane';
 import { isUp } from './appView';
 import type { App, FunnelPort, ShareKind, Tunnel, Way } from './types';
 
@@ -31,6 +32,8 @@ export interface Question {
   id: string;
   about: 'now' | 'project';
   reason?: string;
+  /** Where it was asked from. */
+  pane: PaneName | null;
 }
 
 /** A way in a few words, for a sentence. */

@@ -7,12 +7,13 @@ import { WayButton } from '@/components/WayButton';
 import { useHub } from '@/hub';
 import { canStart, isUp } from '@/lib/appView';
 import { useDialogContentHold } from '@/lib/hold';
+import { paneSelector } from '@/lib/pane';
 import { choices, questionNotices, type Question } from '@/lib/shareQuestion';
 import type { App, ShareKind } from '@/lib/types';
 
 const SHEET = 'max-sm:top-auto max-sm:bottom-0 max-sm:max-w-full max-sm:translate-y-0 max-sm:rounded-b-none max-sm:p-4';
 
-function Asked({ app, question: { about, reason }, linked, onCancel }: { app: App; question: Question; linked: boolean; onCancel: () => void }) {
+function Asked({ app, question: { about, reason, pane }, linked, onCancel }: { app: App; question: Question; linked: boolean; onCancel: () => void }) {
   const hub = useHub();
   const title = useRef<HTMLHeadingElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -47,17 +48,17 @@ function Asked({ app, question: { about, reason }, linked, onCancel }: { app: Ap
   const pick = (mode: ShareKind) => {
     if (!now) return void remember(mode);
     hub.closeQuestion();
-    void hub.choose(app.id, mode, app.tunnel?.url ?? null);
+    void hub.choose(app.id, mode, app.tunnel?.url ?? null, pane);
   };
   return (
     <DialogContent
       className={SHEET}
       onOpenAutoFocus={(e) => { e.preventDefault(); title.current!.focus(); }}
-      // A choice moves the app's row to another section, where its button is a new one.
+      // A choice moves the app's row to another section, where its button is a new one. The app's page can stand beside it.
       onCloseAutoFocus={(e) => {
         if (opener?.isConnected || document.activeElement !== document.body) return;
         e.preventDefault();
-        document.querySelector<HTMLElement>(`[data-still="${CSS.escape(`app:${app.id}`)}"] [data-main]`)?.focus({ preventScroll: true });
+        document.querySelector<HTMLElement>(`${pane ? paneSelector(pane) : ''} [data-still="${CSS.escape(`app:${app.id}`)}"] [data-main]`)?.focus({ preventScroll: true });
       }}
       // The second tap of the double tap that brought this up, or one meant for what stood here before a change.
       onClickCapture={(e) => { if (tooSoon(e.nativeEvent)) { e.preventDefault(); e.stopPropagation(); } }}

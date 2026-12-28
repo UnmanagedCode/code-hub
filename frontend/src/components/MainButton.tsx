@@ -1,4 +1,4 @@
-import { useCallback, useRef, type KeyboardEvent, type RefObject } from 'react';
+import { useCallback, useContext, useRef, type KeyboardEvent, type RefObject } from 'react';
 import { ExternalLinkIcon, LoaderCircleIcon, PlayIcon } from 'lucide-react';
 import { ExternalLink } from '@/components/ExternalLink';
 import { Button } from '@/components/ui/button';
@@ -6,6 +6,7 @@ import { useHub } from '@/hub';
 import { useHold } from '@/lib/hold';
 import { appLabel } from '@/lib/appView';
 import type { MainAction } from '@/lib/mainAction';
+import { PaneContext } from '@/lib/pane';
 import type { App } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
@@ -27,6 +28,7 @@ export function MainButton({ app, action, name, label, quiet = false, className,
   app: App; action: MainAction; name?: string; label?: string; quiet?: boolean; className?: string; current?: RefObject<HTMLElement | null>;
 }) {
   const hub = useHub();
+  const pane = useContext(PaneContext);
   const tooSoon = useHold(action.kind);
 
   // Open is a link and the rest a button, so the element is replaced: the new one takes the old one's focus.
@@ -78,7 +80,7 @@ export function MainButton({ app, action, name, label, quiet = false, className,
       aria-disabled={waiting || off || undefined}
       aria-label={accessible}
       onKeyDown={ignoreHeldEnter}
-      onClick={(e) => { if (pressable && !off && !tooSoon(e)) void hub.press(app.id); }}
+      onClick={(e) => { if (pressable && !off && !tooSoon(e)) void hub.press(app.id, pane); }}
     >
       {waiting ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : (
         <>

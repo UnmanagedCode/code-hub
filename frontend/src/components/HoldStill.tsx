@@ -7,12 +7,16 @@ import { DIALOG } from '@/lib/useDialogHold';
 type Boxes = Map<Element, DOMRect>;
 /** Where something was: an element of the page, and its top on screen. */
 interface Spot { el: Element; top: number }
+/** A row or heading of the list, the section it stands in, and its top on screen. */
+interface Held { key: string; section: string | undefined; top: number }
 interface Before {
   scroll: number;
+  /** On an app's page: what to hold by when nothing in use can be, if the change comes from the window's width or a press in the other pane. */
+  spot: Spot | null;
   /** On an app's page: the part in use, with the control last used in it and its heading. */
   part: { name: string; used: Spot; heading: Spot } | null;
-  /** The row or heading that is to keep its place on screen, and its top; null when the page's scroll position is to stay. `inUse`: not merely the first on screen. */
-  anchor: { key: string; top: number; inUse: boolean } | null;
+  /** What is to keep its place on screen: the row or heading in use, else the first of `rest` that can. Without either the scroll position stays. */
+  anchor: { inUse: Held | null; rest: Held[] };
   controls: Boxes;
   /** The focused element, and the app it belongs to. */
   focused: Element | null;
@@ -25,10 +29,13 @@ const CONTROL = 'a, button, input, select, label';
 const STILL = '[data-still]';
 const BAR = '[data-bar]';
 const PART = 'section[data-part]';
+const PANE = '[data-pane]';
 const FOOT = '[data-foot]';
 const STRIP = '[data-strip]';
 const topOf = (el: Element) => el.getBoundingClientRect().top;
 const keyOf = (el: Element | null | undefined) => el?.closest<HTMLElement>(STILL)?.dataset.still;
+const sectionOf = (el: Element) => el.closest('section')?.querySelector<HTMLElement>(STILL)?.dataset.still;
+const heldAt = (el: Element): Held => ({ key: keyOf(el)!, section: sectionOf(el), top: topOf(el) });
 const contains = (b: DOMRect, x: number, y: number) => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom;
 const same = (a: Boxes, b: Boxes) => a.size === b.size && [...a].every(([el, was]) => {
   const now = b.get(el);
@@ -44,9 +51,12 @@ const inList = (place: string) => place === 'list' || place === 'reorder';
  * away is handed on. `place` names what shows, `asked` the app that a dialog is about: its row is the one in use until the
  * page itself is pressed again. So is a row that the page couldn't scroll far enough for, as its place then has another
  * one. Its parent must hold all the state that can change the layout.
+ *
+ * Each pane has its own, which scrolls that pane alone: what is in use in it stays in use through presses in the other, but a
+ * row that such a press sends to another section is not followed there. `wide`: whether the panes stand side by side.
  */
 // A class, since only `getSnapshotBeforeUpdate` sees the layout as it is right before a commit changes it.
-export class HoldStill extends Component<{ place: string; asked?: string; children: ReactNode }> {
+export class HoldStill extends Component<{ place: string; wide?: boolean; asked?: string; children: ReactNode }> {
   private root = createRef<HTMLDivElement>();
   private end = createRef<HTMLDivElement>();
   private room: Animation | null = null;
@@ -54,6 +64,8 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
   private pointer: { x: number; y: number } | null = null;
   /** The `data-still` of what stays in use wherever the pointer is: the app the last dialog was about, or what couldn't keep its place. */
   private staying: string | undefined;
+  /** The last press or key was in the other pane. */
+  private elsewhere = false;
   /** The control last pressed or focused. */
   private used: Element | null = null;
   /** What a click is being handled for. */
@@ -65,13 +77,18 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
 
   private onPointer = (e: PointerEvent) => {
     if (document.querySelector(DIALOG)) return; // it is the dialog's
-    if (e.type === 'pointerdown') this.staying = undefined;
+    if (e.type === 'pointerdown') this.pressed(e);
     this.pointer = { x: e.clientX, y: e.clientY };
   };
-  private forgetPointer = () => {
+  private forgetPointer = (e: Event) => {
     this.pointer = null;
-    if (!document.querySelector(DIALOG)) this.staying = undefined;
+    if (!document.querySelector(DIALOG)) this.pressed(e);
   };
+  private pressed({ target }: Event) {
+    const pane = target instanceof Element ? target.closest(PANE) : null;
+    this.elsewhere = !!pane && !pane.contains(this.root.current);
+    if (!this.elsewhere) this.staying = undefined;
+  }
 
   private onFocus = (e: FocusEvent) => {
     if (e.target instanceof Element && this.root.current!.contains(e.target)) this.used = e.target;
@@ -84,6 +101,8 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
     window.addEventListener('pointercancel', this.forgetPointer, true);
     window.addEventListener('keydown', this.forgetPointer, true);
     this.room = holding(this.end.current!, height(0));
+    // All of it is new to where it is: what brought it here may have been the first tap of a double tap.
+    this.kept = [{ at: performance.now(), controls: new Map() }];
   }
 
   componentWillUnmount() {
@@ -94,14 +113,17 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
     window.removeEventListener('keydown', this.forgetPointer, true);
   }
 
-  getSnapshotBeforeUpdate(): Before {
+  getSnapshotBeforeUpdate({ wide: was }: { wide?: boolean }): Before {
     const focused = this.root.current!.contains(document.activeElement) ? document.activeElement : null;
-    return { scroll: this.scroller().scrollTop, part: this.part(), anchor: this.anchor(focused), controls: this.controls(), focused, app: keyOf(focused), foot: !!focused?.closest(FOOT) };
+    return { scroll: this.scroller().scrollTop, part: this.part(), spot: was !== this.props.wide || this.elsewhere ? this.spot() : null, anchor: this.anchor(focused), controls: this.controls(), focused, app: keyOf(focused), foot: !!focused?.closest(FOOT) };
   }
 
   componentDidUpdate({ place: was }: { place: string }, _: unknown, before: Before) {
     const { place, asked } = this.props;
-    if (asked) this.staying = `app:${asked}`;
+    if (asked) {
+      this.staying = `app:${asked}`;
+      this.elsewhere = false;
+    }
     // Within Reorder its own drag code scrolls.
     if (was !== place && !(inList(was) && inList(place))) hold(this.room!, height(0));
     else if (inList(place) && !(was === 'reorder' && place === 'reorder')) this.keepPlace(before);
@@ -127,17 +149,15 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
 
   private anchor(focused: Element | null): Before['anchor'] {
     const root = this.root.current!;
-    const top = (el: Element) => el.getBoundingClientRect().top;
     const under = this.pointer && document.elementFromPoint(this.pointer.x, this.pointer.y);
-    const inView = (el: Element | null) => (el && top(el) >= 0 && top(el) < window.innerHeight ? el : null);
+    const inView = (el: Element | null) => (el && topOf(el) >= 0 && topOf(el) < window.innerHeight ? el : null);
     const inUse = this.still(this.clicked)
       ?? inView(this.still(this.staying))
       ?? (under && root.contains(under) ? under.closest(STILL) : null)
       ?? inView(this.still(keyOf(focused)));
     const bar = root.querySelector(BAR);
-    if (!inUse && bar && bar.getBoundingClientRect().bottom > 0) return null;
-    const el = inUse ?? [...root.querySelectorAll(STILL)].find((e) => top(e) >= 0);
-    return el ? { key: keyOf(el)!, top: top(el), inUse: !!inUse } : null;
+    const barShows = !!bar && bar.getBoundingClientRect().bottom > 0;
+    return { inUse: inUse && heldAt(inUse), rest: barShows ? [] : [...root.querySelectorAll(STILL)].filter((e) => topOf(e) >= 0).map(heldAt) };
   }
 
   private controls(): Boxes {
@@ -147,13 +167,19 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
   }
 
   /** Scrolls the anchor back to where it was, with room under the content when the page has become too short for that. */
-  private keepPlace({ anchor, scroll }: Before) {
-    this.scrollTo(() => {
-      const el = this.still(anchor?.key);
-      return el ? topOf(el) + this.scroller().scrollTop - anchor!.top : scroll;
-    });
-    const el = anchor?.inUse && this.still(anchor.key);
-    if (el && Math.abs(topOf(el) - anchor.top) >= 1) this.staying = anchor.key;
+  private keepPlace({ anchor: { inUse, rest }, scroll }: Before) {
+    const there = ({ key, section }: Held) => { const el = this.still(key); return el && sectionOf(el) === section ? el : null; };
+    const used = inUse && (this.elsewhere ? there(inUse) : this.still(inUse.key));
+    const held = used ? inUse : rest.find(there);
+    this.scrollTo(() => (held ? topOf(this.still(held.key)!) + this.scroller().scrollTop - held.top : scroll));
+    if (used && Math.abs(topOf(used) - inUse!.top) >= 1) this.staying = inUse!.key;
+  }
+
+  /** The first heading or control on screen in the parts of an app's page. */
+  private spot(): Spot | null {
+    const el = [...this.root.current!.querySelectorAll(PART)].flatMap((part) => [...part.querySelectorAll(`h2, ${CONTROL}`)])
+      .find((e) => topOf(e) >= 0 && topOf(e) < window.innerHeight);
+    return el ? { el, top: topOf(el) } : null;
   }
 
   /** The part of an app's page that is in use, if any of it is on screen. */
@@ -173,7 +199,7 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
    * Keeps the control in use, else the heading of its part, where it was on screen. When the control has gone and the part no
    * longer reaches to its place, or its heading has the focus instead, the part shows from its start.
    */
-  private keepPart({ part: was, scroll, focused }: Before) {
+  private keepPart({ part: was, spot, scroll, focused }: Before) {
     const section = this.partOf(was);
     const heading = section?.querySelector('h2');
     const inView = (top: number) => top >= 0 && top < window.innerHeight;
@@ -183,9 +209,11 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
       const from = this.scroller().scrollTop;
       // As in the list: with the page's start on screen it stays, so that a notice there is not scrolled away.
       const start = this.root.current!.querySelector('h1');
-      if (!heading || (start && topOf(start) + from - scroll >= 0)) return scroll;
-      if (was!.used.el.isConnected && inView(was!.used.top)) return topOf(was!.used.el) + from - was!.used.top;
-      if (inView(was!.heading.top)) return topOf(heading) + from - was!.heading.top;
+      if (start && topOf(start) + from - scroll >= 0) return scroll;
+      if (heading && was!.used.el.isConnected && inView(was!.used.top)) return topOf(was!.used.el) + from - was!.used.top;
+      if (heading && inView(was!.heading.top)) return topOf(heading) + from - was!.heading.top;
+      if (spot?.el.isConnected) return topOf(spot.el) + from - spot.top;
+      if (!heading) return scroll;
       const gone = !was!.used.el.isConnected && !was!.used.el.matches('[data-main]');
       const reaches = section!.getBoundingClientRect().bottom + from - scroll > was!.used.top;
       if (!gone || (moved && focus !== heading && reaches)) return scroll;

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { REORDER } from '@/lib/place';
 import type { App as AppT } from '@/lib/types';
-import { app, fakeRows, json, listing, passHold, rows, stubFetch } from '@/test/fixtures';
+import { app, fakeRows, json, listing, passHold, rows, setWidth, stubFetch } from '@/test/fixtures';
 
 afterEach(() => { vi.unstubAllGlobals(); Reflect.deleteProperty(document, 'visibilityState'); });
 
@@ -339,6 +339,32 @@ describe('moving a row by its grip', () => {
     expect(order()).toStrictEqual(['b', 'c', 'a']);
     expect(page.scrolled()).toBeGreaterThan(0);
     expect(rowOf('a').getBoundingClientRect().bottom).toBe(200);
+  });
+
+  // Invariant: on a wide screen it is the list's pane that scrolls, at the edge during a drag and with the row by keyboard, and
+  // that keeps clear of a notice; the window has nothing to scroll.
+  it('in a pane of its own', async () => {
+    setWidth(1280);
+    const page = fakeRows({ viewport: 200, foot: 40 });
+    const { user, routes } = await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    const pane = document.querySelector('[data-pane=list]')!;
+    routes['GET api/apps'] = () => json({ error: 'down' }, 502);
+    await tabReturn();
+    await screen.findByText(/^Not updated since/);
+    expect([pane.getAnimations().length, document.documentElement.getAnimations().length]).toStrictEqual([1, 0]);
+    grip('a').focus();
+    await user.keyboard(' {ArrowDown}{ArrowDown}');
+    expect(pane.scrollTop).toBeGreaterThan(0);
+    expect(rowOf('a').getBoundingClientRect().bottom).toBeLessThanOrEqual(200 - 40);
+    await user.keyboard('{Escape}');
+    page.scrollTo(0);
+    steadyFrames();
+    press('a');
+    dragBy('a', 0, 199 - from.y);
+    await eachFrame(8);
+    expect(pane.scrollTop).toBeGreaterThan(0);
+    expect(document.documentElement.scrollTop).toBe(0);
+    fireEvent.keyDown(window, { key: 'Escape' });
   });
 
   // Invariant: Escape, a lost capture and a release where the row came from each leave the stored order and send

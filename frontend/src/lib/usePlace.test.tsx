@@ -1,8 +1,11 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { App } from '@/App';
+import { app, listing, passHold, says, setWidth, stubFetch } from '@/test/fixtures';
 import { usePlace } from './usePlace';
 
-afterEach(() => { vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const mount = () => renderHook(() => usePlace());
 const settled = (kind: string, hook: ReturnType<typeof mount>) => waitFor(() => expect(hook.result.current.place.kind).toBe(kind));
@@ -88,4 +91,97 @@ it('in a frame: never a push, never a back', () => {
   expect(kinds).toStrictEqual(['app', 'list', 'reorder', 'list']);
   expect(back).not.toHaveBeenCalled();
   expect(push).not.toHaveBeenCalled();
+});
+
+describe('a page beside the list', () => {
+  const pane = (name: string) => document.querySelector<HTMLElement>(`[data-pane=${name}]`)!;
+  const row = (id: string) => screen.getByRole('button', { name: says(new RegExp(`^${id}, `)) });
+  const title = () => pane('page').querySelector('h1')!;
+  async function mount(url = '/', width = 1280) {
+    setWidth(width);
+    history.replaceState(null, '', url);
+    stubFetch({ 'GET api/apps': listing([app({ id: 'web' }), app({ id: 'api' }), app({ id: 'db' })], { pins: ['web', 'api'] }) });
+    render(<App />);
+    await screen.findByRole('button', { name: url === '/' ? /^Other apps/ : 'Edit settings' });
+    passHold();
+    return userEvent.setup();
+  }
+
+  // Invariant: a page opens at its start with the focus on its title. Whichever way it closes, and whichever app led to it, the
+  // list keeps the scroll that it has by then and the focus goes to the row of the page that was open.
+  it.each([
+    ['Back to list', (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole('button', { name: 'Back to list' }))],
+    ['Escape', (user: ReturnType<typeof userEvent.setup>) => user.keyboard('{Escape}')],
+    ['the browser\'s Back', async () => { act(() => history.back()); }],
+  ])('open, switch, and %s', async (_, close) => {
+    const user = await mount();
+    const entries = history.length;
+    pane('list').scrollTop = 120;
+    await user.click(row('web'));
+    expect(document.activeElement).toBe(title());
+    expect(title().textContent).toBe('web');
+    pane('page').scrollTop = 90;
+    await user.click(row('db'));
+    expect(title().textContent).toBe('db');
+    expect(document.activeElement).toBe(title());
+    expect([pane('page').scrollTop, pane('list').scrollTop]).toStrictEqual([0, 120]);
+    expect(history.length).toBe(entries + 1);
+    pane('list').scrollTop = 200;
+    await close(user);
+    await waitFor(() => expect(pane('page')).toBeNull());
+    expect(location.search).toBe('');
+    expect(pane('list').scrollTop).toBe(200);
+    expect(document.activeElement).toBe(row('db'));
+  });
+
+  // Invariant: in a frame too the page closes without going back in history, which would leave code-hub.
+  it('in a frame', async () => {
+    const user = await mount();
+    vi.spyOn(window, 'top', 'get').mockReturnValue({} as Window & typeof globalThis);
+    const back = vi.spyOn(history, 'back');
+    await user.click(row('web'));
+    await user.click(row('api'));
+    await user.click(screen.getByRole('button', { name: 'Back to list' }));
+    expect(pane('page')).toBeNull();
+    expect(document.activeElement).toBe(row('api'));
+    expect(back).not.toHaveBeenCalled();
+  });
+
+  // Invariant: Escape in the search beside a page is for the search.
+  it('Escape in the search leaves the page open', async () => {
+    const user = await mount('/?app=web');
+    await user.type(screen.getByRole('searchbox'), 'a{Escape}');
+    expect(title().textContent).toBe('web');
+  });
+
+  // Invariant: Reorder closes the page and takes its place in the history; Done leads to the list alone.
+  it('Reorder closes the page', async () => {
+    const user = await mount();
+    await user.click(row('web'));
+    const entries = history.length;
+    await user.click(screen.getByRole('button', { name: 'Reorder pinned apps' }));
+    expect(pane('page')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Move web' }));
+    expect(history.length).toBe(entries);
+    await user.click(screen.getByRole('button', { name: 'Done reordering' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Reorder pinned apps' })));
+    expect(pane('page')).toBeNull();
+  });
+
+  // Invariant: the list keeps its scroll position while the window is too narrow to show it beside the page, and has it in one
+  // column as well.
+  it('narrow and wide again, then narrow and back', async () => {
+    const user = await mount();
+    await user.click(row('web'));
+    pane('list').scrollTop = 150;
+    act(() => { setWidth(412); });
+    expect(pane('list')).toBeNull();
+    act(() => { setWidth(1280); });
+    expect(pane('list').scrollTop).toBe(150);
+    act(() => { setWidth(412); });
+    await user.click(screen.getByRole('button', { name: 'Back to list' }));
+    await waitFor(() => expect(pane('list')).toBeTruthy());
+    expect(document.documentElement.scrollTop).toBe(150);
+    document.documentElement.scrollTop = 0;
+  });
 });

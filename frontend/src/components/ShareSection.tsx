@@ -247,13 +247,13 @@ export function ShareSection({ app }: { app: App }) {
       {failed && (
         <>
           {view.view !== 'autoFailed' && <Trouble>No link: {linkError}</Trouble>}
-          <Button variant="outline" className={`${BUTTON} w-fit`} onClick={() => hub.ask(app.id, 'now')}>Share another way</Button>
+          <Button variant="outline" className={`${BUTTON} w-fit`} onClick={() => hub.ask(app.id, 'now', 'page')}>Share another way</Button>
         </>
       )}
       {!app.alwaysOn && (
         <div className="flex flex-wrap items-center justify-between gap-x-3 text-sm">
           <p className="min-w-0 flex-[1_1_12rem] text-muted-foreground">Devices that can't reach it: {openVia ? WAY_NAME[openVia.mode] : 'asks the first time'}, for the whole project</p>
-          <Button variant="outline" className={BUTTON} aria-label="Change how other devices open it" onClick={() => hub.ask(app.id, 'project')}>Change</Button>
+          <Button variant="outline" className={BUTTON} aria-label="Change how other devices open it" onClick={() => hub.ask(app.id, 'project', 'page')}>Change</Button>
         </div>
       )}
     </Section>
