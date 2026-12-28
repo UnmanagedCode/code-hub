@@ -19,7 +19,7 @@ function Asked({ app, question: { about, reason, pane }, linked, onCancel }: { a
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [opener] = useState(() => document.activeElement);
-  const { apps, funnelPorts } = hub.data!;
+  const { apps } = hub.data!;
   const now = about === 'now';
   const up = isUp(app.status);
   const project = apps.find((a) => a.project === app.project && !a.isWorktree)?.name ?? app.project;
@@ -75,7 +75,7 @@ function Asked({ app, question: { about, reason, pane }, linked, onCancel }: { a
       {notices.map((n) => <Alert key={n} variant="warning"><AlertDescription>{n}</AlertDescription></Alert>)}
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
       <div className="flex flex-col gap-2">
-        {choices(app.here.ways, about, funnelPorts, app.id).map(({ mode, title: name, text, problem }) => {
+        {choices(app.here.ways, about).map(({ mode, title: name, text, problem }) => {
           const set = !now && app.here.openVia?.mode === mode;
           return (
             <WayButton

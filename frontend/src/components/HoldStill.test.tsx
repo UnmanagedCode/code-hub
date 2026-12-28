@@ -271,7 +271,7 @@ describe('in the app', () => {
     tap(list, button(/^(Start|Share) web/));
     const dialog = await screen.findByRole('dialog');
     passHold();
-    const choice = within(dialog).getByRole('button', { name: /new address each time/ });
+    const choice = within(dialog).getByRole('button', { name: /^Cloudflare$/ });
     const below = { clientX: 100, clientY: 325 }; // over a row further down
     expect(list.at(below.clientX, below.clientY)).toBe(row(rows().find((id) => list.at(100, 325) === row(id!))!));
     act(() => { for (const type of ['pointermove', 'pointerdown', 'pointerup']) choice.dispatchEvent(new PointerEvent(type, { ...below, bubbles: true })); });
@@ -296,7 +296,7 @@ describe('in the app', () => {
     const dialog = await screen.findByRole('dialog');
     passHold();
     const top = list.top(row('web'));
-    act(() => { within(dialog).getByRole('button', { name: /new address each time/ }).focus(); });
+    act(() => { within(dialog).getByRole('button', { name: /^Cloudflare$/ }).focus(); });
     await user.keyboard('{Enter}');
     await screen.findByRole('group', { name: 'web, 4 links' });
     await screen.findByRole('group', { name: 'above, 4 links' });
@@ -429,7 +429,7 @@ describe('in the app', () => {
     for (const way of ways) tap(list, way);
     expect(writes()).toStrictEqual([]);
     passHold();
-    tap(list, button(/new address each time/));
+    tap(list, button(/^Cloudflare$/));
     expect(writes()).toStrictEqual(['api/apps/web/share']);
   });
 
@@ -484,7 +484,7 @@ describe('the focus', () => {
     expect(posts()).toStrictEqual(['api/apps/web/start']);
   });
   // Invariant: after a choice in the question, which moves the row, the focus is on the app's button; after a cancel it is back on the same one.
-  it.each([[/new address each time/, 'Starting web'], ['Cancel', 'Start web']] as const)('the question, by the keyboard: %s', async (choice, then) => {
+  it.each([[/^Cloudflare$/, 'Starting web'], ['Cancel', 'Start web']] as const)('the question, by the keyboard: %s', async (choice, then) => {
     const { user } = await mountList({ here: far() }, 'POST api/apps/web/reach');
     act(() => { button('Start web').focus(); });
     await user.keyboard('{Enter}');
@@ -666,7 +666,7 @@ describe('the part of an app\'s page in use', () => {
     await byKey(button('Stop sharing'));
     await screen.findByRole('group', { name: 'Share with' });
     await at(() => heading('On other devices'));
-    await byKey(button(/same address each time/));
+    await byKey(button(/^Tailscale$/));
     await byKey(button(':8443'));
     await at(() => heading('On other devices'));
   });
@@ -695,8 +695,8 @@ describe('the part of an app\'s page in use', () => {
   // Invariant: Enter pressed again after a Retry that worked sends nothing and changes nothing, whatever stands above the notice:
   // a way to share, Stop, or in the list an app's Start or a section's heading.
   it.each<[string, string, string | RegExp]>([
-    ['a way to share', '?app=web', /same address each time/],
-    ['a way that shares at once', '?app=web', /Devices on this network/],
+    ['a way to share', '?app=web', /^Tailscale$/],
+    ['a way that shares at once', '?app=web', /^Lan$/],
     ['Stop', '?app=web', 'Stop'],
     ['an app\'s Start', '', /^Start api/],
     ['a section\'s heading', '', /^Other apps/],
@@ -877,7 +877,7 @@ describe('a page beside the list', () => {
     await user.keyboard('{Enter}');
     const dialog = await screen.findByRole('dialog');
     passHold();
-    act(() => { within(dialog).getByRole('button', { name: /new address each time/ }).focus(); });
+    act(() => { within(dialog).getByRole('button', { name: /^Cloudflare$/ }).focus(); });
     await user.keyboard('{Enter}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(main()));

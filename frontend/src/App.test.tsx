@@ -21,7 +21,7 @@ const TUNNEL: Tunnel = { kind: 'tunnel', url: 'https://x.trycloudflare.com', aut
 const LAN: Tunnel = { kind: 'lan', url: 'https://192.0.2.1:5001', urls: ['https://192.0.2.1:5001'], auth: true, tls: true, username: 'hub', password: 'pw', links: [link('https://192.0.2.1:5001', { openUrl: 'https://192.0.2.1:5001/?__hubauth=T' })] };
 const PORTS = /Funnel port/;
 /** The ways to share, by the names of their buttons. */
-const BY = { tailscale: /same address each time/, tunnel: /new address each time/, lan: /^Devices on this network/ };
+const BY = { tailscale: /^Tailscale$/, tunnel: /^Cloudflare$/, lan: /^Lan$/ };
 const LAN_OPEN: Partial<Tunnel> = { auth: false, links: [link('https://192.0.2.1:5001')] };
 const running = (over: Partial<AppT> = {}) => app({ id: 'web', status: 'running', port: 5000, routes: [{ name: 'web', path: '/', urls: ['http://127.0.0.1:5000/'] }], ...over });
 
@@ -901,7 +901,7 @@ describe('on a device that can\'t reach the app', () => {
     await user.click(within(page).getByRole('button', { name: 'Start' }));
     const dialog = await screen.findByRole('dialog');
     passHold();
-    await user.click(within(dialog).getByRole('button', { name: /new address each time/ }));
+    await user.click(within(dialog).getByRole('button', { name: /^Cloudflare$/ }));
     const spinner = await within(page).findByRole('button', { name: /^Making the link/ });
     expect(isOff(spinner)).toBe(true);
     expect(within(page).queryByRole('link', { name: 'Open' })).toBeNull();
