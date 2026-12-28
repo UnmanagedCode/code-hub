@@ -35,7 +35,7 @@ export function SectionHeading({ id, title, count, counts, note, open = true, on
     </>
   );
   return (
-    <div data-still={`section:${id}`} className="mt-2.5 mb-1 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1">
+    <div data-still={`section:${id}`} className="mt-2.5 mb-1 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-1">
       <h2>
         {onToggle ? (
           <button

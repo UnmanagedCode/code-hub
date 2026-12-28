@@ -30,10 +30,13 @@ export function AppRow({ app, find, allLinks, onToggleLinks, onOpen }: {
         type="button"
         data-row={app.id}
         onClick={onOpen}
-        className="group grid min-h-[46px] w-full min-w-0 grid-cols-[10px_minmax(0,1fr)] content-center items-center gap-x-2.5 rounded-lg py-1 pl-3.5 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset"
+        className={cn(
+          'group grid min-h-[46px] w-full min-w-0 grid-cols-[10px_minmax(0,1fr)] content-center items-center gap-x-2.5 rounded-lg py-1 pl-3.5 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset',
+          !button && 'pr-3.5',
+        )}
       >
         <StatusDot app={app} />
-        <span className="truncate font-semibold underline decoration-muted-foreground/55 decoration-1 underline-offset-4 group-hover:decoration-current">{rowTitle(app)}<span className="sr-only">, </span></span>
+        <span className="relative truncate font-semibold underline decoration-muted-foreground/55 decoration-1 underline-offset-4 group-hover:decoration-current">{rowTitle(app)}<span className="sr-only">, </span></span>
         <span className="col-start-2 truncate text-[13px] text-muted-foreground tabular-nums"><AppStatus app={app} before={before} after={after} /></span>
       </button>
       {button && <MainButton app={app} action={action} name={label} quiet className={MAIN} />}

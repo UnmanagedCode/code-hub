@@ -72,6 +72,19 @@ describe('the tap guard', () => {
     expect(pressed).not.toHaveBeenCalled();
   });
 
+  // Invariant: nor does such a tap move the focus, which would bring up a phone's keyboard when a field has just arrived.
+  it('a press moves the focus only to what was there already', () => {
+    const { rerender } = render(shown('a', 'b'));
+    rerender(shown('a', 'c'));
+    const press = (name: string) => {
+      const at = { clientX: button(name).getBoundingClientRect().x + 50, clientY: 25 };
+      return button(name).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail: 1, ...at }));
+    };
+    expect([press('a'), press('c')]).toStrictEqual([true, false]);
+    passHold();
+    expect(press('c')).toBe(true);
+  });
+
   // Invariant: a commit that moves nothing holds nothing back.
   it('a change that moves nothing', () => {
     const { rerender } = render(shown('a', 'b'));

@@ -113,22 +113,35 @@ export class HoldStill extends Component<{ place: string; children: ReactNode }>
     to?.focus({ preventScroll: true });
   }
 
-  private onClick = (e: MouseEvent) => {
+  /** The control of its own that a mouse event is for. */
+  private controlOf(e: MouseEvent) {
     const target = e.target instanceof Element && this.root.current!.contains(e.target) ? e.target : null;
-    const control = target?.closest(CONTROL);
-    if (!control) return;
+    return target?.closest(CONTROL) ?? null;
+  }
+
+  /** Whether a control has only just come to where the pointer is. */
+  private justCame(control: Element, e: MouseEvent) {
     // A keyboard's click has no place, and `useHold` looks after it. Nor has one on a control without a box.
-    if (e.detail > 0 && control.getBoundingClientRect().width > 0) {
-      const recent = this.kept.filter((k) => e.nativeEvent.timeStamp - k.at < HOLD_MS);
-      const wasHere = ({ controls }: { controls: Boxes }) => {
-        const box = controls.get(control);
-        return !!box && contains(box, e.clientX, e.clientY);
-      };
-      if (!recent.every(wasHere)) {
-        e.preventDefault();
-        e.stopPropagation();
-        return;
-      }
+    if (e.detail === 0 || control.getBoundingClientRect().width === 0) return false;
+    return this.kept.filter((k) => e.nativeEvent.timeStamp - k.at < HOLD_MS).some(({ controls }) => {
+      const box = controls.get(control);
+      return !box || !contains(box, e.clientX, e.clientY);
+    });
+  }
+
+  private onMouseDown = (e: MouseEvent) => {
+    const control = this.controlOf(e);
+    // Its default is to move the focus, which on a phone can bring up the keyboard.
+    if (control && this.justCame(control, e)) e.preventDefault();
+  };
+
+  private onClick = (e: MouseEvent) => {
+    const control = this.controlOf(e);
+    if (!control) return;
+    if (this.justCame(control, e)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
     }
     this.clicked = keyOf(control);
     setTimeout(() => { this.clicked = undefined; });
@@ -136,7 +149,7 @@ export class HoldStill extends Component<{ place: string; children: ReactNode }>
 
   render() {
     return (
-      <div ref={this.root} onClickCapture={this.onClick}>
+      <div ref={this.root} onMouseDownCapture={this.onMouseDown} onClickCapture={this.onClick}>
         {this.props.children}
         <div ref={this.end} aria-hidden />
       </div>

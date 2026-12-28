@@ -59,4 +59,47 @@
   body {
     @apply bg-background text-foreground antialiased;
   }
+  /* What a finger needs to hit a control, whatever height its component gives it. */
+  button:not([role='checkbox']),
+  select,
+  a,
+  input:not([type='radio']),
+  label:has(input),
+  [role='checkbox'] ~ label {
+    min-height: 2.75rem;
+  }
+  button:not([role='checkbox']),
+  a {
+    min-width: 2.75rem;
+  }
+  a {
+    @apply inline-flex items-center;
+  }
+}
+
+/* Outside the layers, so that these win over the utilities they correct: the theme's colours are too close to
+   what they stand on to be read as small text. */
+.text-primary {
+  color: color-mix(in oklab, var(--primary) 65%, var(--foreground));
+}
+.text-info {
+  color: color-mix(in oklab, var(--info) 65%, var(--foreground));
+}
+.text-destructive,
+.text-destructive > [data-slot='alert-description'] {
+  color: color-mix(in oklab, var(--destructive) 78%, var(--foreground));
+}
+:root:not(.dark) .bg-primary[data-slot='button'] {
+  color: var(--foreground);
+}
+.dark .bg-destructive[data-slot='button'] {
+  color: var(--background);
+}
+[data-slot='dialog-content'] > button {
+  top: 0.25rem;
+  right: 0.25rem;
+}
+/* Room for that button beside a long title. */
+[data-slot='dialog-title'] {
+  padding-right: 1.25rem;
 }

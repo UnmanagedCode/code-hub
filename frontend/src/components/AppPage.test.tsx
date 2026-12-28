@@ -88,6 +88,11 @@ describe('route URLs', () => {
   });
 });
 
+it('gives no address of an app that is down, which would lead nowhere', async () => {
+  const { container } = await renderPage(app({ status: 'crashed', error: 'exited with code 1', routes: [{ name: 'web', path: '/', urls: ['http://localhost:41051/'] }] }));
+  expect(otherLinks(container)).toHaveLength(0);
+});
+
 describe('direct links', () => {
   // Invariant: each route has its own direct link, in a new tab, and a Copy for the same address.
   it('one per route, with a Copy', async () => {

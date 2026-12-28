@@ -25,7 +25,8 @@ const firstLine = (text: string) => text.split('\n')[0];
 function whyDown(app: App, error: ActionError | undefined): string | null {
   if (app.status === 'starting' || isUp(app.status)) return null;
   if (app.sourceMissing) return 'its source was removed';
-  if (app.manifestError) return firstLine(app.manifestError);
+  // The app's own path would fill a row that has room for a few words.
+  if (app.manifestError) return firstLine(app.manifestError).replace(`${app.path}/`, '');
   if (error?.action === 'start' || error?.action === 'restart') return firstLine(error.text);
   if (app.status === 'crashed') return failure(app)?.reason ?? '';
   return app.autoStartError && firstLine(app.autoStartError);

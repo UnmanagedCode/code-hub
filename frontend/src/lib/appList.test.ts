@@ -153,6 +153,7 @@ describe('rowStatus', () => {
     ['another refusal', { lastCommitAt: ago(1) }, 'stopped', 'Edited 1h ago', { error: refused('nope', 'pin') }],
     ['auto-start failed', { autoStartError: 'port busy' }, 'failed', '[Failed]: port busy'],
     ['broken manifest', { manifestError: 'bad json', error: 'bad json' }, 'failed', '[Failed]: bad json'],
+    ['broken manifest, named by its path', { path: '/p/web', manifestError: '/p/web/.hub.json: invalid JSON' }, 'failed', '[Failed]: .hub.json: invalid JSON'],
     ['source gone, up', { status: 'running', sourceMissing: true }, 'running', 'Running, source removed'],
     ['source gone, down', { status: 'crashed', error: 'x', sourceMissing: true }, 'failed', '[Failed]: its source was removed'],
   ])('%s', (_, over, state, text, { error, busy } = {}) => {

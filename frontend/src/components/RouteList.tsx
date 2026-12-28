@@ -2,6 +2,7 @@ import { CopyButton } from '@/components/CopyButton';
 import { ExternalLink } from '@/components/ExternalLink';
 import { MainButton } from '@/components/MainButton';
 import { useHub } from '@/hub';
+import { isUp } from '@/lib/appView';
 import { directLinkUrl } from '@/lib/directLink';
 import { mainAction } from '@/lib/mainAction';
 import type { App } from '@/lib/types';
@@ -29,7 +30,7 @@ export function RouteList({ app }: { app: App }) {
       {app.routes.map((r) => {
         const link = directLinkUrl(location.href, app.id, r.path);
         const name = several ? `Direct link to ${r.name}` : 'Direct link';
-        const [primary, ...rest] = r.urls;
+        const [primary, ...rest] = isUp(app.status) ? r.urls : [];
         return (
           <li key={`${r.name}\u0000${r.path}`} className={ROW}>
             <div className="flex min-w-0 flex-[1_1_8rem] flex-col gap-0.5">
