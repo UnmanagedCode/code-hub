@@ -144,8 +144,8 @@ export function AppPage({ id, onOpen, onBack }: { id: string; onOpen: (id: strin
   const hub = useHub();
   const app = hub.data?.apps.find((a) => a.id === id);
   return (
-    // The scroll margin keeps the bar off a control that the focus scrolls to.
-    <article data-still={`app:${id}`} aria-label={app && appLabel(app)} className="flex flex-col gap-4 wrap-anywhere [&_:is(a,button,input,pre,h2)]:scroll-mt-16">
+    // The scroll margin keeps the bar off a control that the focus scrolls to, also where the bar takes two lines.
+    <article data-still={`app:${id}`} aria-label={app && appLabel(app)} className="flex flex-col gap-4 wrap-anywhere [&_:is(a,button,input,pre,h2)]:scroll-mt-16 @max-[14rem]:[&_:is(a,button,input,pre,h2)]:scroll-mt-28">
       <div className="sticky top-0 z-20 -mx-1 flex flex-wrap items-center justify-between gap-x-2 border-b bg-background py-1">
         <Button variant="ghost" className={`${BUTTON} px-2`} onClick={onBack}>
           <ArrowLeftIcon aria-hidden />
