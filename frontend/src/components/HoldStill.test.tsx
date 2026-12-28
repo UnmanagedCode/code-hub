@@ -198,15 +198,15 @@ describe('in the app', () => {
   const running = { status: 'running' } as const;
   // Invariant: where the page can scroll far enough, a started row stays under the finger while it goes to its section, and so does its button.
   it('a start from a scrolled list: its row stays under the finger', async () => {
-    const { list, starts } = await mount([...many(14, running, 'r'), ...many(14)]);
-    window.scrollTo(0, 800);
+    const { list, starts, calls } = await mount([...many(8, running, 'r'), ...many(8)]);
+    window.scrollTo(0, 550);
     const top = list.top(row('x4'));
     const { x, y } = tap(list, button('Start x4'));
-    expect(rows().indexOf('x4')).toBe(14);
+    expect(rows().indexOf('x4')).toBe(8);
     expect(list.top(row('x4'))).toBe(top);
     expect(list.at(x, y)).toBe(button('Starting x4'));
     expect(starts()).toStrictEqual(['api/apps/x4/start']);
-    await screen.findByRole('button', { name: says(/^x4, Starting, \d/) });
+    await waitFor(() => expect(calls.at(-1)!.url).toBe('api/apps/x4/settled?until=started'));
     expect(list.top(row('x4'))).toBe(top);
   });
 

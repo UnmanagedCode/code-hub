@@ -297,8 +297,13 @@ describe('the order on screen', () => {
       ...stub,
       show,
       start: async (name = `Start ${id}`) => { passHold(); await stub.user.click(screen.getByRole('button', { name })); },
-      /** The answer to the request; the listing after it is `apps`. */
-      answer: async (apps: AppT[], reply: Response = json({ id })) => { show(apps); await act(async () => answer(reply)); },
+      /** The answer to the request; the listing after it is `apps`, or fails without. */
+      answer: async (apps: AppT[] | null, reply: Response = json({ id })) => {
+        if (apps) show(apps);
+        else stub.routes['GET api/apps'] = () => json({ error: 'down' }, 502);
+        await act(async () => answer(reply));
+        if (!apps) await screen.findByText(/^Not updated since/);
+      },
       tab: async (apps: AppT[]) => { show(apps); await tabReturn(); },
     };
   }
@@ -393,11 +398,11 @@ describe('the order on screen', () => {
   });
   // Invariant: the same when the listing after it fails: the next one that comes decides.
   it('a start that asks, and the listing after it fails', async () => {
-    const { start, answer, routes, tab } = await acting(three({ b: away }), 'b', REACH);
+    const { start, answer, tab } = await acting(three({ b: away }), 'b', REACH);
     await start();
-    const fail = () => json({ error: 'down' }, 502);
-    await answer([], asks());
-    routes['GET api/apps'] = fail;
+    await answer(null, asks());
+    await screen.findByRole('dialog');
+    expect(rows()).toStrictEqual(['b', 'a', 'c']);
     await tab(three({ b: away }));
     await waitFor(() => expect(rows()).toStrictEqual(['a', 'b', 'c']));
   });
@@ -431,13 +436,10 @@ describe('the order on screen', () => {
   };
   // Invariant: a Stop takes its row to its place by last edit among the other apps, with the first listing that comes after it.
   it.each([false, true])('a Stop on the page (the listing after it fails: %s)', async (fails) => {
-    const { user, answer, routes, tab } = await acting(three({ b: up }), 'b', STOP);
+    const { user, answer, tab } = await acting(three({ b: up }), 'b', STOP);
     expect(rows()).toStrictEqual(['b', 'a', 'c']);
     await stop(user);
-    if (fails) {
-      await answer([]);
-      routes['GET api/apps'] = () => json({ error: 'down' }, 502);
-    } else await answer(three());
+    await answer(fails ? null : three());
     if (fails) await tab(three());
     await back(user);
     await waitFor(() => expect(rows()).toStrictEqual(['a', 'b', 'c']));
