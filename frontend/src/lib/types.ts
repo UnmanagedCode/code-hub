@@ -173,8 +173,8 @@ export interface SharePatch {
   passwordIsDefault?: boolean;
 }
 
-/** The UI's per-app share state: the mode picker (`funnel`: its Funnel port row is open), a share in flight, its failure, or the share response. */
-export type ShareState = { choosing: true; funnel?: true } | 'loading' | { error: string } | Tunnel;
+/** The UI's per-app share state: the Funnel ports unfolded, a share in flight, its failure, or the share response. */
+export type ShareState = { funnel: true } | 'loading' | { error: string } | Tunnel;
 
 /** An open Edit form. `auth`/`tls` exist only for a LAN share. */
 export interface CredDraft {

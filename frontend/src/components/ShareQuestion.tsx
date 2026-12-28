@@ -1,20 +1,19 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { CheckIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import { WayButton } from '@/components/WayButton';
 import { useHub } from '@/hub';
 import { canStart, isUp } from '@/lib/appView';
 import { useDialogContentHold } from '@/lib/hold';
 import { choices, questionNotices, type Question } from '@/lib/shareQuestion';
 import type { App, ShareKind } from '@/lib/types';
-import { cn } from '@/lib/utils';
 
 const SHEET = 'max-sm:top-auto max-sm:bottom-0 max-sm:max-w-full max-sm:translate-y-0 max-sm:rounded-b-none max-sm:p-4';
 
 function Asked({ app, question: { about, reason }, linked, onCancel }: { app: App; question: Question; linked: boolean; onCancel: () => void }) {
   const hub = useHub();
-  const ids = useId();
   const title = useRef<HTMLHeadingElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -69,28 +68,23 @@ function Asked({ app, question: { about, reason }, linked, onCancel }: { app: Ap
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
       <div className="flex flex-col gap-2">
         {choices(app.here.ways, about, funnelPorts, app.id).map(({ mode, title: name, text, problem }) => {
-          const off = saving || !!problem;
           const set = !now && app.here.openVia?.mode === mode;
           return (
-            <Button
+            <WayButton
               key={mode}
-              variant="outline"
-              className="h-auto min-h-11 w-full shrink flex-col items-start gap-0.5 px-3.5 py-2.5 text-left whitespace-normal aria-disabled:cursor-default aria-disabled:opacity-60 aria-pressed:border-2 aria-pressed:border-foreground"
-              aria-disabled={off || undefined}
-              aria-labelledby={`${ids}-${mode}`}
-              aria-describedby={`${ids}-${mode}-about`}
+              title={name}
+              text={text}
+              problem={problem}
+              off={saving || !!problem}
               aria-pressed={now ? undefined : set}
-              onClick={() => { if (!off) pick(mode); }}
-            >
-              {set && <span aria-hidden className="flex items-center gap-1 text-[13px] font-semibold"><CheckIcon />Set now</span>}
-              <span id={`${ids}-${mode}`} className="font-semibold">{name}</span>
-              <span id={`${ids}-${mode}-about`} className={cn('text-[13px] font-normal text-muted-foreground', problem && 'text-foreground')}>{problem ?? text}</span>
-            </Button>
+              mark={set && <span aria-hidden className="flex items-center gap-1 text-[13px] font-semibold"><CheckIcon />Set now</span>}
+              onPick={() => pick(mode)}
+            />
           );
         })}
       </div>
       <p className="text-[13px] text-muted-foreground">
-        Open signs you in. Anyone else needs the shared link or the login, both under Share on the app's page. It stays shared until you stop it, stop sharing or code-hub restarts. Its worktrees use the same choice.
+        Open signs you in. Anyone else needs the shared link or the login, both on the app's page. It stays shared until you stop it, stop sharing or code-hub restarts. Its worktrees use the same choice.
       </p>
       <div className="flex flex-wrap justify-end gap-2">
         {now && !up && canStart(app) && !linked && (

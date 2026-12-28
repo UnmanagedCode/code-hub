@@ -434,7 +434,7 @@ const shareBases = (t) => (t.urls?.length ? t.urls : [t.url]);
 // leaves loopback for the app.
 const ownShareOnPort = (rec, fixedPort) => rec?.tunnel?.kind === 'lan' && rec.tunnel.proxyPort === fixedPort;
 // Only a possibility: an EADDRINUSE in the output can be about another port.
-const ownShareNote = (port) => `If the app could not bind port ${port}, its own LAN share may be what holds it: Unshare frees it`;
+const ownShareNote = (port) => `If the app could not bind port ${port}, its own LAN share may be what holds it: Stop sharing frees it`;
 const hitBusyPort = (rt) => rt?.status === 'crashed' && /EADDRINUSE/.test(rt.output);
 
 // What a dead app's run left to show: its `reason`, and `error`, the reason with
@@ -712,7 +712,7 @@ async function withLifecycle(id, verb, reach = null) {
     if (left?.tunnel && !state.pidAlive(left.pid)) {
       // No promise about Start while the share may be what keeps the app from starting.
       const mayBlock = e.code === 'PORT_IN_USE' && ownShareOnPort(left, e.details.port);
-      e.message += `. Its share is paused: ${mayBlock ? '' : 'starting the app resumes the same link, '}Unshare or Stop ends it`;
+      e.message += `. Its share is paused: ${mayBlock ? '' : 'starting the app resumes the same link, '}Stop sharing or Stop ends it`;
     }
     throw e;
   }

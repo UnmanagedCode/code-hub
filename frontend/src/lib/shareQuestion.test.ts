@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { app, far, here, shared } from '@/test/fixtures';
-import { choices, onTap, questionNotices } from './shareQuestion';
+import { choices, onTap, questionNotices, shareFacts } from './shareQuestion';
 import type { App, FunnelPort, Here, ShareKind } from './types';
 
 const PORTS: FunnelPort[] = [443, 8443, 10000].map((port) => ({ port, holder: null }));
@@ -54,6 +54,33 @@ describe('choices', () => {
   it('counts the free addresses', () => {
     const ports = [{ port: 443, holder: 'other' }, { port: 8443, holder: 'web' }, { port: 10000, holder: null }];
     expect(choices(here().ways, 'now', ports, 'web')[0].text).toContain('2 of 3');
+  });
+});
+
+describe('shareFacts', () => {
+  const own = (port: number | null, over: Partial<App> = {}) => app({ settings: { ...app().settings, port }, ...over });
+  const relay = (portFallback: boolean) => ({ state: 'up' as const, error: null, port: 3000, requestedPort: 3000, portFallback });
+  // Invariant: a share says who can open it and whether its address comes back, by what the server does for its kind.
+  it.each<[string, App, Parameters<typeof shareFacts>[1], RegExp, RegExp]>([
+    ['Tailscale', own(null), { kind: 'tailscale' }, /^Anyone with the link$/, /^Same address each time on this Funnel port/],
+    ['Cloudflare', own(null), { kind: 'tunnel' }, /^Anyone with the link$/, /^New address each time/],
+    ['network, own port from Settings', own(3000), { kind: 'lan', proxyPort: 3000 }, /^Devices on this network$/, /^Same address .* while this computer keeps its network address/],
+    ['network, own port from the manifest', own(null, { manifestPort: 3000 }), { kind: 'lan', proxyPort: 3000, relay: relay(false) }, /^Devices on this network$/, /^Same address/],
+    ['network, another port', own(3000), { kind: 'lan', proxyPort: 4000 }, /^Devices on this network$/, /^New address each time/],
+    ['network, no fixed port', own(null), { kind: 'lan', proxyPort: 4000 }, /^Devices on this network$/, /^New address each time/],
+    ['network, own port busy on the host', own(3000), { kind: 'lan', proxyPort: 3000, relay: relay(true) }, /^Devices on this network$/, /^New address each time/],
+    ['network, a worktree', own(3000, { isWorktree: true }), { kind: 'lan', proxyPort: 3000 }, /^Devices on this network$/, /^New address each time/],
+  ])('%s', (_, of, share, who, address) => {
+    const facts = shareFacts(of, share);
+    expect(facts.who).toMatch(who);
+    expect(facts.address).toMatch(address);
+    expect(facts.link).toMatch(/until the share ends/);
+  });
+  // Invariant: with the login off it says that nobody is asked for one, and nothing of signing in.
+  it('the login off', () => {
+    const facts = shareFacts(own(null), { kind: 'lan', auth: false });
+    expect(facts.who).toMatch(/^Anyone on this network, without a login/);
+    expect(facts.link).toBeNull();
   });
 });
 

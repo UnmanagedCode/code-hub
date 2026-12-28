@@ -28,6 +28,9 @@ export type OpenPinMove = PinPlace & { phase: 'drag' | 'keys' | 'saving' };
 export interface Hub extends AppsFeed {
   share: Record<string, ShareState>;
   credEdit: Record<string, CredDraft>;
+  /** The route whose link and QR code an app's share shows, by its key (`PanelLink`). */
+  shareRoute: Record<string, string>;
+  chooseShareRoute: (id: string, key: string) => void;
   /** Changes when the list's order is to be worked out anew. */
   orderKey: number;
   /** Loads the listing and then, if one arrived, has the list's order worked out anew. */
@@ -58,10 +61,8 @@ export interface Hub extends AppsFeed {
   cancelPin: () => void;
   /** Drops a pinned app at a place and closes the move once the new listing is in; false when the server refused it. */
   movePin: (id: string, to: number) => Promise<boolean>;
-  chooseShare: (id: string) => void;
-  /** Opens the picker's Funnel port row (tailscale picked, port not yet). */
-  chooseFunnelPort: (id: string) => void;
-  cancelShare: (id: string) => void;
+  /** Unfolds the Funnel ports to share on, or folds them. */
+  toggleFunnelPorts: (id: string) => void;
   /** `funnelPort` is sent for a tailscale share; without it the server shares on its default port. */
   doShare: (id: string, mode: ShareKind, funnelPort?: number) => Promise<void>;
   unshare: (id: string) => Promise<void>;
@@ -105,6 +106,7 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
   const [question, setQuestion] = useState<Question | null>(null);
   const [share, setShare] = useState<Record<string, ShareState>>({});
   const [credEdit, setCredEdit] = useState<Record<string, CredDraft>>({});
+  const [shareRoute, setShareRoute] = useState<Record<string, string>>({});
   const [orderKey, setOrderKey] = useState(0);
   // Set by a pin action: the first load after this many sorts the list, whichever brings a listing.
   const [sortAfter, setSortAfter] = useState<number | null>(null);
@@ -134,11 +136,13 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
 
   useEffect(() => {
     if (!data) return;
-    setCredEdit((drafts) => {
+    const pruned = <T,>(drafts: Record<string, T>) => {
       const next = { ...drafts };
       pruneDrafts(next, data.apps);
       return Object.keys(next).length === Object.keys(drafts).length ? drafts : next;
-    });
+    };
+    setCredEdit(pruned);
+    setShareRoute(pruned);
   }, [data]);
 
   // A share response stands in for the listing only until the listing has the
@@ -266,9 +270,11 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
       setPinMove((m) => (m?.id === id && m.phase === 'saving' ? null : m));
       return made;
     },
-    chooseShare: (id: string) => setShareFor(id, { choosing: true }),
-    chooseFunnelPort: (id: string) => setShareFor(id, { choosing: true, funnel: true }),
-    cancelShare: (id: string) => setShareFor(id, undefined),
+    toggleFunnelPorts: (id: string) => {
+      const s = shareRef.current[id];
+      setShareFor(id, typeof s === 'object' && 'funnel' in s ? undefined : { funnel: true });
+    },
+    chooseShareRoute: (id: string, key: string) => setShareRoute((m) => ({ ...m, [id]: key })),
     doShare: async (id: string, mode: ShareKind, funnelPort?: number) => {
       setShareFor(id, 'loading');
       try {
@@ -310,6 +316,6 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
   }), [action, clearShare, press, reach, refresh, setShareFor, start]);
 
   const pinOrder = pinMove ? withMove(storedPins, pinMove) : storedPins;
-  const hub: Hub = { ...feed, data, question, share, credEdit, orderKey, reload, busy, actionError, pinMove, pinOrder, ...actions };
+  const hub: Hub = { ...feed, data, question, share, credEdit, shareRoute, orderKey, reload, busy, actionError, pinMove, pinOrder, ...actions };
   return <HubContext.Provider value={hub}>{children}</HubContext.Provider>;
 }

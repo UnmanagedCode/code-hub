@@ -728,13 +728,13 @@ test('a fixed-port app shared on the LAN at that port restarts', { skip: FIXED_P
   assert.equal((await get(port, { host: ALT_LOOPBACK })).status, 401);
 });
 
-// The note about the app's own LAN share on `port`: a possibility, with Unshare as the way out.
+// The note about the app's own LAN share on `port`: a possibility, with Stop sharing as the way out.
 const namesOwnShare = (text, port) => {
-  assert.match(text, new RegExp(`port ${port}, its own LAN share may be .*Unshare frees it`));
+  assert.match(text, new RegExp(`port ${port}, its own LAN share may be .*Stop sharing frees it`));
   assert.doesNotMatch(text, /resumes the same link/);
 };
 
-// Invariant: when the app now binds every interface and fails at once, the refusal names its own LAN share and Unshare.
+// Invariant: when the app now binds every interface and fails at once, the refusal names its own LAN share and Stop sharing.
 test('a fixed-port app that now binds every interface is refused, naming its own LAN share', { skip: FIXED_PORT_SKIP }, async (t) => {
   quiet(t);
   const booted = await fixedLanApp(t);

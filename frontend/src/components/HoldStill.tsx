@@ -14,7 +14,7 @@ interface Before {
   app: string | undefined;
 }
 
-const CONTROL = 'a, button, input, select';
+const CONTROL = 'a, button, input, select, label';
 const STILL = '[data-still]';
 const BAR = '[data-bar]';
 const keyOf = (el: Element | null | undefined) => el?.closest<HTMLElement>(STILL)?.dataset.still;
@@ -44,6 +44,8 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
   private asked: string | undefined;
   /** What a click is being handled for. */
   private clicked: string | undefined;
+  /** A label's click is on its way to the label's own control. */
+  private byLabel = false;
   /** The controls as they were before each recent change. */
   private kept: { at: number; controls: Boxes }[] = [];
 
@@ -156,14 +158,19 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
 
   private onClick = (e: MouseEvent) => {
     const control = this.controlOf(e);
-    if (!control) return;
+    // A click that a label hands on has the label's place, and the label has been judged by then.
+    if (!control || this.byLabel) return;
     if (this.justCame(control, e)) {
       e.preventDefault();
       e.stopPropagation();
       return;
     }
     this.clicked = keyOf(control);
-    setTimeout(() => { this.clicked = undefined; });
+    this.byLabel = control instanceof HTMLLabelElement;
+    setTimeout(() => {
+      this.clicked = undefined;
+      this.byLabel = false;
+    });
   };
 
   render() {

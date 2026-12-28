@@ -168,7 +168,7 @@ describe('share panel', () => {
     for (let i = 0; i < 40 && document.activeElement !== thumb; i++) await user.tab();
     expect(document.activeElement).toBe(thumb);
     await user.keyboard('{Enter}');
-    const dialog = await screen.findByRole('dialog', { name: 'Scan to open' });
+    const dialog = await screen.findByRole('dialog', { name: /^Scan to open / });
     expect(within(dialog).getByRole('img', { name: 'QR code for https://x.trycloudflare.com' })).toBeTruthy();
     expect(within(dialog).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('https://x.trycloudflare.com/?__hubauth=T');
     await user.keyboard('{Escape}');
@@ -232,7 +232,7 @@ describe('refused URLs', () => {
     expect(within(share).queryByText('javascript:alert(1)')).toBeNull();
     expectOnlyRealButtons(share);
     await user.click(within(share).getByRole('button', { name: 'Enlarge QR code' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Scan to open' });
+    const dialog = await screen.findByRole('dialog', { name: /^Scan to open / });
     expect(within(dialog).queryByText(/^Open/)).toBeNull();
     expect(within(dialog).queryByRole('button', { name: /open/i })).toBeNull();
     expect(within(dialog).queryByRole('link', { name: /open/i })).toBeNull();
@@ -253,7 +253,7 @@ describe('share links per route', () => {
   it('one route: no picker', async () => {
     await renderPage(app({ id: 'web', status: 'running', tunnel: { kind: 'tunnel', url: 'https://h.example', auth: true, links: [routeLink('https://h.example', 'Main', '/app/')] } }));
     const share = screen.getByRole('region', { name: 'Share' });
-    expect(within(share).queryByRole('combobox', { name: 'route' })).toBeNull();
+    expect(within(share).queryByRole('radio')).toBeNull();
     expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('https://h.example/app/?__hubauth=T');
   });
 
@@ -271,12 +271,11 @@ describe('share links per route', () => {
     const links = [routeLink(base, 'Main', '/app/', extra), routeLink(base, 'Editor', '/edit', extra)];
     await renderPage(app({ id: 'web', status: 'running', tunnel: { url: base, links, ...tunnel } }));
     const share = screen.getByRole('region', { name: 'Share' });
-    const picker = within(share).getByRole('combobox', { name: 'route' }) as HTMLSelectElement;
-    expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual(['Main', 'Editor']);
-    expect(picker.selectedOptions[0].textContent).toBe('Main');
+    const radios = within(share).getAllByRole('radio') as HTMLInputElement[];
+    expect(radios.map((r) => [r.labels![0].textContent, r.checked])).toStrictEqual([['Main /app/', true], ['Editor /edit', false]]);
     expect(within(share).getByText(`${base}/app/`)).toBeTruthy();
 
-    await user.selectOptions(picker, 'Editor');
+    await user.click(radios[1]);
     expect(within(share).getByText(`${base}/edit`)).toBeTruthy();
     expect(within(share).queryByText(`${base}/app/`)).toBeNull();
     if (extra) {
@@ -289,7 +288,9 @@ describe('share links per route', () => {
     const thumb = within(share).getByRole('button', { name: 'Enlarge QR code' });
     expect(qrIn(thumb)).toContain('Editor');
     await user.click(thumb);
-    const dialog = await screen.findByRole('dialog', { name: 'Scan to open' });
+    // Which app and which route, for whoever holds the phone.
+    const dialog = await screen.findByRole('dialog', { name: 'Scan to open web' });
+    expect(within(dialog).getByText('Editor')).toBeTruthy();
     expect(qrIn(dialog)).toContain('Editor');
     expect(within(dialog).getByRole('img', { name: `QR code for ${base}/edit` })).toBeTruthy();
     expect(within(dialog).getByRole('link', { name: /open/i }).getAttribute('href')).toBe(`${base}/edit?__hubauth=T`);
@@ -302,25 +303,37 @@ describe('share links of an unconfirmed app', () => {
     const links = ['/app/', '/edit'].map((path) => link(`https://h.example${path}`, { name: path, path, openUrl: `https://h.example${path}?__hubauth=T` }));
     await renderPage(app({ id: 'web', status: 'unconfirmed', error: 'no answer from /up after 30s', tunnel: { kind: 'tunnel', url: 'https://h.example', auth: true, links } }));
     const share = screen.getByRole('region', { name: 'Share' });
-    expect(within(share).getByRole('combobox', { name: 'route' })).toBeTruthy();
+    expect(within(share).getAllByRole('radio')).toHaveLength(2);
     expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('https://h.example/app/?__hubauth=T');
     expect(within(share).getByRole('button', { name: 'Copy link' })).toBeTruthy();
   });
+});
+
+// Invariant: an app that is down can't be shared, and says what to do first where that can be done; one on its way says to wait.
+it.each<[string, Partial<AppT>, RegExp | null]>([
+  ['stopped', { status: 'stopped' }, /^Start it to share it/],
+  ['crashed', { status: 'crashed', error: 'boom' }, /^Start it to share it/],
+  ['starting', { status: 'starting' }, /once it is up/],
+  ['stopped, source removed', { status: 'stopped', sourceMissing: true }, null],
+])('%s: no way to share', async (_, over, says) => {
+  await renderPage(app({ id: 'web', ...over }));
+  expect(screen.queryByRole('group', { name: 'Share with' })).toBeNull();
+  expect(screen.queryAllByText(/^Start it to share it|once it is up/).map((el) => says!.test(el.textContent!))).toStrictEqual(says ? [true] : []);
 });
 
 describe('a paused share', () => {
   const url = 'https://h.example';
   const tunnel: Tunnel = { kind: 'tunnel', url, paused: true, auth: true, links: [link(url)] };
 
-  // Invariant: a crashed app's share is visible on its page, offers no link to open, and Unshare ends it.
-  it('shows on a crashed app\'s page, where Unshare ends it', async () => {
+  // Invariant: a crashed app's share is visible on its page, offers no link to open, and Stop sharing ends it.
+  it('shows on a crashed app\'s page, where Stop sharing ends it', async () => {
     const crashed = app({ id: 'web', status: 'crashed', error: 'boom', tunnel });
     await renderPage(crashed);
     const { calls } = stubFetch({ 'GET api/apps': listing([crashed]), 'DELETE api/apps/web/share': { id: 'web', tunnel: null } });
     const share = screen.getByRole('region', { name: 'Share' });
     expect(share.textContent).toContain(url);
     expect(within(share).queryByRole('link')).toBeNull();
-    await userEvent.setup().click(within(share).getByRole('button', { name: 'Unshare' }));
+    await userEvent.setup().click(within(share).getByRole('button', { name: 'Stop sharing' }));
     await waitFor(() => expect(calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.url}`)).toStrictEqual(['DELETE api/apps/web/share']));
   });
 
@@ -330,7 +343,7 @@ describe('a paused share', () => {
     const share = screen.getByRole('region', { name: 'Share' });
     expect(/\bStart\b/.test(share.textContent ?? '')).toBe(promised);
     expect(!!screen.queryByRole('button', { name: 'Start' })).toBe(promised);
-    expect(within(share).getByRole('button', { name: 'Unshare' })).toBeTruthy();
+    expect(within(share).getByRole('button', { name: 'Stop sharing' })).toBeTruthy();
   });
 
   // Invariant: a LAN share on the app's fixed port may be what stops it, so no promise about Start, which stays enabled.
@@ -390,11 +403,11 @@ describe('control states', () => {
     expect(isOff(btn('Stop'))).toBe(false);
   });
 
-  // Invariant: a shared app has no Share to press.
-  it('no Share while shared', async () => {
+  // Invariant: a shared app offers no way to share it.
+  it('no way to share while shared', async () => {
     await renderPage(app({ id: 'a', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:5001', auth: false, links: [link('http://192.0.2.1:5001')] } }));
-    expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Unshare' })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Share with' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Stop sharing' })).toBeTruthy();
   });
 });
 
@@ -592,7 +605,7 @@ describe('versions', () => {
     stubFetch({ 'GET api/apps': listing([app({ id: 'web' }), ...wts, app({ id: 'api' })]) });
     render(<App />);
     await user.click(await screen.findByRole('button', { name: says(/^web, /) }));
-    const versions = () => within(screen.getByRole('heading', { name: 'Versions' }).parentElement!).getAllByRole('button');
+    const versions = () => within(screen.getByRole('heading', { name: 'Versions' }).closest('section')!).getAllByRole('button');
     expect(versions().map((b) => b.textContent)).toStrictEqual(['Main checkout, Not running', 'beta, Not running', 'a, Not running']);
     const current = () => versions().findIndex((b) => b.getAttribute('aria-current') === 'page');
     expect(current()).toBe(0);
@@ -663,14 +676,6 @@ describe('going back', () => {
     const row = await screen.findByRole('button', { name: says(/^web, /) });
     expect(seen).toStrictEqual(scrolled ? [row] : []);
     vi.restoreAllMocks();
-  });
-
-  // Invariant: Escape in a select closes its list in a browser, and does not leave the page.
-  it('Escape in the route picker stays', async () => {
-    await renderPage(app({ id: 'web', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:5001', auth: false, links: [link('http://192.0.2.1:5001'), link('http://192.0.2.1:5001/b', { name: 'B', path: '/b' })] } }));
-    screen.getByRole('combobox').focus();
-    await userEvent.setup().keyboard('{Escape}');
-    expect(screen.getByRole('article', { name: 'web' })).toBeTruthy();
   });
 
   // Invariant: Escape that closes a dialog, or is pressed in a field, does not leave the page.

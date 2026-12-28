@@ -87,6 +87,32 @@ describe('the tap guard', () => {
     expect(press('c')).toBe(true);
   });
 
+  // Invariant: a label counts as a control of its own: one that was there passes its tap on to its field, though that lies elsewhere, and a new one doesn't.
+  it('a label', () => {
+    const chosen = vi.fn();
+    const choice = (...names: string[]) => (
+      <HoldStill place="list">
+        {names.map((name) => <label key={name} data-name={name}>{name}<input type="radio" name="x" onChange={() => chosen(name)} /></label>)}
+      </HoldStill>
+    );
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const i = [...document.querySelectorAll('label')].findIndex((l) => l === this || l === this.parentElement);
+      return i < 0 ? new DOMRect(0, 0, 0, 0) : new DOMRect(i * 100, 0, this.tagName === 'LABEL' ? 100 : 10, 50);
+    });
+    const { rerender } = render(choice('a', 'b'));
+    rerender(choice('a', 'b', 'c'));
+    const tap = (name: string) => act(() => {
+      const el = document.querySelector<HTMLElement>(`[data-name=${name}]`)!;
+      const where = { bubbles: true, cancelable: true, clientX: el.getBoundingClientRect().x + 60, clientY: 25, detail: 1 };
+      // A browser gives the click it makes on the field the label's place; happy-dom may give it none.
+      if (el.dispatchEvent(new MouseEvent('click', where)) && !chosen.mock.calls.length) el.querySelector('input')!.dispatchEvent(new MouseEvent('click', where));
+    });
+    tap('c');
+    expect(chosen).not.toHaveBeenCalled();
+    tap('b');
+    expect(chosen.mock.calls).toStrictEqual([['b']]);
+  });
+
   // Invariant: a commit that moves nothing holds nothing back.
   it('a change that moves nothing', () => {
     const { rerender } = render(shown('a', 'b'));
@@ -312,6 +338,32 @@ describe('in the app', () => {
     expect(calls.filter((c) => c.method !== 'GET')).toStrictEqual([]);
     expect(screen.getByRole('article', { name: 'web' })).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  // Invariant: ways to share that appear on a page, each of which shares at once, take no tap that was meant for what stood
+  // there before, anywhere on the screen, and take one after the hold.
+  it.each<[string, Partial<AppT>, Partial<AppT>]>([
+    ['the app has come up', { status: 'starting', startingForMs: 0 }, { status: 'running' }],
+    ['its share has ended', { status: 'running', tunnel: shared('https://s.example') }, { tunnel: null }],
+    ['its auto-share has failed', { status: 'running', autoShareStatus: 'pending' }, { autoShareStatus: 'failed', autoShareError: 'boom' }],
+  ])('the ways to share, when %s', async (_, before, after) => {
+    history.replaceState(null, '', '/?app=web');
+    let now = app({ id: 'web', ...before });
+    const { calls } = stubFetch({ 'GET api/apps': () => json(listing([now])), 'POST api/apps/web/share': () => new Promise<Response>(() => {}), 'GET api/apps/web/settled': () => new Promise<Response>(() => {}), 'GET api/apps/web/settled?until=started': () => new Promise<Response>(() => {}) });
+    const list = fakeList({ viewport: 1000 });
+    stopClock();
+    render(<App />);
+    await screen.findByRole('article', { name: 'web' });
+    passHold();
+    now = { ...now, ...after };
+    await tabReturn();
+    const ways = within(await screen.findByRole('group', { name: 'Share with' })).getAllByRole('button');
+    const writes = () => calls.filter((c) => c.method !== 'GET').map((c) => c.url);
+    for (const way of ways) tap(list, way);
+    expect(writes()).toStrictEqual([]);
+    passHold();
+    tap(list, button(/new address each time/));
+    expect(writes()).toStrictEqual(['api/apps/web/share']);
   });
 
   // Invariant: Reorder and Done leave the Pinned heading where it is.

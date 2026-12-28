@@ -85,8 +85,7 @@ export function usePlace(): Places {
     const onEscape = (e: KeyboardEvent) => {
       // A dialog that closes on it has prevented its default.
       if (e.key !== 'Escape' || e.defaultPrevented) return;
-      const at = e.target instanceof Element ? e.target : null;
-      if (!isTextEntry(at) && at?.tagName !== 'SELECT') toList();
+      if (!isTextEntry(e.target instanceof Element ? e.target : null)) toList();
     };
     window.addEventListener('keydown', onEscape);
     return () => window.removeEventListener('keydown', onEscape);
