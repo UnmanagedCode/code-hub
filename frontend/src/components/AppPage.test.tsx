@@ -475,11 +475,11 @@ describe('call sites', () => {
 });
 
 describe('controls of the page', () => {
-  // Invariant: a project's page has Pin in every status; a worktree's and the always-on app's have none.
+  // Invariant: a project's page has Pin in every status, the always-on app's included; a worktree's has none.
   it.each([
     ...(['stopped', 'starting', 'running', 'ready', 'crashed'] as const).map((status) => [status, { status }, true] as const),
     ['a worktree', { id: 'web:k', isWorktree: true, branch: 'k' }, false],
-    ['always on', { alwaysOn: true, status: 'running' }, false],
+    ['always on', { alwaysOn: true, status: 'running' }, true],
   ] as [string, Partial<AppT>, boolean][])('Pin: %s', async (_, over, there) => {
     await renderPage(app({ id: 'web', ...over }));
     expect(!!screen.queryByRole('button', { name: 'Pin' })).toBe(there);

@@ -2,8 +2,8 @@
 
 import type { App } from './types';
 
-/** Whether an app can be pinned: a project's main checkout, and not the always-on host. */
-export const canPin = (app: App): boolean => !app.isWorktree && !app.alwaysOn;
+/** Whether an app can be pinned: a project's main checkout, the always-on host conductor included. */
+export const canPin = (app: App): boolean => !app.isWorktree;
 
 /** The ids of the pinned apps on screen, in pin order. */
 export function visiblePins(apps: App[], pins: string[]): string[] {

@@ -90,22 +90,47 @@ test('unpin is idempotent, for unknown ids too', async (t) => {
   }
 });
 
-// Invariant: only a project's card can be pinned: a worktree and the host conductor are refused, an unknown id is
-// a 404, and nothing is written.
-test('a worktree, the host conductor and an unknown id cannot be pinned', async (t) => {
-  const { base } = await setup(t, ['a', 'code-conductor'], async (root) => {
+// Embedded as code-conductor's plugin: the host conductor is the project `code-conductor` at `root`, and its
+// worktrees are listed like any other project's. Teardown is registered on `t`.
+async function setupEmbedded(t) {
+  const ctx = await setup(t, ['a', 'code-conductor'], async (root) => {
     await mkWorktree(root, 'a', 'k1', manifest);
+    await mkWorktree(root, 'code-conductor', 'k2', manifest);
     process.env.CONDUCTOR_PROJECT_DIR = path.join(root, 'code-conductor');
     await useConductorOverlay([]);
   });
   t.after(() => { resetConductorOverlay(); unregisterInMemory('code-conductor'); delete process.env.CONDUCTOR_PROJECT_DIR; });
+  return ctx;
+}
+
+// Invariant: a worktree is refused with NOT_PINNABLE, the host conductor's own worktree included, and the refusal
+// names no host; an unknown id is a 404; nothing is written.
+test('a worktree, including the host conductor\'s, cannot be pinned, and an unknown id is a 404', async (t) => {
+  const { base } = await setupEmbedded(t);
   const ids = (await j(base, 'GET', '/api/apps')).body.apps.map((x) => x.id);
-  const worktree = ids.find((id) => id.startsWith('a:'));
-  assert.ok(worktree, 'the worktree is listed');
-  assert.equal((await pin(base, worktree)).status, 400);
-  assert.equal((await pin(base, 'code-conductor')).status, 400);
+  const worktrees = ['a:k1', 'code-conductor:k2'].filter((id) => ids.includes(id));
+  assert.deepEqual(worktrees, ['a:k1', 'code-conductor:k2'], 'both worktrees are listed');
+  for (const id of worktrees) {
+    const res = await pin(base, id);
+    assert.equal(res.status, 400, id);
+    assert.match(res.body.error, /main checkout can be pinned — '.*' is a worktree$/, id);
+    assert.ok(!/host/.test(res.body.error), id);
+    await assert.rejects(appManager.pinApp(id), { code: 'NOT_PINNABLE' }, id);
+  }
   assert.equal((await pin(base, 'nope')).status, 404);
   await assert.rejects(fs.access(pinsFile()), { code: 'ENOENT' });
+});
+
+// Invariant: the always-on host conductor pins and unpins like a project's main checkout, and its pin is in the listing.
+test('the host conductor can be pinned and unpinned', async (t) => {
+  const { base } = await setupEmbedded(t);
+  const host = (await j(base, 'GET', '/api/apps')).body.apps.find((x) => x.id === 'code-conductor');
+  assert.equal(host.alwaysOn, true, 'the host is always on');
+  assert.deepEqual((await pin(base, 'code-conductor')).body, { pins: ['code-conductor'] });
+  assert.deepEqual(await listed(base), ['code-conductor']);
+  assert.deepEqual((await pin(base, 'a')).body, { pins: ['code-conductor', 'a'] });
+  assert.deepEqual((await unpin(base, 'code-conductor')).body, { pins: ['a'] });
+  assert.deepEqual(await listed(base), ['a']);
 });
 
 // Invariant: a move lands the card next to its anchor, and repeating it changes nothing.
