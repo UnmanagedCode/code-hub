@@ -355,6 +355,13 @@ describe('control states', () => {
     expect(screen.getByRole('alert').textContent).toMatch(/^Its source was removed/);
   });
 
+  // Invariant: that is no alert while the app is up or on its way: it can still be used.
+  it.each(['starting', 'ready', 'running', 'unconfirmed'] as const)('the source removed, %s: no alert says so', async (status) => {
+    await renderPage(app({ id: 'a', status, sourceMissing: true }));
+    expect(screen.getByText('source removed')).toBeTruthy();
+    expect(screen.queryAllByRole('alert').map((el) => el.textContent).join()).not.toMatch(/source was removed/);
+  });
+
   // Invariant: a running app whose source is gone can be stopped but not restarted.
   it('Restart is disabled with the source removed; Stop is not', async () => {
     await renderPage(app({ id: 'a', status: 'running', sourceMissing: true }));
