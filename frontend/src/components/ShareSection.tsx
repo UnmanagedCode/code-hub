@@ -35,7 +35,7 @@ function Ways({ app, busy }: { app: App; busy: boolean }) {
         return (
           <div key={mode} className="flex flex-col gap-2">
             <WayButton
-              {...wayText(mode, funnelPorts, app.id)}
+              {...wayText(mode)}
               problem={problem}
               off={busy || !!problem}
               aria-expanded={mode === 'tailscale' && !problem ? !!ports : undefined}

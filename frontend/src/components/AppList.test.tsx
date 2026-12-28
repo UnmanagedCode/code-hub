@@ -387,7 +387,7 @@ describe('the order on screen', () => {
   const asks = () => json({ error: 'No Tailscale address is free.', code: 'ASK' }, 409);
   const away = { here: far({ openVia: { mode: 'tailscale' } }) };
   const REACH = { url: 'POST api/apps/b/reach' };
-  const NEW = /new address each time/;
+  const NEW = /^Cloudflare$/;
   // Invariant: when the server answers a start with a question, nothing was started: the row is back in its place, and a
   // choice moves it again.
   it('a start that asks', async () => {

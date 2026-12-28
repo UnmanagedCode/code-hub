@@ -54,7 +54,7 @@ export interface Choice {
 interface WayWords {
   /** Who can open such a share. */
   who: string;
-  /** Whether the next one has the same address, in the words of a title, and what that hangs on. */
+  /** Whether the next one has the same address, in the words of a line, and what that hangs on. */
   address: string;
   as?: string;
 }
@@ -86,26 +86,19 @@ export function shareFacts(app: Pick<App, 'isWorktree' | 'settings' | 'manifestP
   };
 }
 
-/** What to know about a way before choosing it: its title and one line. */
-export function wayText(mode: ShareKind, funnelPorts: FunnelPort[], id: string): { title: string; text: string } {
+/** What to know about a way before choosing it: its name as the title, and one line. */
+export function wayText(mode: ShareKind): { title: string; text: string } {
   const { who, address } = wayWords(mode);
-  const free = funnelPorts.filter((p) => p.holder === null || p.holder === id).length;
   return {
-    title: mode === 'lan' ? who : `${who}, ${address}`,
-    text: {
-      tailscale: `Tailscale. ${free} of ${funnelPorts.length} addresses free.`,
-      tunnel: 'Cloudflare. You need to send the link again after each stop.',
-      lan: 'The browser warns about the certificate the first time.',
-    }[mode],
+    title: { tailscale: 'Tailscale', tunnel: 'Cloudflare', lan: 'Lan' }[mode],
+    text: mode === 'lan' ? who : `${who}, ${address}`,
   };
 }
 
-export function choices(ways: Way[], about: Question['about'], funnelPorts: FunnelPort[], id: string): Choice[] {
+export function choices(ways: Way[], about: Question['about']): Choice[] {
   return ways.map(({ mode, problem, forOthers }) => {
-    const { title, text } = wayText(mode, funnelPorts, id);
-    return {
-      mode, title, text: mode === 'tailscale' ? `${text} It keeps its own while that is free.` : text, problem: about === 'project' && forOthers ? null : problem,
-    };
+    const { title, text } = wayText(mode);
+    return { mode, title, text, problem: about === 'project' && forOthers ? null : problem };
   });
 }
 

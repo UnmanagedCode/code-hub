@@ -45,15 +45,10 @@ describe('choices', () => {
   // Invariant: a way is off with its reason, but one that only this page can't use stays open for the project's other devices.
   it('says why a way is off, for now and for the project', () => {
     const problems = (about: 'now' | 'project', forOthers: boolean) =>
-      Object.fromEntries(choices(without('lan', forOthers).ways, about, PORTS, 'web').map((c) => [c.mode, c.problem]));
+      Object.fromEntries(choices(without('lan', forOthers).ways, about).map((c) => [c.mode, c.problem]));
     expect(problems('now', true)).toStrictEqual({ tailscale: null, tunnel: null, lan: 'It is off.' });
     expect(problems('project', true)).toStrictEqual({ tailscale: null, tunnel: null, lan: null });
     expect(problems('project', false).lan).toBe('It is off.');
-  });
-  // Invariant: the free Tailscale addresses are those no other app holds.
-  it('counts the free addresses', () => {
-    const ports = [{ port: 443, holder: 'other' }, { port: 8443, holder: 'web' }, { port: 10000, holder: null }];
-    expect(choices(here().ways, 'now', ports, 'web')[0].text).toContain('2 of 3');
   });
 });
 

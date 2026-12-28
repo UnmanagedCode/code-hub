@@ -16,7 +16,7 @@ const tabReturn = () => act(async () => {
 
 const web = (over: Partial<AppT> = {}) => app({ id: 'web', here: far(), ...over });
 const lanOff = { ways: far().ways.map((w) => (w.mode === 'lan' ? { ...w, problem: 'Not on this network.', forOthers: true } : w)) };
-const TUNNEL = /new address each time/;
+const TUNNEL = /^Cloudflare$/;
 
 async function load(first: AppT, more: Parameters<typeof stubFetch>[0] = {}) {
   const user = userEvent.setup();
@@ -112,7 +112,7 @@ describe('asked for now', () => {
   // Invariant: whatever changes in the question, or moves it, no control in it nor a press beside it counts for a moment.
   it.each<[string, (routes: Record<string, unknown>) => unknown]>([
     ['an option\'s text', (routes) => {
-      routes['GET api/apps'] = listing([web()], { funnelPorts: [443, 8443, 10000].map((port) => ({ port, holder: 'other' })) });
+      routes['GET api/apps'] = listing([web({ here: far(lanOff) })]);
       return tabReturn();
     }],
     ['the window\'s size', () => act(() => { window.dispatchEvent(new Event('resize')); })],
@@ -165,7 +165,7 @@ describe('asked for now', () => {
   it('a way that is off says why', async () => {
     const { user, page, writes } = await load(web({ here: far(lanOff) }));
     await user.click(within(page).getByRole('button', { name: 'Start' }));
-    const lan = within(await dialog()).getByRole('button', { name: /on this network/ });
+    const lan = within(await dialog()).getByRole('button', { name: /^Lan$/ });
     expect(isOff(lan)).toBe(true);
     expect(document.getElementById(lan.getAttribute('aria-describedby')!)!.textContent).toBe('Not on this network.');
     passHold();
@@ -203,7 +203,7 @@ describe('asked for now', () => {
 describe('asked for the project', () => {
   const change = /^Change/;
   // Invariant: the answer is changed or withdrawn without starting anything, by a way that this page alone can't use too.
-  it.each([[/on this network/, 'lan'], ['Ask the next time', null]] as const)('%s: remembers it', async (name, mode) => {
+  it.each([[/^Lan$/, 'lan'], ['Ask the next time', null]] as const)('%s: remembers it', async (name, mode) => {
     const { user, page, writes } = await load(web({ here: far({ ...lanOff, openVia: { mode: 'tunnel' } }) }), { 'PUT api/apps/web/open-via': { openVia: null } });
     await user.click(within(page).getByRole('button', { name: change }));
     const d = await dialog();
@@ -221,7 +221,7 @@ describe('asked for the project', () => {
     passHold();
     routes['GET api/apps'] = listing([web({ here: far({ openVia: { mode: 'tailscale' } }) })]);
     await tabReturn();
-    await waitFor(() => expect(within(d).getByRole('button', { name: /same address/ }).getAttribute('aria-pressed')).toBe('true'));
+    await waitFor(() => expect(within(d).getByRole('button', { name: /^Tailscale$/ }).getAttribute('aria-pressed')).toBe('true'));
     await user.click(within(d).getByRole('button', { name: TUNNEL }));
     expect(writes()).toStrictEqual([]);
     expect(screen.queryByRole('dialog')).toBe(d);
