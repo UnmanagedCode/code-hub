@@ -18,6 +18,14 @@ const MAIN = 'h-11 rounded-lg';
 const NOTE = 'text-[0.8125rem] text-muted-foreground';
 const MONO = 'font-mono text-xs text-muted-foreground';
 
+const linkOf = (app: App, route: App['routes'][number]) => (isUp(app.status) || app.status === 'starting' ? shareLinkOf(app.tunnel, route) : null);
+
+/** Beside the heading of several links: what the chain icon in their rows does. The icon's own name tells a screen reader. */
+export function ChainLegend({ app }: { app: App }) {
+  if (app.routes.length < 2 || !linkOf(app, app.routes[0])) return null;
+  return <span aria-hidden className={`flex items-baseline gap-1.5 ${NOTE}`}><LinkIcon className="size-4 self-center" />copies the share link</span>;
+}
+
 /**
  * An app's links: each one's name and path, the main button and, while it is shared, a copy of the share's link. The address
  * that this device opens stands above several, which have it in common, and with a single one in the path's stead. The direct
@@ -34,7 +42,6 @@ export function RouteList({ app }: { app: App }) {
   const waits = action.kind === 'wait' || action.kind === 'none';
   // Only the address that opens here: the listing has every address of the machine, and none of the others is known to work.
   const address = app.here.direct === 'yes' && action.kind === 'open' ? safeHref(action.url) : null;
-  const linkOf = (route: App['routes'][number]) => (isUp(app.status) || app.status === 'starting' ? shareLinkOf(app.tunnel, route) : null);
   const direct = !several || !!hub.directLinks[app.id];
   return (
     <>
@@ -49,7 +56,7 @@ export function RouteList({ app }: { app: App }) {
           </li>
         )}
         {app.routes.map((r) => {
-          const shared = linkOf(r);
+          const shared = linkOf(app, r);
           const to = several ? ` to ${r.name}` : '';
           return (
             <li key={`${r.name}\u0000${r.path}`} className={ROW}>
@@ -76,13 +83,10 @@ export function RouteList({ app }: { app: App }) {
         })}
       </ul>
       {several && (
-        <div className="flex flex-wrap items-center justify-between gap-x-3">
-          <Button variant="ghost" className={`${BUTTON} -ml-2 px-2`} aria-expanded={direct} onClick={() => hub.toggleDirectLinks(app.id)}>
-            Direct links
-            <ChevronDownIcon className={direct ? 'rotate-180' : undefined} aria-hidden />
-          </Button>
-          {linkOf(app.routes[0]) && <span aria-hidden className={`flex items-center gap-1.5 ${NOTE}`}><LinkIcon className="size-4" />copies the share link</span>}
-        </div>
+        <Button variant="ghost" className={`${BUTTON} -ml-2 self-start px-2`} aria-expanded={direct} onClick={() => hub.toggleDirectLinks(app.id)}>
+          Direct links
+          <ChevronDownIcon className={direct ? 'rotate-180' : undefined} aria-hidden />
+        </Button>
       )}
     </>
   );
