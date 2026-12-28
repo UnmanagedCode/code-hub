@@ -123,7 +123,7 @@ it('isMoot: a start\'s refusal, once the app is not down', () => {
 it('isMoot: a share\'s refusal, once the app opens here or is about to', () => {
   const share = { action: 'share', text: 'refused' } as const;
   for (const h of [here(), far({ link: 'yes' }), far({ link: 'wait' })]) expect(isMoot(app({ status: 'running', here: h }), share)).toBe(true);
-  for (const h of [far(), far({ link: 'unanswered' }), far({ link: 'paused' })]) expect(isMoot(app({ status: 'running', here: h }), share)).toBe(false);
+  for (const h of [far(), far({ link: 'paused' })]) expect(isMoot(app({ status: 'running', here: h }), share)).toBe(false);
 });
 
 // Invariant: only a shared app's Stop carries a warning, and it names the link.

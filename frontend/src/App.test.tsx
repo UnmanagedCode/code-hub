@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { App as AppT, Tunnel } from '@/lib/types';
-import { app, far, here, isOff, json, link, listing, passHold, shared, stubFetch } from '@/test/fixtures';
+import { says, app, far, here, isOff, json, link, listing, passHold, shared, stubFetch } from '@/test/fixtures';
 
 // The app's own page, which nearly all of these are about.
 beforeEach(() => { history.replaceState(null, '', '/?app=web'); });
@@ -837,13 +837,29 @@ describe('on a device that can\'t reach the app', () => {
   // Invariant: the page says how the project's other devices open it, why a link failed, and offers another way.
   it('the Share section: the answer, the reason, another way', async () => {
     const user = userEvent.setup();
-    stubFetch({ 'GET api/apps': listing([running({ tunnel: shared(S), here: far({ link: 'unanswered', linkError: 'The link does not answer.', openVia: { mode: 'tunnel' } }) })]) });
+    stubFetch({ 'GET api/apps': listing([running({ here: far({ linkError: 'cloudflared is gone.', openVia: { mode: 'tunnel' } }) })]) });
     render(<App />);
     const page = within(await screen.findByRole('article', { name: 'web' }));
     expect(page.getByText(/a Cloudflare link/)).toBeTruthy();
-    expect(page.getByRole('alert').textContent).toContain('The link does not answer.');
+    expect(page.getByRole('alert').textContent).toContain('cloudflared is gone.');
     await user.click(page.getByRole('button', { name: 'Share another way' }));
     expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+
+  // Invariant: a link that wasn't seen to answer is offered as any other, in the list and on the app's page, which says that it isn't confirmed
+  // and reports no failure.
+  it('a link not seen to answer: Open, with a note', async () => {
+    history.replaceState(null, '', '/');
+    const user = userEvent.setup();
+    stubFetch({ 'GET api/apps': listing([running({ tunnel: shared(S), here: far({ link: 'yes', linkUnsure: true }) }), app({ id: 'api' })]) });
+    render(<App />);
+    expect((await screen.findByRole('link', { name: /^Open web/ })).getAttribute('href')).toBe(`${S}/?__hubauth=t`);
+    await user.click(screen.getByRole('button', { name: says(/^web, .*not confirmed/) }));
+    const page = within(await screen.findByRole('article', { name: 'web' }));
+    expect(page.getByText(/couldn't confirm.*try again/)).toBeTruthy();
+    for (const a of page.getAllByRole('link', { name: 'Open' })) expect(a.getAttribute('href')).toBe(`${S}/?__hubauth=t`);
+    expect(page.queryByRole('alert')).toBeNull();
+    expect(page.queryByRole('button', { name: /so this device can open it/ })).toBeNull();
   });
 
   // Invariant: a tap before the page knows whether it reaches the app waits for that, and then doesn't ask needlessly.

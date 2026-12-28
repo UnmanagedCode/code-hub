@@ -1,7 +1,7 @@
 // The app list's decisions as pure functions: which apps are listed, in which section and order, and what a row says.
 
 import type { ActionError, BusyAction } from '@/hub';
-import { appLabel, canStart, failure, isUp, relativeTime } from './appView';
+import { appLabel, canStart, failure, isUp, linkUnsure, relativeTime } from './appView';
 import { visiblePins } from './pins';
 import type { App, Route } from './types';
 
@@ -147,6 +147,7 @@ export interface RowStatus {
 export const MAKING = 'Making link';
 export const NOT_SHARED = 'Not shared';
 export const NETWORK_ONLY = 'Network only';
+export const UNSURE = 'Link not confirmed';
 /** Of an app whose checkout has moved on since its start. */
 export const OLDER = 'Older commit';
 
@@ -170,6 +171,7 @@ export function rowStatus(app: App, { error, busy, now }: { error?: ActionError;
     if (app.here.link === 'wait' || busy === 'share') return first(MAKING);
     if (app.here.linkError) return first('', 'No link');
     if (app.here.link === 'no') return first(`${app.tunnel?.kind === 'lan' ? NETWORK_ONLY : NOT_SHARED}, running`);
+    if (linkUnsure(app)) return first(UNSURE);
   }
   if (app.autoShareStatus === 'pending') return first(MAKING);
   if (app.autoShareStatus === 'failed' && !app.tunnel) return first('', 'No link');

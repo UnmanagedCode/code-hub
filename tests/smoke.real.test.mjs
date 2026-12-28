@@ -13,6 +13,15 @@ import { waitFor, pidAlive } from './helpers.mjs';
 // Opt in with RUN_REAL_CLOUDFLARED=1 (needs network + cloudflared installed).
 const run = process.env.RUN_REAL_CLOUDFLARED === '1';
 
+// Waits until a new link answers, without the system resolver, which can keep a
+// "no such name". Within the runner's own limit for a test (run.mjs), so that a
+// failure still says why.
+async function linkUp(url) {
+  let why;
+  const answers = await linkAnswers(url, { limitMs: 45_000, onFailure: (reason) => { why = reason; } });
+  assert.equal(answers, true, why);
+}
+
 test('real cloudflared quick tunnel yields a trycloudflare URL', { skip: !run }, async () => {
   delete process.env.CODEHUB_CLOUDFLARED_BIN; // use the real binary in PATH
   assert.equal(await tunnel.available(), true);
@@ -39,16 +48,18 @@ test('real tunnel through auth proxy: 401 without creds, 200 with', { skip: !run
   const proxy = await startAuthProxy(() => appPort);
   const { url, pid } = await tunnel.startTunnel(proxy.port);
   try {
-    // Give the edge a moment to propagate the new hostname.
-    await waitFor(async () => {
-      try { const r = await fetch(url, { redirect: 'manual' }); return r.status === 401; }
-      catch { return false; }
-    }, { timeout: 30000, interval: 1000 });
+    await linkUp(url);
+    // Cloudflare can still answer 530 now and then just after the first answer.
+    const get = async (options) => {
+      let res;
+      await waitFor(async () => { res = await fetch(url, options); return res.status !== 530; }, { timeout: 5000, interval: 500 });
+      return res;
+    };
 
-    const anon = await fetch(url);
+    const anon = await get();
     assert.equal(anon.status, 401);
 
-    const authed = await fetch(url, { headers: { authorization: 'Basic ' + Buffer.from(`${proxy.username}:${proxy.password}`).toString('base64') } });
+    const authed = await get({ headers: { authorization: 'Basic ' + Buffer.from(`${proxy.username}:${proxy.password}`).toString('base64') } });
     assert.equal(authed.status, 200);
     assert.equal(await authed.text(), 'ok');
   } finally {
@@ -219,7 +230,7 @@ test('the link check passes for a real quick tunnel, and not after it ended', { 
   const proxy = await startAuthProxy(() => 1); // the check never gets past the sign-in
   const { url, pid } = await tunnel.startTunnel(proxy.port);
   try {
-    assert.equal(await linkAnswers(url), true);
+    await linkUp(url);
   } finally {
     tunnel.stopTunnel(pid);
     proxy.close();

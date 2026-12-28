@@ -415,13 +415,23 @@ describe('on a device that can\'t reach the app', () => {
     await user.click(screen.getByRole('button', { name }));
     await waitFor(() => expect(writes(calls)).toStrictEqual([['api/apps/web/reach', {}]]));
   });
+  // Invariant: a link that wasn't seen to answer is offered with a note; the page neither follows it nor asks for another.
+  it('link not seen to answer: Open and a note', async () => {
+    const { calls, goTo } = open({ first: at({ status: 'running', tunnel: shared(S) }, { ...answered, link: 'yes', linkUnsure: true }) });
+    await title('web is running');
+    expect(screen.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe(`${S}/?__hubauth=t`);
+    expect(screen.getByText(/couldn't confirm.*try again/)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(goTo).not.toHaveBeenCalled();
+    expect(writes(calls)).toStrictEqual([]);
+  });
   // Invariant: a failed link says why, can be tried again as it was, or another way.
   it('no link: the reason, Try again and Share another way', async () => {
     const user = userEvent.setup();
-    const failed = at({ status: 'running', tunnel: shared(S) }, { ...answered, link: 'unanswered', linkError: 'The link does not answer yet.' });
+    const failed = at({ status: 'running' }, { ...answered, linkError: 'cloudflared is gone.' });
     const { calls, goTo } = open({ first: failed, routes: { 'POST api/apps/web/reach': { id: 'web' } } });
     await title('web has no link yet');
-    expect(screen.getByRole('alert').textContent).toContain('The link does not answer yet.');
+    expect(screen.getByRole('alert').textContent).toContain('cloudflared is gone.');
     passHold();
     await user.click(screen.getByRole('button', { name: /^Try again/ }));
     await waitFor(() => expect(writes(calls)).toStrictEqual([['api/apps/web/reach', {}]]));

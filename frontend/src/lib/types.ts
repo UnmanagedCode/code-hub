@@ -91,8 +91,10 @@ export interface Way {
 export interface Here {
   /** Whether the app's own address opens here. `check`: this page has to find out (lib/bridgeCheck.ts). `unknown`: not before it is up. */
   direct: 'yes' | 'check' | 'unknown' | 'no';
-  /** Its share's link here. `wait`: being made or checked. `paused`: once the app is up. `unanswered`: it was made, but its address doesn't answer. */
-  link: 'yes' | 'wait' | 'paused' | 'unanswered' | 'no';
+  /** Its share's link here. `wait`: being made or checked. `paused`: once the app is up. */
+  link: 'yes' | 'wait' | 'paused' | 'no';
+  /** The link is `yes`, but code-hub didn't see it answer. */
+  linkUnsure: boolean;
   /** Why there is no link to open. */
   linkError: string | null;
   /** The project's remembered way; null: ask. */

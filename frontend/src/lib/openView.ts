@@ -1,7 +1,7 @@
 // What a direct link's page shows, as a pure function of the listing and of what happened on the page before.
 
 import type { BusyAction } from '@/hub';
-import { canStart, failure, isUp } from './appView';
+import { canStart, failure, isUp, linkUnsure } from './appView';
 import type { DirectLink } from './directLink';
 import { mainAction, type PageAt } from './mainAction';
 import type { App, Route } from './types';
@@ -98,6 +98,7 @@ export function openView({ link, apps, offline, busy, actionError, past, mayStar
   if (unreached && actionError && past.asked === 'share') return { kind: 'noLink', reason: actionError };
   if (unreached && app.here.linkError) return { kind: 'noLink', reason: app.here.linkError };
   if (app.status === 'unconfirmed') return { kind: 'slow', reason: app.error ?? 'no ready signal', unreached };
-  if (action.kind === 'open' && !framed && !busy) return { kind: 'go', url: action.url };
+  // A link that wasn't seen to answer is left to a tap: its note is on this page.
+  if (action.kind === 'open' && !framed && !busy && !linkUnsure(app)) return { kind: 'go', url: action.url };
   return { kind: 'running', unreached, share: unreached && mayStart && past.arrival && !busy };
 }

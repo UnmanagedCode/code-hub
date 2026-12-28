@@ -21,7 +21,6 @@ export function onTap(app: App, funnelPorts: FunnelPort[]): Tap {
   const { direct, link, openVia } = app.here;
   const up = isUp(app.status);
   if (!up && (direct === 'yes' || link === 'paused' || autoShareOpensHere(app, funnelPorts))) return 'start';
-  if (up && link === 'unanswered') return 'reach';
   if (app.tunnel) return 'ask';
   if (openVia && !problemOf(app, openVia.mode)) return 'reach';
   return !up && direct === 'unknown' ? 'start' : 'ask';

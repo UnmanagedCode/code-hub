@@ -11,7 +11,7 @@ import { createServer } from '../server.js';
 import * as appManager from '../src/appManager.js';
 import * as appSettings from '../src/appSettings.js';
 import * as runner from '../src/runner.js';
-import { _setLinkCheck } from '../src/linkCheck.js';
+import { _setLinkCheck, linkAnswers } from '../src/linkCheck.js';
 import { _setLocalIPv4sProbe } from '../src/net.js';
 import { callTool } from './mcpClient.mjs';
 import {
@@ -392,36 +392,50 @@ test('Stop during the start or the share leaves nothing', async (t) => {
   assert.ok((await h.send('GET', '/api/apps')).body.funnelPorts.every((p) => p.holder === null));
 });
 
-// Invariant: a cloudflared link is "wait" until its check passes; after a failure it stays up, and a tap checks that same link again.
-test('a link that doesn\'t answer stays, and is checked again', async (t) => {
-  const h = await boot(t);
-  const checks = [];
-  _setLinkCheck((url) => new Promise((answer) => { checks.push({ url, answer }); }));
-  await h.reach({ mode: 'tunnel' });
-  await waitFor(() => checks.length === 1);
-  let app = await h.app();
-  assert.equal(app.here.link, 'wait');
-  assert.equal(app.tunnel.url, checks[0].url);
-  checks[0].answer(false);
-  await h.settled();
-  app = await h.app();
-  assert.equal(app.here.link, 'unanswered');
-  assert.ok(app.here.linkError);
-  assert.equal(app.tunnel.url, checks[0].url);
+// Invariant: a cloudflared link is "wait" while it is checked and opens here afterwards, whatever the check found; one that wasn't seen to
+// answer is marked, and neither a tap nor a restart checks or replaces it.
+for (const answers of [true, false]) {
+  test(`a cloudflared link once its check is over, ${answers ? 'answered' : 'not answered'}`, async (t) => {
+    const h = await boot(t);
+    const checks = [];
+    _setLinkCheck((url) => new Promise((answer) => { checks.push({ url, answer }); }));
+    const is = async () => { const { here, tunnel } = await h.app(); return [here.link, here.linkUnsure, here.linkError, tunnel.url]; };
+    await h.reach({ mode: 'tunnel' });
+    await waitFor(() => checks.length === 1);
+    const { url, answer } = checks[0];
+    assert.deepEqual(await is(), ['wait', false, null, url]);
+    answer(answers);
+    await h.settled();
+    const over = ['yes', !answers, null, url];
+    assert.deepEqual(await is(), over);
+    await h.reach();
+    assert.deepEqual(await is(), over);
+    await h.send('POST', h.url('app', 'restart'));
+    await h.settled();
+    assert.deepEqual(await is(), over);
+    assert.equal(checks.length, 1);
+  });
+}
 
-  await h.reach();
-  await waitFor(() => checks.length === 2);
-  assert.equal(checks[1].url, checks[0].url);
-  assert.equal((await h.app()).here.link, 'wait');
-  checks[1].answer(true);
-  await h.settled();
-  assert.equal((await h.app()).here.link, 'yes');
-  // The result belongs to the link, so a restart keeps it.
-  await h.send('POST', h.url('app', 'restart'));
-  await h.settled();
-  assert.equal((await h.app()).here.link, 'yes');
-  assert.equal(checks.length, 2);
-});
+// Invariant: with the real check, a name that never appears, or one that Cloudflare answers without a tunnel, only delays the link; the hub's
+// log says once why, without the link's address or login.
+for (const [what, outside, why] of [
+  ['a name that never appears', { ask: async (_, name) => { throw Object.assign(new Error(`queryA ENOTFOUND ${name}`), { code: 'ENOTFOUND' }); } }, /ENOTFOUND/],
+  ['a name that answers 530', { ask: async () => ['192.0.2.80'], request: async () => ({ status: 530 }) }, /\b530\b/],
+]) {
+  test(`${what}: the link is offered all the same`, async (t) => {
+    const h = await boot(t);
+    const errors = t.mock.method(console, 'error', () => {});
+    _setLinkCheck((url, o) => linkAnswers(url, { ...o, pauseMs: 1, limitMs: 100, servers: async () => ['192.0.2.53'], ...outside }));
+    const { here, tunnel } = await h.reached({ mode: 'tunnel' });
+    assert.deepEqual([here.link, here.linkUnsure], ['yes', true]);
+    const logged = errors.mock.calls.map((c) => c.arguments.join(' ')).filter((l) => l.startsWith('[linkCheck]'));
+    assert.equal(logged.length, 1);
+    assert.match(logged[0], why);
+    const { hostname } = new URL(tunnel.url);
+    for (const secret of [hostname, tunnel.password, new URL(tunnel.links[0].openUrl).searchParams.get('__hubauth')]) assert.ok(secret && !logged[0].includes(secret));
+  });
+}
 
 // Invariant: a settle wait covers the check of a link, one shared by hand too; Stop ends the check, and with it the wait.
 for (const [how, share] of [['a reach', (h) => h.reach({ mode: 'tunnel' })], ['a manual share', (h) => h.send('POST', h.url('app', 'share'), { mode: 'tunnel' })]]) {

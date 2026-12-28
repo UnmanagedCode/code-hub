@@ -126,6 +126,13 @@ describe('on a device that can\'t reach the app', () => {
     expect(view(up({ link: 'wait' }, { tunnel }))).toStrictEqual({ kind: 'linking' });
     expect(view(up({ link: 'yes' }, { tunnel }), { link: { app: 'web', route: '/edit' } })).toStrictEqual({ kind: 'go', url: `${S}/edit?__hubauth=t` });
   });
+  // Invariant: a link that wasn't seen to answer is never followed by itself, nor called missing, and nothing is shared; where the device doesn't need it, the page goes on.
+  it('link there, not seen to answer: waits for a tap', () => {
+    const tunnel = shared(S, {}, '/', '/edit');
+    const unsure = { link: 'yes', linkUnsure: true } as const;
+    expect(view(up(unsure, { tunnel }), { mayStart: true })).toStrictEqual({ kind: 'running', unreached: false, share: false });
+    expect(view(up({ ...unsure, direct: 'yes' }, { tunnel }))).toMatchObject({ kind: 'go' });
+  });
   // Invariant: an app that is already up is shared without a tap only on arrival, and only when this load may.
   it('up, no link: shares by itself once, where it may', () => {
     const running = (share: boolean) => ({ kind: 'running', unreached: true, share });
@@ -139,7 +146,6 @@ describe('on a device that can\'t reach the app', () => {
   // Invariant: a link that failed says why, a refusal of this page's own request before an older reason.
   it('no link: the reason', () => {
     expect(view(up({ linkError: 'cloudflared is gone' }), { mayStart: true })).toStrictEqual({ kind: 'noLink', reason: 'cloudflared is gone' });
-    expect(view(up({ link: 'unanswered', linkError: 'no answer' }))).toStrictEqual({ kind: 'noLink', reason: 'no answer' });
     const past = nextPast(ARRIVAL, up(), 'share');
     expect(view(up({ linkError: 'old' }), { past, actionError: 'refused' })).toStrictEqual({ kind: 'noLink', reason: 'refused' });
   });

@@ -1,7 +1,7 @@
 // What changed between two listings, in words for a screen reader.
 
-import { MAKING, NETWORK_ONLY, NOT_SHARED, OLDER } from './appList';
-import { appLabel, failure, isUp } from './appView';
+import { MAKING, NETWORK_ONLY, NOT_SHARED, OLDER, UNSURE } from './appList';
+import { appLabel, failure, isUp, linkUnsure } from './appView';
 import type { App } from './types';
 
 function words(app: App): string | null {
@@ -12,7 +12,7 @@ function words(app: App): string | null {
     const { direct, link, linkError } = app.here;
     if (direct === 'no' && linkError) return `${name} has no link: ${linkError.split('\n')[0]}`;
     // Spoken words aren't cut, so an outdated app's link is told as well.
-    const its = direct !== 'no' ? null : link === 'wait' ? MAKING : link === 'no' ? (app.tunnel?.kind === 'lan' ? NETWORK_ONLY : NOT_SHARED) : null;
+    const its = direct !== 'no' ? null : link === 'wait' ? MAKING : link === 'no' ? (app.tunnel?.kind === 'lan' ? NETWORK_ONLY : NOT_SHARED) : linkUnsure(app) ? UNSURE : null;
     const more = [app.outOfDate && OLDER, its].filter(Boolean).join(', ').toLowerCase();
     return `${name} is running${more && `: ${more}`}`;
   }

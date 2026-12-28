@@ -24,10 +24,6 @@ describe('onTap', () => {
     const held = PORTS.map((p) => (p.port === 443 ? { ...p, holder: 'other' } : p));
     expect(tap('stopped', {}, settings({ mode: 'tailscale', funnelPort: 443 }), held)).toBe('ask');
   });
-  // Invariant: a link that didn't answer is checked again, not replaced.
-  it('up, link unanswered: the server checks it again', () => {
-    expect(tap('running', { link: 'unanswered', ...via('lan') }, { tunnel: shared('https://s.example') })).toBe('reach');
-  });
   // Invariant: a share that others may be using is never replaced without asking, a remembered way notwithstanding.
   it.each(['stopped', 'running'] as const)('%s, shared in a way that is of no use here: asks', (status) => {
     expect(tap(status, via('tunnel'), { tunnel: shared('https://192.0.2.1:5001', { kind: 'lan' }) })).toBe('ask');

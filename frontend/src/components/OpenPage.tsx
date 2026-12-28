@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeftIcon } from 'lucide-react';
 import { ExternalLink } from '@/components/ExternalLink';
+import { LinkNote } from '@/components/LinkNote';
 import { LogView } from '@/components/LogView';
 import { MainButton } from '@/components/MainButton';
 import { StopButton } from '@/components/StopButton';
@@ -159,6 +160,7 @@ export function OpenPage({ link, goTo, onLeave }: { link: DirectLink; goTo: (url
       {actionError && next.asked === 'stop' && (
         <Alert variant="destructive"><AlertDescription className="wrap-anywhere">{actionError}</AlertDescription></Alert>
       )}
+      {controls && <LinkNote app={app} />}
       {controls && (
         <div className="flex flex-wrap gap-3">
           <MainButton
