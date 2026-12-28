@@ -17,8 +17,8 @@ const replacePage = (url: string) => location.replace(url);
 /** The page for the place, and the list's state, which outlives a visit to any other place. */
 function Shown({ places: { place, openApp, openReorder, toList }, goTo }: { places: Places; goTo: (url: string) => void }) {
   const { data, question } = useHub();
-  const list = useAppList(place.kind === 'reorder');
-  const { closed, toggleSection } = useClosedSections();
+  const { closed, toggleSection, openSection } = useClosedSections();
+  const list = useAppList(place.kind === 'reorder', openSection);
   if (place.kind === 'link') return <OpenPage key={JSON.stringify(place.link)} link={place.link} goTo={goTo} onLeave={toList} />;
   const reorder = place.kind === 'reorder' && data;
   return (

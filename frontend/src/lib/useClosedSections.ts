@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { readSet, toggled, writeSet } from './storedSet';
 
 /** Ids of the folded sections. Open is the default and is not stored. */
@@ -22,13 +22,14 @@ export function useClosedSections() {
     storage.current = safeLocalStorage();
     return readSet(storage.current, CLOSED_SECTIONS_KEY, console.warn);
   });
-  const current = useRef(closed);
-  current.current = closed;
-  const toggleSection = useCallback((id: string) => {
-    const next = toggled(current.current, id);
-    current.current = next;
-    setClosed(next);
-    writeSet(storage.current, CLOSED_SECTIONS_KEY, next, console.warn);
-  }, []);
-  return { closed, toggleSection };
+  const stored = useRef(closed);
+  useEffect(() => {
+    if (stored.current === closed) return;
+    stored.current = closed;
+    writeSet(storage.current, CLOSED_SECTIONS_KEY, closed, console.warn);
+  }, [closed]);
+  const toggleSection = useCallback((id: string) => setClosed((s) => toggled(s, id)), []);
+  /** Unfolds a section. May be called while rendering, so that it is open in the same commit. */
+  const openSection = useCallback((id: string) => setClosed((s) => (s.has(id) ? toggled(s, id) : s)), []);
+  return { closed, toggleSection, openSection };
 }

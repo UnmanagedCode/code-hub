@@ -79,18 +79,28 @@ export function planList(apps: App[], pins: string[], find: string, errors: Erro
   return ids.length ? [{ id: 'found', ids }] : [];
 }
 
+const idsOf = (plan: Plan, section: SectionId) => plan.find((s) => s.id === section)?.ids ?? [];
+export const sectionOf = (plan: Plan, id: string) => plan.find((s) => s.ids.includes(id))?.id;
+
 /**
  * The plan on screen after a new listing: every app that is still there keeps its place, and one that `fresh` lists and
- * the plan doesn't goes last in its section. The same object when nothing changed.
+ * the plan doesn't goes last in its section. An app of `moved` leaves for the section that `fresh` has it in, if that is
+ * another one: for its end, or among the rest for its place by last edit. The same object when nothing changed.
  */
-export function keepPlan(plan: Plan, fresh: Plan, apps: App[]): Plan {
+export function keepPlan(plan: Plan, fresh: Plan, apps: App[], moved: string[] = []): Plan {
   const there = new Set(apps.map((a) => a.id));
-  const shown = new Set(plan.flatMap((s) => s.ids));
+  const leaving = new Set(moved.filter((id) => sectionOf(plan, id) !== sectionOf(fresh, id)));
+  const shown = new Set(plan.flatMap((s) => s.ids).filter((id) => !leaving.has(id)));
   const next = ORDER.flatMap((id): Plan => {
-    const ids = [
-      ...(plan.find((s) => s.id === id)?.ids.filter((x) => there.has(x)) ?? []),
-      ...(fresh.find((s) => s.id === id)?.ids.filter((x) => !shown.has(x)) ?? []),
-    ];
+    const sorted = idsOf(fresh, id);
+    const ids = idsOf(plan, id).filter((x) => there.has(x) && !leaving.has(x));
+    const byPlace = id === 'rest' ? sorted.filter((x) => leaving.has(x)) : [];
+    for (const x of byPlace) {
+      // An app that `fresh` has elsewhere is out of place here, and tells nothing.
+      const before = ids.findIndex((y) => sorted.indexOf(y) > sorted.indexOf(x));
+      ids.splice(before < 0 ? ids.length : before, 0, x);
+    }
+    ids.push(...sorted.filter((x) => !shown.has(x) && !byPlace.includes(x)));
     return ids.length ? [{ id, ids }] : [];
   });
   return JSON.stringify(next) === JSON.stringify(plan) ? plan : next;

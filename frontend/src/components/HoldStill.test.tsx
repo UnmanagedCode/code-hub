@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { HoldStill } from './HoldStill';
 import type { App as AppT } from '@/lib/types';
+import { CLOSED_SECTIONS_KEY } from '@/lib/useClosedSections';
 import { app, fakeList, far, json, link, listing, passHold, rows, says, shared, stopClock, stubFetch } from '@/test/fixtures';
 
 // The clicks that reached a link. It ends them all: happy-dom would load the app.
@@ -168,6 +169,8 @@ describe('in the app', () => {
     return { ...stub, list, add, set, starts, up };
   }
 
+  const many = (n: number, over: Partial<AppT> = {}, name = 'x') => Array.from({ length: n }, (_, i) => app({ id: `${name}${i}`, lastCommitAt: new Date(Date.UTC(2026, 0, 28 - i)).toISOString(), ...over }));
+
   // Invariant: with two apps starting, the group that unfolds above leaves the touched row where it is, and a tap at once
   // where something new has come presses nothing.
   it('two apps starting: the touched row stays, and what is new takes no tap', async () => {
@@ -175,8 +178,8 @@ describe('in the app', () => {
     tap(list, button('Start a'));
     await screen.findByRole('button', { name: 'Starting a' });
     passHold();
-    const { x, y } = tap(list, button('Start b'));
-    await screen.findByRole('button', { name: 'Starting b' });
+    tap(list, button('Start b'));
+    const { x, y } = list.middle(await screen.findByRole('button', { name: 'Starting b' }));
     const top = list.top(row('b'));
     await up('a');
     await screen.findByRole('group', { name: 'a, 4 links' });
@@ -190,6 +193,63 @@ describe('in the app', () => {
     act(() => { list.tap(x, y - 50); });
     expect(followed).toStrictEqual(['Open Link 4, a']);
     expect(starts()).toStrictEqual(['api/apps/a/start', 'api/apps/b/start']);
+  });
+
+  const running = { status: 'running' } as const;
+  // Invariant: where the page can scroll far enough, a started row stays under the finger while it goes to its section, and so does its button.
+  it('a start from a scrolled list: its row stays under the finger', async () => {
+    const { list, starts, calls } = await mount([...many(8, running, 'r'), ...many(8)]);
+    window.scrollTo(0, 550);
+    const top = list.top(row('x4'));
+    const { x, y } = tap(list, button('Start x4'));
+    expect(rows().indexOf('x4')).toBe(8);
+    expect(list.top(row('x4'))).toBe(top);
+    expect(list.at(x, y)).toBe(button('Starting x4'));
+    expect(starts()).toStrictEqual(['api/apps/x4/start']);
+    await waitFor(() => expect(calls.at(-1)!.url).toBe('api/apps/x4/settled?until=started'));
+    expect(list.top(row('x4'))).toBe(top);
+  });
+
+  // Invariant: where it can't, the row is on screen, and a second tap in the same spot does nothing, whatever slid there, until the hold is over.
+  it.each<[string, Partial<AppT>, RegExp]>([
+    ['Start', {}, /^Start y$/], ['Open', { ...running, routes: links('y', 1) }, /^Open y$/], ['Share', { ...running, here: far() }, /^Share y /],
+  ])('a start near the top: a second tap where %s slid', async (_, over, name) => {
+    // The new section takes the place of two rows, a heading and `z`, so what was two rows above `z` slides under the finger.
+    const { list, calls, starts, set } = await mount([app({ id: 'y', lastCommitAt: at(9) }), app({ id: 'x', lastCommitAt: at(8) }), app({ id: 'z', lastCommitAt: at(7) })]);
+    set('y', over);
+    await tabReturn();
+    await waitFor(() => expect(row('y').parentElement!.querySelector('[data-main]')!.getAttribute('aria-label')).toMatch(name));
+    passHold();
+    const { x, y } = tap(list, button('Start z'));
+    const slid = list.at(x, y);
+    expect(slid.getAttribute('aria-label')).toMatch(name);
+    expect(window.scrollY).toBe(0);
+    expect(list.top(row('z'))).toBeGreaterThanOrEqual(0);
+    act(() => { list.tap(x, y); });
+    expect(starts()).toStrictEqual(['api/apps/z/start']);
+    expect(followed).toStrictEqual([]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    passHold();
+    act(() => { list.tap(x, y); });
+    await waitFor(() => expect(calls.filter((c) => c.url === 'api/apps/y/start').length + followed.length + screen.queryAllByRole('dialog').length).toBe(1));
+    // The listing after each start is in.
+    await waitFor(() => expect(screen.queryAllByRole('button', { name: says(/, Starting, \d/), hidden: true })).toHaveLength(starts().length));
+  });
+
+  // Invariant: a started row that couldn't keep its place is the one in use from then on, though the pointer is over another
+  // and it has no focus: it stays when its links unfold, and when an app above it unfolds.
+  it.each(['its own', 'those above'])('a start near the top, then %s links unfold: its row stays', async (whose) => {
+    const { list, up } = await mount([...many(4), app({ id: 'z', routes: links('z', 4), lastCommitAt: '2026-01-01T00:00:00Z' }), app({ id: 'above', routes: links('above', 4), status: 'starting' }), ...many(12, { lastCommitAt: null }, 'n')]);
+    window.scrollTo(0, 100);
+    const { x, y } = tap(list, button('Start z'));
+    (document.activeElement as HTMLElement).blur();
+    const top = list.top(row('z'));
+    expect(list.at(x, y).closest('[data-still]')).not.toBe(row('z').closest('[data-still]'));
+    await screen.findByRole('button', { name: says(/^z, Starting, \d/) });
+    expect(list.top(row('z'))).toBe(top);
+    await up(whose === 'its own' ? 'z' : 'above');
+    await screen.findByRole('group', { name: whose === 'its own' ? 'z, 4 links' : 'above, 4 links' });
+    expect(list.top(row('z'))).toBe(top);
   });
 
   // Invariant: a tap in the question is none on the list behind it: the row it was about stays where it was when its links
@@ -256,7 +316,6 @@ describe('in the app', () => {
     expect(document.documentElement.scrollHeight).toBe(400);
   });
 
-  const many = (n: number) => Array.from({ length: n }, (_, i) => app({ id: `x${i}`, lastCommitAt: new Date(Date.UTC(2026, 0, 28 - i)).toISOString() }));
   const searchTop = (list: ReturnType<typeof fakeList>) => list.top(screen.getByRole('searchbox'));
   const hover = ({ x, y }: { x: number; y: number }) => act(() => { window.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: y, buttons: 0 })); });
 
@@ -396,6 +455,39 @@ describe('the focus', () => {
     passHold();
     return { ...stub, reply };
   }
+
+  // Two apps to start, with one running.
+  async function mountList(over: Partial<AppT> = {}, url = 'POST api/apps/web/start') {
+    const stub = stubFetch({ 'GET api/apps': listing([app({ id: 'api' }), app({ id: 'web', ...over }), app({ id: 'up', status: 'running' })]), [url]: () => new Promise<Response>(() => {}) });
+    stopClock();
+    render(<App />);
+    await screen.findByRole('button', { name: /^Running now/ });
+    passHold();
+    return { user: userEvent.setup(), posts: () => stub.calls.filter((c) => c.method === 'POST').map((c) => c.url) };
+  }
+  // Invariant: a start by the keyboard takes the focus along to the app's button in its new section, a folded one too, and a second Enter sends nothing.
+  it.each([false, true])('Enter on Start in the list (its new section folded: %s)', async (folded) => {
+    if (folded) localStorage.setItem(CLOSED_SECTIONS_KEY, '["running"]');
+    const { user, posts } = await mountList();
+    act(() => { button('Start web').focus(); });
+    await user.keyboard('{Enter}');
+    expect(rows()).toStrictEqual(['up', 'web', 'api']);
+    expect(document.activeElement).toBe(button('Starting web'));
+    await user.keyboard('{Enter}');
+    expect(posts()).toStrictEqual(['api/apps/web/start']);
+  });
+  // Invariant: after a choice in the question, which moves the row, the focus is on the app's button; after a cancel it is back on the same one.
+  it.each([[/new address each time/, 'Starting web'], ['Cancel', 'Start web']] as const)('the question, by the keyboard: %s', async (choice, then) => {
+    const { user } = await mountList({ here: far() }, 'POST api/apps/web/reach');
+    act(() => { button('Start web').focus(); });
+    await user.keyboard('{Enter}');
+    const dialog = await screen.findByRole('dialog');
+    passHold();
+    act(() => { within(dialog).getByRole('button', { name: choice }).focus(); });
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(button(then)));
+  });
 
   // Invariant: when the links unfold, the focus goes from Start to the first of them, and back to Start when they fold.
   it('Start, the first link, Start', async () => {

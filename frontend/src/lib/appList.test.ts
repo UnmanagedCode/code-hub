@@ -112,6 +112,45 @@ describe('keepPlan', () => {
     const only = at(app({ id: 'a' }));
     expect(show(keepPlan(only.fresh, next.fresh, next.apps))).toStrictEqual(['running: a:k c', 'rest: a 0 b']);
   });
+
+  const on = (day: number) => ({ lastCommitAt: `2026-05-0${day}T00:00:00Z` });
+  const up = { status: 'running' } as const;
+  // Invariant: a moved app goes to the end of its new section, which is added when it wasn't there; another app that is out of place stays.
+  it('a moved app goes last in the running section, alone', () => {
+    const was = at(app({ id: 'a', ...on(4) }), app({ id: 'b', ...on(3) }), app({ id: 'c', ...on(2) }), app({ id: 'r', ...on(1), ...up }));
+    const next = at(app({ id: 'a', ...on(4), ...up }), app({ id: 'b', ...on(3), status: 'crashed', error: 'x' }), app({ id: 'c', ...on(2) }), app({ id: 'r', ...on(1), ...up }));
+    expect(show(keepPlan(was.fresh, next.fresh, next.apps, ['a']))).toStrictEqual(['running: r a', 'rest: b c']);
+    const none = at(app({ id: 'a' }), app({ id: 'b' }));
+    const one = at(app({ id: 'a' }), app({ id: 'b', ...up }));
+    expect(show(keepPlan(none.fresh, one.fresh, one.apps, ['b']))).toStrictEqual(['running: b', 'rest: a']);
+  });
+  // Invariant: a moved app whose section is the same leaves the plan the same object: a pinned one, one that a search found, a running one.
+  it.each<[string, string[], string]>([['pinned', ['b'], ''], ['found', [], 'b'], ['running', [], '']])('a moved app that is %s stays', (_, pins, find) => {
+    const was = planList([app({ id: 'a', ...up }), app({ id: 'b', status: find || pins.length ? 'stopped' : 'crashed' })], pins, find, {});
+    const apps = [app({ id: 'a', ...up }), app({ id: 'b', status: 'starting' })];
+    expect(keepPlan(was, planList(apps, pins, find, {}), apps, ['b'])).toBe(was);
+  });
+  // Invariant: one that goes to the rest goes to its place by last edit, whatever stands there out of place.
+  it('a moved app goes to its place among the rest', () => {
+    const list = (over: Record<string, Partial<App>>) => at(...['a', 'b', 'c', 'd'].map((id, i) => app({ id, ...on(9 - i), ...over[id] })));
+    const was = list({ c: up });
+    expect(show(was.fresh)).toStrictEqual(['running: c', 'rest: a b d']);
+    const stopped = list({});
+    expect(show(keepPlan(was.fresh, stopped.fresh, stopped.apps, ['c']))).toStrictEqual(['rest: a b c d']);
+    // `a` and `d` run by now, and stand among the rest until a Refresh.
+    const others = list({ a: up, d: up });
+    expect(show(keepPlan(was.fresh, others.fresh, others.apps, ['c']))).toStrictEqual(['rest: a b d c']);
+    const last = list({ d: up });
+    const kept = keepPlan(last.fresh, list({ d: up, b: up }).fresh, last.apps);
+    expect(show(keepPlan(kept, list({ b: up }).fresh, last.apps, ['d']))).toStrictEqual(['rest: a b c d']);
+  });
+  // Invariant: a stopped worktree of a listed project has no section and goes.
+  it('a moved worktree goes', () => {
+    const was = at(app({ id: 'a' }), wt('a', 'k', up));
+    const next = at(app({ id: 'a' }), wt('a', 'k'));
+    expect(show(keepPlan(was.fresh, next.fresh, next.apps, ['a:k']))).toStrictEqual(['rest: a']);
+    expect(show(keepPlan(was.fresh, next.fresh, next.apps))).toStrictEqual(['running: a:k', 'rest: a']);
+  });
 });
 
 describe('sections', () => {
