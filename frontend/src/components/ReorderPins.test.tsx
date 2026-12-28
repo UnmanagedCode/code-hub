@@ -291,6 +291,29 @@ describe('moving a row by its grip', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  // Invariant: a grip that a keyboard has focused is scrolled clear of notices that come over it; one that a pointer has
+  // focused stays where it is. Once they are gone the page has no more room kept for them.
+  it.each([true, false])('the notices come over the focused grip: by keyboard %s', async (keyboard) => {
+    const resized: (() => void)[] = [];
+    vi.stubGlobal('ResizeObserver', class { constructor(done: () => void) { resized.push(done); } observe() {} unobserve() {} disconnect() {} });
+    fakeRows({ viewport: 200, foot: 80 });
+    const { routes } = await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    grip('a').focus();
+    const matches = Element.prototype.matches;
+    vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, s: string) { return s === ':focus-visible' ? keyboard : matches.call(this, s); });
+    routes['GET api/apps'] = () => json({ error: 'down' }, 502);
+    await tabReturn();
+    await screen.findByText(/^Can't reach code-hub/);
+    act(() => { for (const done of resized) done(); });
+    expect(grip('a').getBoundingClientRect().bottom <= 120).toBe(keyboard);
+    const kept = () => document.documentElement.getAnimations().length;
+    expect(kept()).toBe(1);
+    routes['GET api/apps'] = moves('a', 'b', 'c');
+    await tabReturn();
+    await waitFor(() => expect(screen.queryByText(/^Can't reach code-hub/)).toBeNull());
+    expect(kept()).toBe(0);
+  });
+
   // Invariant: a step by keyboard that scrolls to the row stays scrolled: what keeps rows in place on the list is off here.
   it('keyboard: the page stays with the row', async () => {
     const page = fakeRows({ viewport: 200 });

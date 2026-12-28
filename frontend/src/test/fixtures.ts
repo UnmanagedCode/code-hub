@@ -111,7 +111,7 @@ export interface FakeRows {
 /**
  * Lays the rows of Reorder out, which happy-dom does not: one under the other, below and to the right of the page's
  * corner, under the search and the heading, each grip near the bottom right of its row. It honours the transform that floats a row, and scrolls the page
- * no further than its end, as a browser does: `scrollTo` and `scrolled` set and read the position. Undo with `vi.restoreAllMocks()`.
+ * no further than its end and clear of its scroll padding, as a browser does: `scrollTo` and `scrolled` set and read the position. Undo with `vi.restoreAllMocks()`.
  */
 export function fakeRows({ viewport = 768, below = 2000, foot = 0 }: FakeRows = {}) {
   let scroll = 0;
@@ -155,7 +155,8 @@ export function fakeRows({ viewport = 768, below = 2000, foot = 0 }: FakeRows = 
   vi.spyOn(window, 'scrollBy').mockImplementation(((_: number, y: number) => { scroll += y; position(); }) as typeof window.scrollBy);
   vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) {
     const { top, bottom } = this.getBoundingClientRect();
-    if (top < 0 || bottom > viewport) scroll += top < 0 ? top : bottom - viewport;
+    const end = viewport - parseFloat(held(document.documentElement, 'scrollPaddingBottom') ?? '0');
+    if (top < 0 || bottom > end) scroll += top < 0 ? top : bottom - end;
     position();
   });
   // Two gaps in happy-dom: an animation does not take its `id` from the options, and a cancelled one's `finished` is

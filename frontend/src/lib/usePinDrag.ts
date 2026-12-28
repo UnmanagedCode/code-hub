@@ -11,8 +11,6 @@ const GLIDE_MS = 150;
 const MAX_FRAME_MS = 50;
 // How far the pointer goes before a press is a drag, in px. A finger held still wanders a little.
 const SLOP = 8;
-// Between a row and the notices at the foot of the screen, in px.
-const CLEAR = 8;
 
 interface Point {
   x: number;
@@ -69,14 +67,6 @@ function measure(list: HTMLElement, id: string) {
     /** Where the layout has the row. */
     slot: row.offsetTop - first.offsetTop,
   };
-}
-
-/** Scrolls to a row, as little as it takes to show it whole and clear of the notices at the foot of the screen. */
-function show(row: HTMLElement) {
-  row.scrollIntoView({ block: 'nearest' });
-  const foot = document.querySelector('[data-foot]')?.getBoundingClientRect();
-  const under = foot ? row.getBoundingClientRect().bottom + CLEAR - foot.top : 0;
-  if (under > 0) window.scrollBy(0, under);
 }
 
 export function usePinDrag() {
@@ -189,8 +179,7 @@ export function usePinDrag() {
       for (const el of list.children) for (const a of el.getAnimations()) if (a.id === GLIDE) a.cancel();
     }
     if (reveal !== null) {
-      const row = rowsOf(list).find((r) => r.dataset.pin === reveal);
-      if (row) show(row);
+      rowsOf(list).find((r) => r.dataset.pin === reveal)?.scrollIntoView({ block: 'nearest' });
       setReveal(null);
     }
     if (from && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
