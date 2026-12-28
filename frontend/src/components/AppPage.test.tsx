@@ -580,7 +580,7 @@ describe('controls of the page', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     routes['GET api/apps'] = () => json({ error: 'down' }, 502);
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    await screen.findByText(/^Can't reach code-hub/);
+    await screen.findByText(/^Not updated since/);
     expect(screen.getByRole('article', { name: 'web' })).toBeTruthy();
   });
 

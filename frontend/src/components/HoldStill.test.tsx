@@ -267,7 +267,7 @@ describe('in the app', () => {
     const top = list.top(target);
     routes['GET api/apps'] = () => json({ error: 'down' }, 502);
     await tabReturn();
-    await screen.findByText(/^Can't reach code-hub/);
+    await screen.findByText(/^Not updated since/);
     expect(list.top(target)).toBe(top);
     expect(searchTop(list)).toBe(0);
   });
