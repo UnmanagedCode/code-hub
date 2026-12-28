@@ -8,7 +8,7 @@
 | `name` | string | no | Display name (default: directory basename). |
 | `healthPath` | string | no | HTTP path polled for readiness; any HTTP response = ready. |
 | `readyWhen` | string | no | Regex matched against the child's stdout/stderr, read back from its log file (see "App output logs"), to detect readiness. Matched in bounded windows under a time limit; see "`readyWhen` matching" below. |
-| `port` | integer | no | Fixed port for the **default checkout**; `1024`–`65535`. When absent, a free ephemeral port is allocated on every start. Worktrees always get a free port and never inherit this. An app's Settings `port` overrides it. An app's Settings `port` overrides it. A busy fixed port **refuses the start** (`409`) rather than falling back — a port that quietly moves defeats the point of pinning it. |
+| `port` | integer | no | Fixed port for the **default checkout**; `1024`–`65535`. When absent, a free ephemeral port is allocated on every start. Worktrees always get a free port and never inherit this. An app's Settings `port` overrides it. A busy fixed port **refuses the start** (`409`) rather than falling back — a port that quietly moves defeats the point of pinning it. |
 | `routes` | array | no | Named URLs the app serves. Non-empty array of `{ name, path }`; `name` a non-empty string, `path` a string starting with `/`. When absent, a single implicit route at `/` is used. |
 
 Readiness precedence: `readyWhen` → `healthPath` → default TCP connect probe on `$PORT`. A start moves from `starting` to:
