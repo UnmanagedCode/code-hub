@@ -2,6 +2,7 @@
 // The hub holds the open move, and the grid renders the order it gives, so the browser's own layout makes the room.
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { useHub } from '@/hub';
+import { hold, holding } from './heldStyle';
 import { keyPlace, landings, leftToShow, nearest, scrollSpeed, within, type Point } from './pinGrid';
 
 const GLIDE = 'pin-glide';
@@ -32,9 +33,6 @@ interface Drag {
   lastFrame: number;
 }
 
-// An animation that only holds a value, for what a stylesheet cannot know.
-const holding = (el: HTMLElement, keyframes: PropertyIndexedKeyframes) => el.animate(keyframes, { duration: 1, fill: 'both' });
-const hold = (animation: Animation, keyframes: PropertyIndexedKeyframes) => (animation.effect as KeyframeEffect).setKeyframes(keyframes);
 const holdAt = (float: Animation, transform: string) => hold(float, { transform: [transform, transform] });
 const heightOf = (px: number) => ({ minHeight: [`${px}px`, `${px}px`] });
 const translate = (x: number, y: number) => `translate(${x}px, ${y}px)`;

@@ -63,7 +63,7 @@ describe('moving a row by its grip', () => {
 
   // One pointer, pressed in the middle of a grip; it then goes to a distance from there.
   let from = { x: 0, y: 0 };
-  const at = (dx = 0, dy = 0) => ({ pointerId: 1, isPrimary: true, button: 0, clientX: from.x + dx, clientY: from.y + dy });
+  const at = (dx = 0, dy = 0) => ({ pointerId: 1, isPrimary: true, button: 0, buttons: 1, clientX: from.x + dx, clientY: from.y + dy });
   const press = (id: string, over = {}) => {
     const box = grip(id).getBoundingClientRect();
     from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -322,35 +322,53 @@ describe('moving a row by its grip', () => {
     expect(fireEvent.dragStart(grip('a'))).toBe(true);
   });
 
-  // Invariant: a listing that reorders the other rows leaves the held row at its place, and the drop is a move in the
-  // new order.
-  it('a refresh that reorders the others keeps the held row in place', async () => {
-    lay({ cardHeight: () => 100 });
+  // Invariant: a listing that arrives during a drag waits for the release: until then it changes no row and no height, and
+  // the drop is sent as it was made.
+  it('a refresh during a drag waits for the drop', async () => {
+    lay();
     const { routes, calls } = await mount({ 'GET api/apps': moves('a', 'b', 'c'), [MOVE('a')]: { pins: [] } });
     press('a');
-    dragBy('a', 0, 110);
+    dragBy('a', 0, 100);
+    await shows('b', 'a', 'c');
+    routes['GET api/apps'] = moves('c', 'b', 'a');
+    const before = gets(calls);
+    await tabReturn();
+    await waitFor(() => expect(gets(calls)).toBe(before + 1));
+    await frames();
+    expect(order()).toStrictEqual(['b', 'a', 'c']);
+    release('a', 0, 100);
+    await waitFor(() => expect(writes(calls)).toStrictEqual([sent('a', { after: 'b' })]));
+    await saved();
+    await shows('c', 'b', 'a');
+  });
+
+  // Invariant: a listing that reorders the other rows leaves the picked-up row at its place, and the drop is a move in the
+  // new order.
+  it('a refresh that reorders the others keeps the picked-up row in place', async () => {
+    lay();
+    const { user, routes, calls } = await mount({ 'GET api/apps': moves('a', 'b', 'c'), [MOVE('a')]: { pins: [] } });
+    grip('a').focus();
+    await user.keyboard(' {ArrowDown}');
     await shows('b', 'a', 'c');
     routes['GET api/apps'] = moves('a', 'c', 'b');
     await tabReturn();
     await shows('c', 'a', 'b');
-    release('a', 0, 110);
+    await user.keyboard(' ');
     await waitFor(() => expect(writes(calls)).toStrictEqual([sent('a', { after: 'c' })]));
   });
 
-  // Invariant: when the held row is unpinned elsewhere the move is over, and the release sends nothing.
-  it('unpinning the held row elsewhere ends the move', async () => {
+  // Invariant: when the picked-up row is unpinned elsewhere the move is over, with nothing sent.
+  it('unpinning the picked-up row elsewhere ends the move', async () => {
     lay();
-    const { routes, calls } = await mount({ 'GET api/apps': moves('a', 'b', 'c') });
-    press('a');
-    dragBy('a', 0, 100);
+    const { user, routes, calls } = await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    grip('a').focus();
+    await user.keyboard(' {ArrowDown}');
     await shows('b', 'a', 'c');
     routes['GET api/apps'] = moves('b', 'c');
     await tabReturn();
     await shows('b', 'c');
     expect(status()).toBe('');
-    expect(holds('b')).toBe(0);
-    fireEvent.pointerUp(rowOf('b'), at(0, 100));
-    await frames();
+    await user.keyboard(' ');
     expect(writes(calls)).toStrictEqual([]);
   });
 
@@ -469,6 +487,7 @@ describe('moving a row by its grip', () => {
     press(id);
     dragBy(id, 0, 200);
     await frames();
+    release(id, 0, 200);
     fireEvent.click(grip(id), { detail: 0 });
     expect(grip(id).getAttribute('aria-pressed')).toBe('false');
     expect(order()).toStrictEqual(shown);

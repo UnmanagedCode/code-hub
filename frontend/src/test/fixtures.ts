@@ -1,4 +1,5 @@
 // App builders and a fetch stub for the component tests.
+import { fireEvent } from '@testing-library/react';
 import { vi } from 'vitest';
 import { HOLD_MS } from '@/lib/hold';
 import type { App, AppsResponse, ShareLink } from '@/lib/types';
@@ -187,3 +188,71 @@ export const rows = () => [...document.querySelectorAll<HTMLElement>('[data-row]
 /** For `name` of a role query: the control's own text, where the library's name has spaces a browser may not add. */
 export const says = (text: string | RegExp) => (_: string, el: Element) =>
   (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));
+
+const CONTROLS = 'a, button, input, select';
+const LINE = 50;
+/** The width of a control, or of the first of several on a line. */
+const WIDE = 300;
+
+/**
+ * Lays the list or a page out, which happy-dom does not: every control and alert on a line of its own, in document order,
+ * but the controls of one parent side by side and a main button always at the right, and each `[data-still]` around its own. It honours the height that an
+ * animation holds, and scrolls no further than the page's end. Undo with `vi.restoreAllMocks()`.
+ */
+export function fakeList({ viewport = 400 } = {}) {
+  let scroll = 0;
+  const layout = () => {
+    const boxes = new Map<Element, { left: number; top: number; width: number; height: number }>();
+    let last: Element | null = null;
+    let end = 0;
+    for (const el of document.querySelectorAll(`main :is(${CONTROLS}, [role=alert])`)) {
+      if (el.parentElement?.closest(CONTROLS)) continue;
+      const beside = last && last.parentElement === el.parentElement ? boxes.get(last)! : null;
+      const box = beside ? { left: beside.left + beside.width, top: beside.top, width: 88, height: LINE } : { left: 0, top: end, width: WIDE, height: LINE };
+      if (!beside && el.matches('[data-main]')) Object.assign(box, { left: WIDE, width: 88 });
+      boxes.set(el, box);
+      end = Math.max(end, box.top + LINE);
+      last = el;
+    }
+    for (const el of document.querySelectorAll('[data-still]')) {
+      const own = [...boxes].filter(([c]) => el.contains(c)).map(([, b]) => b);
+      if (own.length) boxes.set(el, { left: 0, top: own[0].top, width: WIDE + 88, height: Math.max(...own.map((b) => b.top + b.height)) - own[0].top });
+    }
+    const held = [...document.querySelectorAll('main [aria-hidden]')].flatMap((el) => el.getAnimations())
+      .map((a) => parseFloat(String((a.effect as KeyframeEffect).getKeyframes()[0].height ?? '0')));
+    return { boxes, height: end + Math.max(0, ...held) };
+  };
+  const limit = () => Math.max(0, layout().height - viewport);
+  const position = () => (scroll = Math.max(0, Math.min(scroll, limit())));
+  const boxOf = (el: Element) => {
+    const at = position();
+    const b = layout().boxes.get(el);
+    return b ? new DOMRect(b.left, b.top - at, b.width, b.height) : new DOMRect(0, 0, 0, 0);
+  };
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) { return boxOf(this); });
+  const at = (x: number, y: number) => {
+    const hit = [...layout().boxes.keys()].filter((el) => { const b = boxOf(el); return x >= b.left && x < b.right && y >= b.top && y < b.bottom; });
+    return hit.find((el) => el.matches(CONTROLS)) ?? hit[0] ?? document.body;
+  };
+  document.elementFromPoint = at;
+  vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(viewport);
+  vi.spyOn(window, 'scrollY', 'get').mockImplementation(position);
+  vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockImplementation(() => Math.max(viewport, layout().height));
+  vi.spyOn(window, 'scrollTo').mockImplementation(((_: number, y: number) => { scroll = y; position(); }) as typeof window.scrollTo);
+  return {
+    /** The element at a point of the viewport, as a pointer finds it. */
+    at,
+    /** The middle of an element. */
+    middle: (el: Element) => { const b = boxOf(el); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; },
+    top: (el: Element) => boxOf(el).top,
+    /** A finger's press and release at a point, and their click. */
+    tap: (x: number, y: number) => {
+      const el = at(x, y);
+      const where = { clientX: x, clientY: y, pointerId: 1 };
+      fireEvent.pointerDown(el, { ...where, buttons: 1 });
+      fireEvent.pointerUp(el, where);
+      fireEvent.click(el, { ...where, detail: 1 });
+      return el;
+    },
+  };
+}

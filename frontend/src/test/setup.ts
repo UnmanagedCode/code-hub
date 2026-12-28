@@ -6,5 +6,6 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
   history.replaceState(null, '', '/');
+  window.dispatchEvent(new Event('blur')); // lifts a pointer the test left down
   restoreClock();
 });

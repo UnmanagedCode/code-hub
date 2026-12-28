@@ -1,0 +1,247 @@
+import { act, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '@/App';
+import { HoldStill } from './HoldStill';
+import type { App as AppT } from '@/lib/types';
+import { app, fakeList, json, listing, passHold, rows, says, stopClock, stubFetch } from '@/test/fixtures';
+
+// The clicks that reached a link. It ends them all: happy-dom would load the app.
+let followed: string[] = [];
+const onClick = (e: MouseEvent) => {
+  const a = (e.target as Element).closest('a');
+  if (a && !e.defaultPrevented) followed.push(a.getAttribute('aria-label') ?? a.textContent!);
+  e.preventDefault();
+};
+beforeEach(() => { followed = []; document.addEventListener('click', onClick); });
+afterEach(() => {
+  document.removeEventListener('click', onClick);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(document, 'elementFromPoint');
+  Reflect.deleteProperty(document, 'visibilityState');
+});
+
+const links = (id: string, n: number) => Array.from({ length: n }, (_, i) => ({ name: `Link ${i + 1}`, path: `/${i + 1}`, urls: [`http://127.0.0.1:5000/${id}/${i + 1}`] }));
+const at = (day: number) => `2026-05-0${day}T00:00:00Z`;
+const tabReturn = () => act(async () => {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+  document.dispatchEvent(new Event('visibilitychange'));
+});
+const row = (id: string) => document.querySelector<HTMLElement>(`[data-row="${id}"]`)!;
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+
+describe('the tap guard', () => {
+  const pressed = vi.fn();
+  // Controls of 100 px, in a row, as named.
+  const shown = (...names: string[]) => (
+    <HoldStill place="list">{names.map((name) => <button key={name} data-name={name} onClick={() => pressed(name)}>{name}</button>)}</HoldStill>
+  );
+  beforeEach(() => {
+    pressed.mockClear();
+    stopClock();
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const i = this instanceof HTMLButtonElement ? [...document.querySelectorAll('button')].indexOf(this) : -1;
+      return i < 0 ? new DOMRect(0, 0, 0, 0) : new DOMRect(i * 100, 0, 100, 50);
+    });
+    document.elementFromPoint = () => null;
+  });
+  const click = (name: string, detail = 1) => {
+    const el = button(name);
+    const x = el.getBoundingClientRect().x + 50;
+    act(() => { el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: 25, detail })); });
+  };
+
+  // Invariant: for the hold after a change, a tap on a control that is new to its spot does nothing, while one on a control
+  // that was there already works; after the hold both do.
+  it('only what was there already takes a tap', () => {
+    const { rerender } = render(shown('a', 'b', 'c'));
+    rerender(shown('a', 'c', 'd'));
+    for (const name of ['a', 'c', 'd']) click(name);
+    expect(pressed.mock.calls).toStrictEqual([['a']]);
+    passHold();
+    click('c');
+    expect(pressed.mock.calls).toStrictEqual([['a'], ['c']]);
+  });
+
+  // Invariant: of several changes in a row, each counts for its own hold.
+  it('a control that came with the first of two changes is not yet to be tapped', () => {
+    const { rerender } = render(shown('a'));
+    rerender(shown('b'));
+    rerender(shown('b', 'c'));
+    click('b');
+    expect(pressed).not.toHaveBeenCalled();
+  });
+
+  // Invariant: a commit that moves nothing holds nothing back.
+  it('a change that moves nothing', () => {
+    const { rerender } = render(shown('a', 'b'));
+    rerender(shown('a', 'b'));
+    click('b');
+    expect(pressed).toHaveBeenCalledTimes(1);
+  });
+
+  // Invariant: the keyboard's clicks are not held back.
+  it('the keyboard', () => {
+    const { rerender } = render(shown('a', 'b'));
+    rerender(shown('b'));
+    click('b', 0);
+    expect(pressed).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('in the app', () => {
+  // Every one starts at `POST`; a settle wait is held until `up`.
+  async function mount(apps: AppT[], pins: string[] = []) {
+    const waits: Record<string, () => void> = {};
+    let now = apps;
+    const set = (id: string, over: Partial<AppT>) => { now = now.map((a) => (a.id === id ? { ...a, ...over } : a)); };
+    const stub = stubFetch({ 'GET api/apps': () => json(listing(now, { pins })) });
+    for (const { id } of apps) {
+      stub.routes[`POST api/apps/${id}/start`] = () => { set(id, { status: 'starting', startingForMs: 0 }); return json({ id }); };
+      stub.routes[`GET api/apps/${id}/settled?until=started`] = () => new Promise<Response>((r) => { waits[id] = () => r(json({ id })); });
+    }
+    const list = fakeList();
+    stopClock();
+    render(<App />);
+    await waitFor(() => expect(rows()).not.toHaveLength(0));
+    passHold();
+    const starts = () => stub.calls.filter((c) => c.method === 'POST').map((c) => c.url);
+    const up = async (id: string) => { set(id, { status: 'running' }); await waitFor(() => expect(waits[id]).toBeTruthy()); await act(async () => waits[id]()); };
+    return { ...stub, list, set, starts, up };
+  }
+  const tap = (list: ReturnType<typeof fakeList>, el: Element) => { const { x, y } = list.middle(el); let hit!: Element; act(() => { hit = list.tap(x, y); }); return { x, y, hit }; };
+
+  // Invariant: with two apps starting, the group that unfolds above leaves the touched row where it is, and a tap at once
+  // where something new has come presses nothing.
+  it('two apps starting: the touched row stays, and what is new takes no tap', async () => {
+    const { list, up, starts } = await mount([app({ id: 'a', routes: links('a', 4), lastCommitAt: at(2) }), app({ id: 'b', routes: links('b', 1), lastCommitAt: at(1) }), app({ id: 'c', lastCommitAt: null })]);
+    tap(list, button('Start a'));
+    await screen.findByRole('button', { name: 'Starting a' });
+    passHold();
+    const { x, y } = tap(list, button('Start b'));
+    await screen.findByRole('button', { name: 'Starting b' });
+    const top = list.top(row('b'));
+    await up('a');
+    await screen.findByRole('group', { name: 'a, 4 links' });
+    expect(list.top(row('b'))).toBe(top);
+    // Just above the touched row, where another app's button was, is now a link's.
+    const above = list.at(x, y - 50);
+    expect(above.getAttribute('aria-label')).toBe('Open Link 4, a');
+    act(() => { list.tap(x, y - 50); });
+    expect(followed).toStrictEqual([]);
+    passHold();
+    act(() => { list.tap(x, y - 50); });
+    expect(followed).toStrictEqual(['Open Link 4, a']);
+    expect(starts()).toStrictEqual(['api/apps/a/start', 'api/apps/b/start']);
+  });
+
+  // Invariant: folding a section, the last one too, leaves its heading under the finger, though the page gets shorter.
+  it('a folded section at the end of a scrolled list', async () => {
+    const { list } = await mount(Array.from({ length: 20 }, (_, i) => app({ id: `x${i}` })).concat(app({ id: 'p', status: 'running' })));
+    const other = button(/^Other apps/);
+    window.scrollTo(0, 100);
+    const top = list.top(other);
+    expect(top).toBeLessThan(150);
+    tap(list, other);
+    expect(rows()).toStrictEqual(['p']);
+    expect(window.scrollY).toBe(100);
+    expect(list.top(other)).toBe(top);
+    // Unfolded and scrolled up, nothing is kept any more.
+    passHold();
+    tap(list, other);
+    window.scrollTo(0, 0);
+    passHold();
+    tap(list, other);
+    expect(document.documentElement.scrollHeight).toBe(400);
+  });
+
+  // Invariant: the notice that the hub can't be reached moves no row under the pointer.
+  it('the stale notice', async () => {
+    const { list, routes } = await mount(Array.from({ length: 12 }, (_, i) => app({ id: `x${i}` })));
+    const target = row('x1');
+    const { x, y } = list.middle(target);
+    act(() => { window.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: y, buttons: 0 })); });
+    const top = list.top(target);
+    routes['GET api/apps'] = () => json({ error: 'down' }, 502);
+    await tabReturn();
+    await screen.findByText(/^Can't reach code-hub/);
+    expect(list.top(target)).toBe(top);
+  });
+
+  // Invariant: the second tap of a double tap on a row does nothing on the page it opened.
+  it('a double tap on a row', async () => {
+    const { list, calls } = await mount([app({ id: 'web', status: 'running', routes: links('web', 1) }), app({ id: 'api' })]);
+    const { x, y } = list.middle(row('web'));
+    act(() => { list.tap(x, y); });
+    await screen.findByRole('article', { name: 'web' });
+    for (let line = 25; line < 400; line += 50) act(() => { list.tap(x, line); list.tap(330, line); });
+    expect(followed).toStrictEqual([]);
+    expect(calls.filter((c) => c.method !== 'GET')).toStrictEqual([]);
+    expect(screen.getByRole('article', { name: 'web' })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  // Invariant: Reorder and Done leave the Pinned heading where it is.
+  it('into Reorder and out again', async () => {
+    const pins = ['a', 'b'];
+    const { list } = await mount([...pins.map((id) => app({ id })), ...Array.from({ length: 12 }, (_, i) => app({ id: `x${i}` }))], pins);
+    const top = () => list.top(document.querySelector('[data-still="section:pinned"]')!);
+    window.scrollTo(0, 60);
+    const before = top();
+    tap(list, button('Reorder pinned apps'));
+    await screen.findByRole('button', { name: 'Done reordering' });
+    expect(top()).toBe(before);
+    passHold();
+    tap(list, button('Done reordering'));
+    await screen.findByRole('button', { name: /^Other apps/ });
+    expect(top()).toBe(before);
+  });
+});
+
+describe('the focus', () => {
+  const several = links('web', 2);
+  async function mount(over: Partial<AppT>, search = '') {
+    history.replaceState(null, '', `/${search}`);
+    const reply = (more: Partial<AppT> = {}) => listing([app({ id: 'web', routes: several, ...over, ...more }), app({ id: 'api' })]);
+    const stub = stubFetch({ 'GET api/apps': reply() });
+    stopClock();
+    render(<App />);
+    await screen.findByRole('button', { name: search ? 'Settings' : says(/^web, /) });
+    passHold();
+    return { ...stub, reply };
+  }
+
+  // Invariant: when the links unfold, the focus goes from Start to the first of them, and back to Start when they fold.
+  it('Start, the first link, Start', async () => {
+    const { routes, reply } = await mount({});
+    button('Start web').focus();
+    routes['GET api/apps'] = reply({ status: 'running' });
+    await tabReturn();
+    expect(document.activeElement).toBe(await screen.findByRole('link', { name: 'Open Link 1, web' }));
+    screen.getByRole('link', { name: 'Open Link 2, web' }).focus();
+    routes['GET api/apps'] = reply({ status: 'crashed', error: 'exited' });
+    await tabReturn();
+    await waitFor(() => expect(document.activeElement).toBe(button('Start web')));
+  });
+
+  // Invariant: with no button left in the app's row, its row takes the focus.
+  it('its row, when it has no button any more', async () => {
+    const { routes, reply } = await mount({});
+    button('Start web').focus();
+    routes['GET api/apps'] = reply({ sourceMissing: true });
+    await tabReturn();
+    await waitFor(() => expect(document.activeElement).toBe(row('web')));
+  });
+
+  // Invariant: Stop on the page hands the focus to Start, and an Enter that follows at once does not start the app again.
+  it('Stop on the page, then Start', async () => {
+    const { routes, reply, calls } = await mount({ status: 'running' }, '?app=web');
+    Object.assign(routes, { 'POST api/apps/web/stop': () => { routes['GET api/apps'] = reply({ status: 'stopped' }); return json({ id: 'web' }); } });
+    button('Stop').focus();
+    act(() => { (document.activeElement as HTMLElement).click(); });
+    const start = await screen.findByRole('button', { name: 'Start' });
+    await waitFor(() => expect(document.activeElement).toBe(start));
+    act(() => { start.click(); });
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.url)).toStrictEqual(['api/apps/web/stop']);
+  });
+});

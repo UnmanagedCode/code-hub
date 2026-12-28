@@ -1,6 +1,7 @@
 import { Announcer } from '@/components/Announcer';
 import { AppList } from '@/components/AppList';
 import { AppPage } from '@/components/AppPage';
+import { HoldStill } from '@/components/HoldStill';
 import { OpenPage } from '@/components/OpenPage';
 import { ReorderPins } from '@/components/ReorderPins';
 import { HubProvider, useHub } from '@/hub';
@@ -16,9 +17,14 @@ function Shown({ places: { place, openApp, openReorder, toList }, goTo }: { plac
   const list = useAppList(place.kind === 'reorder');
   const { closed, toggleSection } = useClosedSections();
   if (place.kind === 'link') return <OpenPage key={JSON.stringify(place.link)} link={place.link} goTo={goTo} onLeave={toList} />;
-  if (place.kind === 'app') return <AppPage id={place.id} onOpen={openApp} onBack={toList} />;
-  if (place.kind === 'reorder' && data) return <ReorderPins list={list} onDone={toList} />;
-  return <AppList list={list} closed={closed} onToggleSection={toggleSection} onOpen={openApp} onReorder={openReorder} />;
+  const reorder = place.kind === 'reorder' && data;
+  return (
+    <HoldStill place={place.kind === 'app' ? `app:${place.id}` : reorder ? 'reorder' : 'list'}>
+      {place.kind === 'app' ? <AppPage id={place.id} onOpen={openApp} onBack={toList} />
+        : reorder ? <ReorderPins list={list} onDone={toList} />
+        : <AppList list={list} closed={closed} onToggleSection={toggleSection} onOpen={openApp} onReorder={openReorder} />}
+    </HoldStill>
+  );
 }
 
 /** `goTo` leaves the page for an app, keeping it out of the tab's history. */

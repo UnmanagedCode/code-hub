@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
+import { pointerUp } from './pointer';
 import { appsToFollow, FIRST_PAUSE_MS, nextPause } from './transitions';
 import type { AppsResponse } from './types';
 
@@ -46,11 +47,14 @@ export function useApps(watched: string | null = null): AppsFeed {
       setFetching(true);
       try {
         const next = await api<AppsResponse>('api/apps', { cache: 'no-store' });
+        const at = new Date();
+        await pointerUp();
         latest.current = { data: next, failed: false };
         setData(next);
         setError(null);
-        setUpdatedAt(new Date());
+        setUpdatedAt(at);
       } catch (e) {
+        await pointerUp();
         latest.current = { ...latest.current, failed: true };
         setError(e instanceof Error ? e.message : String(e));
       }

@@ -155,7 +155,7 @@ export function AppPage({ id, onOpen, onBack }: { id: string; onOpen: (id: strin
   const app = hub.data?.apps.find((a) => a.id === id);
   return (
     // The scroll margin keeps the bar off a control that the focus scrolls to.
-    <article aria-label={app && appLabel(app)} className="flex flex-col gap-4 wrap-anywhere [&_:is(a,button,input,select,pre)]:scroll-mt-16">
+    <article data-still={`app:${id}`} aria-label={app && appLabel(app)} className="flex flex-col gap-4 wrap-anywhere [&_:is(a,button,input,select,pre)]:scroll-mt-16">
       <div className="sticky top-0 z-20 -mx-1 flex items-center justify-between gap-2 border-b bg-background py-1">
         <Button variant="ghost" className="h-11 px-2" onClick={onBack}>
           <ArrowLeftIcon aria-hidden />
