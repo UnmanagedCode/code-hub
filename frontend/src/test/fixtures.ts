@@ -2,6 +2,7 @@
 import { fireEvent } from '@testing-library/react';
 import { vi } from 'vitest';
 import { HOLD_MS } from '@/lib/hold';
+import { scrollerOf } from '@/lib/scroller';
 import type { App, AppsResponse, Here, ShareLink, Tunnel } from '@/lib/types';
 
 export const app = (over: Partial<App> = {}): App => ({
@@ -136,6 +137,7 @@ export interface FakeRows {
  */
 export function fakeRows({ viewport = 768, below = 2000, foot = 0 }: FakeRows = {}) {
   let scroll = 0;
+  const scroller = () => document.querySelector('[data-scroll]') ?? document.documentElement;
   const isRow = (el: Element): el is HTMLElement => el instanceof HTMLElement && el.dataset.pin !== undefined;
   const isBox = (el: Element) => [...el.children].some(isRow);
   // The value an unnamed animation holds; the named ones are glides.
@@ -171,12 +173,11 @@ export function fakeRows({ viewport = 768, below = 2000, foot = 0 }: FakeRows = 
     return row ? new DOMRect(box.left + 130, top + box.height - 34, 24, 24) : new DOMRect(box.left, top, box.width, box.height);
   });
   vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(viewport);
-  vi.spyOn(window, 'scrollY', 'get').mockImplementation(position);
-  vi.spyOn(window, 'scrollTo').mockImplementation(((_: number, y: number) => { scroll = y; position(); }) as typeof window.scrollTo);
-  vi.spyOn(window, 'scrollBy').mockImplementation(((_: number, y: number) => { scroll += y; position(); }) as typeof window.scrollBy);
+  vi.spyOn(Element.prototype, 'scrollTop', 'get').mockImplementation(function (this: Element) { return this === scroller() ? position() : 0; });
+  vi.spyOn(Element.prototype, 'scrollTop', 'set').mockImplementation(function (this: Element, y) { if (this === scroller()) { scroll = y; position(); } });
   vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) {
     const { top, bottom } = this.getBoundingClientRect();
-    const end = viewport - parseFloat(held(document.documentElement, 'scrollPaddingBottom') ?? '0');
+    const end = viewport - parseFloat(held(scroller(), 'scrollPaddingBottom') ?? '0');
     if (top < 0 || bottom > end) scroll += top < 0 ? top : bottom - end;
     position();
   });
@@ -192,6 +193,9 @@ export function fakeRows({ viewport = 768, below = 2000, foot = 0 }: FakeRows = 
   return { scrollTo: (y: number) => { scroll = y; position(); }, scrolled: position };
 }
 
+/** Gives the window a width: from 900 px on, an app's page shows beside the list. `setup.ts` starts every test below that. */
+export const setWidth = (width: number) => (window as unknown as { happyDOM: { setViewport(v: { width: number }): void } }).happyDOM.setViewport({ width });
+
 /** The ids of the apps in the list, in the order on screen. */
 export const rows = () => [...document.querySelectorAll<HTMLElement>('[data-row]')].map((el) => el.dataset.row);
 
@@ -206,51 +210,70 @@ const LINE = 50;
 /** The width of a control, or of the first of several on a line. */
 const WIDE = 300;
 
+/** Where the page of an app begins beside the list, in px. */
+const BESIDE = 400;
+
 /**
- * Lays the list or a page out, which happy-dom does not: every control, alert and heading of a page on a line of its own, in document order,
- * but the controls of one parent side by side and a main button always at the right, and each `[data-still]` and `[data-part]` around its own. It honours the height that an
- * animation holds, and scrolls no further than the page's end. Undo with `vi.restoreAllMocks()`.
+ * Lays the list or a page out, or both side by side, which happy-dom does not: every control, alert and heading of a page on a line of its own, in document order,
+ * but the controls of one parent side by side and a main button always at the right, and each `[data-still]` and `[data-part]` around its own. Each pane scrolls by
+ * itself, and one column with the window. It honours the height that an animation holds, and scrolls no further than the end. Undo with `vi.restoreAllMocks()`.
  */
 export function fakeList({ viewport = 400 } = {}) {
-  let scroll = 0;
-  const layout = () => {
+  const scrolls = new Map<Element, number>();
+  // Kept until the page changes, since every box that is asked for needs them all.
+  let known = new Map<Element, ReturnType<typeof lay>>();
+  const changes = new MutationObserver(() => { known = new Map(); });
+  changes.observe(document, { subtree: true, childList: true, attributes: true });
+  const layout = (scroller: Element) => {
+    if (changes.takeRecords().length) known = new Map();
+    const { boxes, end, rooms } = known.get(scroller) ?? lay(scroller);
+    known.set(scroller, { boxes, end, rooms });
+    const held = rooms.flatMap((el) => el.getAnimations())
+      .map((a) => parseFloat(String((a.effect as KeyframeEffect).getKeyframes()[0].height ?? '0')));
+    return { boxes, height: end + Math.max(0, ...held) };
+  };
+  const lay = (scroller: Element) => {
     const boxes = new Map<Element, { left: number; top: number; width: number; height: number }>();
+    const x = scroller.matches('[data-pane=page]') ? BESIDE : 0;
+    const all = (selector: string) => [...document.querySelectorAll(selector.split(', ').map((s) => `main ${s}`).join(', '))].filter((el) => scrollerOf(el) === scroller);
     let last: Element | null = null;
     let end = 0;
-    for (const el of document.querySelectorAll(`main :is(${CONTROLS}, [role=alert]), main article h1, main section[data-part] h2`)) {
+    for (const el of all(`${CONTROLS}, [role=alert], article h1, section[data-part] h2`)) {
       if (el.parentElement?.closest(CONTROLS)) continue;
       const beside = last && last.parentElement === el.parentElement ? boxes.get(last)! : null;
-      const box = beside ? { left: beside.left + beside.width, top: beside.top, width: 88, height: LINE } : { left: 0, top: end, width: WIDE, height: LINE };
-      if (!beside && el.matches('[data-main]')) Object.assign(box, { left: WIDE, width: 88 });
+      const box = beside ? { left: beside.left + beside.width, top: beside.top, width: 88, height: LINE } : { left: x, top: end, width: WIDE, height: LINE };
+      if (!beside && el.matches('[data-main]')) Object.assign(box, { left: x + WIDE, width: 88 });
       boxes.set(el, box);
       end = Math.max(end, box.top + LINE);
       last = el;
     }
-    for (const el of document.querySelectorAll('[data-still], [data-bar], [data-part]')) {
+    for (const el of all('[data-still], [data-bar], [data-part]')) {
       const own = [...boxes].filter(([c]) => el.contains(c)).map(([, b]) => b);
-      if (own.length) boxes.set(el, { left: 0, top: own[0].top, width: WIDE + 88, height: Math.max(...own.map((b) => b.top + b.height)) - own[0].top });
+      if (own.length) boxes.set(el, { left: x, top: own[0].top, width: WIDE + 88, height: Math.max(...own.map((b) => b.top + b.height)) - own[0].top });
     }
-    const held = [...document.querySelectorAll('main [aria-hidden]')].flatMap((el) => el.getAnimations())
-      .map((a) => parseFloat(String((a.effect as KeyframeEffect).getKeyframes()[0].height ?? '0')));
-    return { boxes, height: end + Math.max(0, ...held) };
+    return { boxes, end, rooms: all('[aria-hidden]') };
   };
-  const limit = () => Math.max(0, layout().height - viewport);
-  const position = () => (scroll = Math.max(0, Math.min(scroll, limit())));
+  const scrollers = () => { const panes = [...document.querySelectorAll('[data-scroll]')]; return panes.length ? panes : [document.documentElement]; };
+  const position = (scroller: Element) => {
+    if (!scrollers().includes(scroller)) return 0;
+    const at = Math.max(0, Math.min(scrolls.get(scroller) ?? 0, layout(scroller).height - viewport));
+    scrolls.set(scroller, at);
+    return at;
+  };
   const boxOf = (el: Element) => {
-    const at = position();
-    const b = layout().boxes.get(el);
-    return b ? new DOMRect(b.left, b.top - at, b.width, b.height) : new DOMRect(0, 0, 0, 0);
+    const b = layout(scrollerOf(el)).boxes.get(el);
+    return b ? new DOMRect(b.left, b.top - position(scrollerOf(el)), b.width, b.height) : new DOMRect(0, 0, 0, 0);
   };
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) { return boxOf(this); });
   const at = (x: number, y: number) => {
-    const hit = [...layout().boxes.keys()].filter((el) => { const b = boxOf(el); return x >= b.left && x < b.right && y >= b.top && y < b.bottom; });
+    const hit = scrollers().flatMap((s) => [...layout(s).boxes.keys()]).filter((el) => { const b = boxOf(el); return x >= b.left && x < b.right && y >= b.top && y < b.bottom; });
     return hit.find((el) => el.matches(CONTROLS)) ?? hit[0] ?? document.body;
   };
   document.elementFromPoint = at;
   vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(viewport);
-  vi.spyOn(window, 'scrollY', 'get').mockImplementation(position);
-  vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockImplementation(() => Math.max(viewport, layout().height));
-  vi.spyOn(window, 'scrollTo').mockImplementation(((_: number, y: number) => { scroll = y; position(); }) as typeof window.scrollTo);
+  vi.spyOn(Element.prototype, 'scrollTop', 'get').mockImplementation(function (this: Element) { return position(this); });
+  vi.spyOn(Element.prototype, 'scrollTop', 'set').mockImplementation(function (this: Element, y) { scrolls.set(this, y); position(this); });
+  vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) { return scrollers().includes(this) ? Math.max(viewport, layout(this).height) : 0; });
   return {
     /** The element at a point of the viewport, as a pointer finds it. */
     at,

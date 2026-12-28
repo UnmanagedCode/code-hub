@@ -6,7 +6,7 @@ import { App } from '@/App';
 import { HoldStill } from './HoldStill';
 import type { App as AppT } from '@/lib/types';
 import { CLOSED_SECTIONS_KEY } from '@/lib/useClosedSections';
-import { app, fakeList, far, json, link, listing, passHold, rows, says, shared, stopClock, stubFetch } from '@/test/fixtures';
+import { app, fakeList, far, json, link, listing, passHold, rows, says, setWidth, shared, stopClock, stubFetch } from '@/test/fixtures';
 
 // The clicks that reached a link. It ends them all: happy-dom would load the app.
 let followed: string[] = [];
@@ -60,6 +60,7 @@ describe('the tap guard', () => {
   // that was there already works; after the hold both do.
   it('only what was there already takes a tap', () => {
     const { rerender } = render(shown('a', 'b', 'c'));
+    passHold();
     rerender(shown('a', 'c', 'd'));
     for (const name of ['a', 'c', 'd']) click(name);
     expect(pressed.mock.calls).toStrictEqual([['a']]);
@@ -71,6 +72,7 @@ describe('the tap guard', () => {
   // Invariant: of several changes in a row, each counts for its own hold.
   it('a control that came with the first of two changes is not yet to be tapped', () => {
     const { rerender } = render(shown('a'));
+    passHold();
     rerender(shown('b'));
     rerender(shown('b', 'c'));
     click('b');
@@ -80,6 +82,7 @@ describe('the tap guard', () => {
   // Invariant: nor does such a tap move the focus, which would bring up a phone's keyboard when a field has just arrived.
   it('a press moves the focus only to what was there already', () => {
     const { rerender } = render(shown('a', 'b'));
+    passHold();
     rerender(shown('a', 'c'));
     const press = (name: string) => {
       const at = { clientX: button(name).getBoundingClientRect().x + 50, clientY: 25 };
@@ -103,6 +106,7 @@ describe('the tap guard', () => {
       return i < 0 ? new DOMRect(0, 0, 0, 0) : new DOMRect(i * 100, 0, this.tagName === 'LABEL' ? 100 : 10, 50);
     });
     const { rerender } = render(choice('a', 'b'));
+    passHold();
     rerender(choice('a', 'b', 'c'));
     const tap = (name: string) => act(() => {
       const el = document.querySelector<HTMLElement>(`[data-name=${name}]`)!;
@@ -119,6 +123,7 @@ describe('the tap guard', () => {
   // Invariant: a commit that moves nothing holds nothing back.
   it('a change that moves nothing', () => {
     const { rerender } = render(shown('a', 'b'));
+    passHold();
     rerender(shown('a', 'b'));
     click('b');
     expect(pressed).toHaveBeenCalledTimes(1);
@@ -133,6 +138,7 @@ describe('the tap guard', () => {
       </HoldStill>
     );
     const { rerender } = render(page('a'));
+    passHold();
     rerender(page('a', 'b'));
     click('ok 2');
     expect(pressed.mock.calls).toStrictEqual([['ok']]);
@@ -141,6 +147,7 @@ describe('the tap guard', () => {
   // Invariant: the keyboard's clicks are not held back.
   it('the keyboard', () => {
     const { rerender } = render(shown('a', 'b'));
+    passHold();
     rerender(shown('b'));
     click('b', 0);
     expect(pressed).toHaveBeenCalledTimes(1);
@@ -712,5 +719,229 @@ describe('the part of an app\'s page in use', () => {
     await act(async () => {});
     expect([calls.length, document.querySelector('main')!.innerHTML]).toStrictEqual(before);
     expect(followed).toStrictEqual([]);
+  });
+});
+
+describe('a page beside the list', () => {
+  const pane = (name: string) => within(document.querySelector<HTMLElement>(`[data-pane=${name}]`)!);
+  const scroller = (name: string) => document.querySelector<HTMLElement>(`[data-pane=${name}]`)!;
+  const up = { status: 'running' } as const;
+  const rest = (n: number) => Array.from({ length: n }, (_, i) => app({ id: `x${i}`, lastCommitAt: new Date(Date.UTC(2026, 0, 28 - i)).toISOString() }));
+  // `open` shows beside the list. A start and a Stop take effect at once.
+  async function mount(apps: AppT[], open: string | null, more: { width?: number; viewport?: number } = {}) {
+    setWidth(more.width ?? 1280);
+    history.replaceState(null, '', open ? `/?app=${open}` : '/');
+    let now = apps;
+    const set = (id: string, over: Partial<AppT>) => { now = now.map((a) => (a.id === id ? { ...a, ...over } : a)); };
+    const stub = stubFetch({ 'GET api/apps': () => json(listing(now)) });
+    for (const { id } of apps) {
+      stub.routes[`POST api/apps/${id}/start`] = () => { set(id, up); return json({ id }); };
+      stub.routes[`POST api/apps/${id}/stop`] = () => { set(id, { status: 'stopped' }); return json({ id }); };
+    }
+    const list = fakeList(more);
+    stopClock();
+    render(<App />);
+    if (open) await screen.findByRole('button', { name: 'Edit settings' });
+    else await screen.findByRole('button', { name: /^Other apps/ });
+    passHold();
+    const posts = () => stub.calls.filter((c) => c.method === 'POST').map((c) => c.url);
+    return { ...stub, list, set, posts };
+  }
+  const inPage = (name: string) => pane('page').getByRole('button', { name });
+
+  // Invariant: Start on the page moves the app's row to its section, while neither pane scrolls: Start's place on the page has
+  // the spinner, and the rows on screen that stay in their section stay where they are, though the moved one was the first.
+  it('Start on the page: the row moves, both panes stay', async () => {
+    const { list, posts } = await mount([app({ id: 'r', ...up }), ...rest(16)], 'x3');
+    scroller('list').scrollTop = 350;
+    const first = rows().find((id) => list.top(row(id!)) >= 0)!;
+    expect(first).toBe('x3');
+    const next = list.top(row('x4'));
+    const start = pane('page').getByRole('button', { name: 'Start' });
+    const at = list.top(start);
+    tap(list, start);
+    expect(rows().slice(0, 3)).toStrictEqual(['r', 'x3', 'x0']);
+    expect(list.top(row('x4'))).toBe(next);
+    expect(list.top(pane('page').getByRole('button', { name: 'Starting' }))).toBe(at);
+    await waitFor(() => expect(pane('page').queryByRole('button', { name: 'Stop' })).toBeTruthy());
+    expect(list.top(row('x4'))).toBe(next);
+    expect(scroller('page').scrollTop).toBe(0);
+    expect(posts()).toStrictEqual(['api/apps/x3/start']);
+  });
+
+  // Invariant: Stop on the page takes the row to Other apps, while the first row on screen stays where it is and the ones below
+  // close up, also when the moved row was the one in use in the list before. The page keeps its scroll position, and the focus
+  // goes from Stop to Start on the page.
+  it.each([false, true])('Stop on the page (the row was started in the list: %s)', async (started) => {
+    const running = Array.from({ length: 8 }, (_, i) => app({ id: `r${i}`, ...up }));
+    const { list } = await mount([...running, app({ id: 'web', ...(started ? {} : up) }), ...rest(16)], 'web');
+    if (started) {
+      tap(list, button('Start web'));
+      await waitFor(() => expect(pane('page').queryByRole('button', { name: 'Stop' })).toBeTruthy());
+      passHold();
+    }
+    scroller('list').scrollTop = 450;
+    const first = rows().find((id) => list.top(row(id!)) >= 0)!;
+    expect(first).toMatch(/^r\d$/);
+    const [held, below] = [list.top(row(first)), list.top(row('x0'))];
+    const height = list.top(button(/^Other apps/)) - list.top(row('web'));
+    expect(list.top(row('web'))).toBeGreaterThan(held);
+    scroller('page').scrollTop = 100;
+    expect(scroller('page').scrollTop).toBe(100);
+    act(() => { inPage('Stop').focus(); });
+    tap(list, inPage('Stop'));
+    await waitFor(() => expect(pane('page').queryByRole('button', { name: 'Stop' })).toBeNull());
+    expect(rows().indexOf('web')).toBeGreaterThan(rows().indexOf('x15'));
+    expect(list.top(row(first))).toBe(held);
+    expect(list.top(row('x0'))).toBe(below - height);
+    expect(scroller('page').scrollTop).toBe(100);
+    expect(document.activeElement).toBe(inPage('Start'));
+  });
+
+  // Invariant: a start from the list, with another app's page open, keeps the row under the finger and leaves that page as it was.
+  it('a start from the list beside another app\'s page', async () => {
+    const { list, posts } = await mount([...Array.from({ length: 8 }, (_, i) => app({ id: `r${i}`, ...up })), ...rest(8)], 'r0', { viewport: 300 });
+    scroller('list').scrollTop = 550;
+    scroller('page').scrollTop = 100;
+    const top = list.top(row('x4'));
+    tap(list, button('Start x4'));
+    expect(rows().indexOf('x4')).toBe(8);
+    expect(list.top(row('x4'))).toBe(top);
+    expect(scroller('page').scrollTop).toBe(100);
+    expect(pane('page').getByRole('heading', { level: 1 }).textContent).toBe('r0');
+    await waitFor(() => expect(posts()).toStrictEqual(['api/apps/x4/start']));
+  });
+
+  // Invariant: a page with nothing of it in use stays still when its app is started in the list, though what is above what
+  // shows of it grows.
+  it('a start from the list of the app whose page is scrolled', async () => {
+    const { list } = await mount([app({ id: 'web', routes: links('web', 1) }), ...rest(3)], 'web', { viewport: 200 });
+    const settings = pane('page').getByRole('heading', { name: 'Settings' });
+    scroller('page').scrollTop = 10_000;
+    const top = list.top(settings);
+    expect(scroller('page').scrollTop).toBeGreaterThan(0);
+    expect(top).toBeGreaterThanOrEqual(0);
+    const height = scroller('page').scrollHeight;
+    tap(list, button('Start web'));
+    await waitFor(() => expect(pane('page').queryByRole('button', { name: 'Stop' })).toBeTruthy());
+    expect(scroller('page').scrollHeight).toBeGreaterThan(height);
+    expect(list.top(settings)).toBe(top);
+  });
+
+  // Invariant: a refresh keeps the row in use in its place in a scrolled pane, after a press in the other pane too.
+  it.each([false, true])('a refresh with the list scrolled (then a press on the page: %s)', async (press) => {
+    const { list, set } = await mount([app({ id: 'top', routes: links('top', 4), ...up, status: 'starting', startingForMs: 0 }), ...rest(16)], 'x0');
+    scroller('list').scrollTop = 300;
+    act(() => { row('x6').focus(); });
+    const top = list.top(row('x6'));
+    if (press) tap(list, inPage('Edit settings'));
+    set('top', { status: 'running' });
+    await tabReturn();
+    await screen.findByRole('group', { name: 'top, 4 links' });
+    expect(list.top(row('x6'))).toBe(top);
+  });
+
+  // Invariant: the second tap of a double tap on a row presses nothing, where the page has the list's place and where it
+  // comes beside it, and the list, which gets narrower, keeps its scroll.
+  it.each([412, 1280])('a double tap on a row at %i px', async (width) => {
+    const { list, calls } = await mount([app({ id: 'web', ...up, routes: links('web', 1) }), ...rest(12)], null, { width });
+    const { x, y } = tap(list, row('web'));
+    await screen.findByRole('article', { name: 'web' });
+    act(() => { list.tap(x, y); });
+    for (let line = 25; line < 400; line += 50) for (const left of width > 900 ? [450, 750] : [x, 330]) act(() => { list.tap(left, line); });
+    expect(followed).toStrictEqual([]);
+    expect(calls.filter((c) => c.method !== 'GET')).toStrictEqual([]);
+    expect(screen.getByRole('article', { name: 'web' })).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  // Invariant: a double tap on Start, in either pane, starts the app once and does nothing else.
+  it.each(['list', 'page'])('a double tap on Start in the %s', async (where) => {
+    const { list, posts, calls } = await mount([app({ id: 'web', routes: links('web', 1) }), ...rest(6)], 'web');
+    const { x, y } = tap(list, pane(where).getByRole('button', { name: where === 'list' ? 'Start web' : 'Start' }));
+    act(() => { list.tap(x, y); });
+    await waitFor(() => expect(pane('page').queryByRole('button', { name: 'Stop' })).toBeTruthy());
+    act(() => { list.tap(x, y); });
+    expect(posts()).toStrictEqual(['api/apps/web/start']);
+    expect(calls.filter((c) => c.method !== 'GET')).toHaveLength(1);
+    expect(followed).toStrictEqual([]);
+  });
+
+  // Invariant: a choice in the question how to share puts the focus on the app's button in the pane that it was asked from.
+  it.each(['list', 'page'])('the question, asked from the %s', async (where) => {
+    const { routes } = await mount([app({ id: 'web', here: far(), routes: links('web', 1) }), app({ id: 'up', ...up })], 'web');
+    routes['POST api/apps/web/reach'] = () => new Promise<Response>(() => {});
+    const user = userEvent.setup();
+    const main = () => scroller(where).querySelector<HTMLElement>('[data-still="app:web"] [data-main]')!;
+    act(() => main().focus());
+    await user.keyboard('{Enter}');
+    const dialog = await screen.findByRole('dialog');
+    passHold();
+    act(() => { within(dialog).getByRole('button', { name: /new address each time/ }).focus(); });
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(main()));
+    expect(main().getAttribute('aria-label')).toMatch(/^(Starting|Making)/);
+  });
+
+  // Invariant: when the button that the question came from is gone by the time it closes, the focus goes to the app's button in
+  // the pane that it came from, though the other pane has one too. Here a link made meanwhile puts Open in the place of Share in both.
+  it.each(['list', 'page'])('the question, asked from the %s by a button that goes', async (where) => {
+    const { set } = await mount([app({ id: 'web', ...up, here: far(), routes: links('web', 1) })], 'web');
+    const user = userEvent.setup();
+    const main = (name: string) => scroller(name).querySelector<HTMLElement>('[data-still="app:web"] [data-main]')!;
+    const opener = main(where);
+    act(() => opener.focus());
+    await user.keyboard('{Enter}');
+    const dialog = await screen.findByRole('dialog');
+    set('web', { here: far({ link: 'yes' }), tunnel: shared('https://s.example', {}, '/1') });
+    await tabReturn();
+    await waitFor(() => expect([main('list').tagName, main('page').tagName]).toStrictEqual(['A', 'A']));
+    expect(opener.isConnected).toBe(false);
+    passHold();
+    passHold(); // a question that has changed holds longer
+    act(() => { within(dialog).getByRole('button', { name: 'Cancel' }).focus(); });
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(main(where)));
+  });
+
+  // Invariant: a focus whose control goes is handed on within its own pane.
+  it.each(['list', 'page'])('the focus in the %s stays there', async (where) => {
+    const { set } = await mount([app({ id: 'web' }), app({ id: 'up', ...up })], 'web');
+    act(() => scroller(where).querySelector<HTMLElement>('[data-still="app:web"] [data-main]')!.focus());
+    set('web', { sourceMissing: true });
+    await tabReturn();
+    await waitFor(() => expect(pane('page').queryByRole('button', { name: 'Start' })).toBeNull());
+    expect(document.activeElement).toBe(where === 'list' ? row('web') : pane('page').getByRole('heading', { name: 'Link' }));
+  });
+
+  // Invariant: the notice of an old listing shows once, in the list, and a focus on its Retry stays at the foot of the list.
+  it('the stale notice', async () => {
+    const { routes } = await mount(rest(2), 'x0');
+    const good = routes['GET api/apps'];
+    routes['GET api/apps'] = () => json({ error: 'down' }, 502);
+    await tabReturn();
+    expect(screen.getAllByText(/^Not updated since/)).toHaveLength(1);
+    const retry = pane('list').getByRole('button', { name: 'Retry' });
+    act(() => { retry.focus(); });
+    routes['GET api/apps'] = good;
+    await tabReturn();
+    await waitFor(() => expect(retry.isConnected).toBe(false));
+    expect(document.activeElement).toBe(pane('list').getByRole('group', { name: 'Notices' }));
+  });
+
+  // Invariant: when the window gets wide or narrow, what shows of a page stays where it was on screen, though it scrolls in
+  // another way from then on.
+  it.each([[412, 1280], [1280, 412]])('from %i to %i px: the page stays', async (from, to) => {
+    const { list } = await mount([app({ id: 'web', ...up, routes: links('web', 3) }), ...rest(3)], 'web', { width: from, viewport: 200 });
+    const process = screen.getByRole('heading', { name: 'Process' });
+    const scrolls = () => (window.innerWidth > 900 ? scroller('page') : document.documentElement);
+    scrolls().scrollTop += list.top(process) - 40;
+    expect(list.top(process)).toBe(40);
+    act(() => { setWidth(to); });
+    expect(scroller('page').matches('[data-scroll]')).toBe(to > 900);
+    expect(screen.getByRole('heading', { name: 'Process' })).toBe(process);
+    expect(list.top(process)).toBe(40);
   });
 });

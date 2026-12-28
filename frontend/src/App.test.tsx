@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { App as AppT, Tunnel } from '@/lib/types';
-import { app, far, here, isOff, json, link, listing, passHold, says, shared, stopClock, stubFetch } from '@/test/fixtures';
+import { app, far, here, isOff, json, link, listing, passHold, says, setWidth, shared, stopClock, stubFetch } from '@/test/fixtures';
 
 // The app's own page, which nearly all of these are about.
 beforeEach(() => { history.replaceState(null, '', '/?app=web'); });
@@ -960,5 +960,83 @@ describe('on a device that can\'t reach the app', () => {
     await waitFor(() => expect(writes(calls).map((c) => c.url)).toStrictEqual(['api/apps/web/start']));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(calls.filter((c) => c.url === CHECK)).toHaveLength(1);
+  });
+});
+
+describe('on a wide screen', () => {
+  const pane = (name: string) => within(document.querySelector<HTMLElement>(`[data-pane=${name}]`)!);
+  const open = async (apps: AppT[], more: Parameters<typeof stubFetch>[0] = {}) => {
+    setWidth(1280);
+    const stub = stubFetch({ 'GET api/apps': listing(apps), ...more });
+    render(<App />);
+    await screen.findByRole('button', { name: 'Edit settings' });
+    return { user: userEvent.setup(), ...stub };
+  };
+
+  // Invariant: the list and the page show together, and the row of the open app alone is the current one, also after another
+  // one is opened from the list.
+  it('the open app is the current row', async () => {
+    const { user } = await open([running(), app({ id: 'api' })]);
+    const current = () => pane('list').getAllByRole('button').filter((b) => b.getAttribute('aria-current') === 'page').map((b) => b.dataset.row);
+    expect(pane('page').getByRole('article', { name: 'web' })).toBeTruthy();
+    expect(current()).toStrictEqual(['web']);
+    await user.click(pane('list').getByRole('button', { name: says(/^api, /) }));
+    expect(pane('page').getByRole('article', { name: 'api' })).toBeTruthy();
+    expect(current()).toStrictEqual(['api']);
+    await user.click(screen.getByRole('button', { name: 'Back to list' }));
+    await waitFor(() => expect(screen.queryByRole('article')).toBeNull());
+    expect(current()).toStrictEqual([]);
+  });
+
+  // Invariant: what is typed in a form stays as it is, in the same field with the focus, when the window gets narrow and wide;
+  // so does what is in the search.
+  it('typed text survives a change of width, both ways', async () => {
+    const { user } = await open([running({ tunnel: TUNNEL }), app({ id: 'api' })]);
+    await user.type(screen.getByRole('searchbox'), 'web');
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    const field = screen.getByLabelText('user') as HTMLInputElement;
+    await user.type(field, 'x');
+    await user.click(screen.getByRole('button', { name: 'Edit settings' }));
+    act(() => field.focus());
+    for (const width of [412, 1280]) {
+      act(() => { setWidth(width); });
+      expect(field.isConnected).toBe(true);
+      expect(field.value).toBe('hubx');
+      expect(document.activeElement).toBe(field);
+      expect(screen.getByRole('form', { name: /settings/i })).toBeTruthy();
+      expect(screen.queryByRole('searchbox') !== null).toBe(width === 1280);
+    }
+    expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('web');
+  });
+
+  // Invariant: with the list on screen the changes of every app are announced, and a refused start once: by the alert on the
+  // app's page where that is open, else in words.
+  it('what is announced', async () => {
+    const refuse = () => json({ error: 'port is busy' }, 409);
+    const { user, routes } = await open([app({ id: 'web' }), app({ id: 'api' }), app({ id: 'db' })], { 'POST api/apps/web/start': refuse, 'POST api/apps/api/start': refuse });
+    const said = () => document.querySelector('[aria-live=polite]')!.textContent;
+    passHold();
+    await user.click(pane('page').getByRole('button', { name: 'Start' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('port is busy');
+    expect(said()).toBe('');
+    await user.click(pane('list').getByRole('button', { name: 'Start api' }));
+    await waitFor(() => expect(said()).toBe('api did not start: port is busy'));
+    routes['GET api/apps'] = listing([app({ id: 'web' }), app({ id: 'api' }), app({ id: 'db', status: 'running' })]);
+    await tabReturn();
+    await waitFor(() => expect(said()).toBe('db is running'));
+  });
+
+  // Invariant: without a listing the list alone says that it is on its way, and then offers to try again; the page beside it does neither.
+  it('no listing yet', async () => {
+    setWidth(1280);
+    let answer = () => {};
+    stubFetch({ 'GET api/apps': () => new Promise<Response>((r) => { answer = () => r(json({ error: 'down' }, 502)); }) });
+    render(<App />);
+    const loading = () => screen.queryAllByRole('status', { name: 'Loading apps…' });
+    expect(loading()).toStrictEqual([pane('list').getByRole('status', { name: 'Loading apps…' })]);
+    expect(pane('page').getByRole('article')).toBeTruthy();
+    await act(async () => answer());
+    expect(await screen.findAllByRole('button', { name: 'Retry' })).toStrictEqual([pane('list').getByRole('button', { name: 'Retry' })]);
+    expect(loading()).toStrictEqual([]);
   });
 });

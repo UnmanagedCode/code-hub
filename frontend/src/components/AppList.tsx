@@ -54,9 +54,9 @@ export function ListTop({ find, setFind, off = false }: Pick<AppListState, 'find
   );
 }
 
-/** The apps, in sections, with the search over them. */
-export function AppList({ list, closed, onToggleSection, onOpen, onReorder }: {
-  list: AppListState; closed: ReadonlySet<string>; onToggleSection: (id: string) => void; onOpen: (id: string) => void; onReorder: () => void;
+/** The apps, in sections, with the search over them. `current`: the app whose page shows beside it. */
+export function AppList({ list, closed, current, onToggleSection, onOpen, onReorder }: {
+  list: AppListState; closed: ReadonlySet<string>; current: string | null; onToggleSection: (id: string) => void; onOpen: (id: string) => void; onReorder: () => void;
 }) {
   const hub = useHub();
   const apps = hub.data?.apps ?? [];
@@ -88,6 +88,7 @@ export function AppList({ list, closed, onToggleSection, onOpen, onReorder }: {
               <AppRow
                 key={app.id}
                 app={app}
+                current={app.id === current}
                 find={list.find}
                 allLinks={list.allLinks.has(app.id)}
                 onToggleLinks={() => list.toggleLinks(app.id)}

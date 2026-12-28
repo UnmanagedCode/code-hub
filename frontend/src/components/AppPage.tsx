@@ -139,8 +139,8 @@ function PinButton({ app }: { app: App }) {
   );
 }
 
-/** An app's own page: everything there is to see and do about it. */
-export function AppPage({ id, onOpen, onBack }: { id: string; onOpen: (id: string) => void; onBack: () => void }) {
+/** An app's own page: everything there is to see and do about it. `beside` the list, that one tells about the listing itself: that it is on its way, missing or old. */
+export function AppPage({ id, beside, onOpen, onBack }: { id: string; beside: boolean; onOpen: (id: string) => void; onBack: () => void }) {
   const hub = useHub();
   const app = hub.data?.apps.find((a) => a.id === id);
   return (
@@ -170,10 +170,10 @@ export function AppPage({ id, onOpen, onBack }: { id: string; onOpen: (id: strin
           </>
         )}
       </div>
-      {!hub.data && <NoListing />}
+      {!hub.data && !beside && <NoListing />}
       {hub.data && !app && <p>code-hub has no app <code className="font-mono text-sm">{id}</code>. It may have been renamed or removed.</p>}
       {app && <Details key={app.id} app={app} onOpen={onOpen} />}
-      <FootNotices />
+      {!beside && <FootNotices />}
     </article>
   );
 }

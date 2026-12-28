@@ -667,9 +667,6 @@ describe('going back', () => {
   ])('%s restores the list', async (_, back) => {
     const user = userEvent.setup();
     stubFetch({ 'GET api/apps': listing([app({ id: 'tools', status: 'running', routes: links }), app({ id: 'toolbox' }), app({ id: 'other' })]) });
-    let y = 0;
-    vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => y);
-    vi.spyOn(window, 'scrollTo').mockImplementation(((_x: number, to: number) => { y = to; }) as typeof window.scrollTo);
     render(<App />);
     await user.click(await screen.findByRole('button', { name: /^Other apps/ }));
     await user.type(screen.getByRole('searchbox'), 'tool');
@@ -677,20 +674,20 @@ describe('going back', () => {
     await user.clear(screen.getByRole('searchbox'));
     await user.click(screen.getByRole('button', { name: 'Show 3 more links of tools' }));
     await user.type(screen.getByRole('searchbox'), 'tool');
-    y = 340;
+    window.scrollTo(0, 340);
     await user.click(screen.getByRole('button', { name: says(/^toolbox, /) }));
     await screen.findByRole('article', { name: 'toolbox' });
-    expect(y).toBe(0);
+    expect(window.scrollY).toBe(0);
     expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
     await back(user);
     const row = await screen.findByRole('button', { name: says(/^toolbox, /) });
     expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('tool');
-    expect(y).toBe(340);
+    expect(window.scrollY).toBe(340);
     expect(document.activeElement).toBe(row);
     await user.clear(screen.getByRole('searchbox'));
     expect(screen.getByRole('button', { name: /^Other apps/ }).getAttribute('aria-expanded')).toBe('false');
     expect(screen.getByRole('button', { name: 'Show fewer links of tools' })).toBeTruthy();
-    vi.restoreAllMocks();
+    window.scrollTo(0, 0);
   });
 
   // Invariant: back on the list, the row that led away is scrolled to when it is not on screen any more, and only then.

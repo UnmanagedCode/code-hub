@@ -48,8 +48,13 @@
   * {
     @apply border-border outline-ring/50;
   }
-  html {
+  html,
+  [data-scroll] {
     scrollbar-gutter: stable;
+  }
+  /* Panes that scroll by themselves leave the page nothing to scroll. */
+  html:has([data-scroll]) {
+    scrollbar-gutter: auto;
   }
   html,
   body,

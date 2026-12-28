@@ -16,8 +16,8 @@ const WITH_BUTTON = 'grid-cols-[minmax(0,1fr)] gap-y-1 @min-[14rem]:grid-cols-[m
  * An app in the list: a button that leads to its page, with its main button beside it. An app with several links
  * unfolds once they can be opened, into its own row and one per link.
  */
-export function AppRow({ app, find, allLinks, onToggleLinks, onOpen }: {
-  app: App; find: string; allLinks: boolean; onToggleLinks: () => void; onOpen: () => void;
+export function AppRow({ app, current, find, allLinks, onToggleLinks, onOpen }: {
+  app: App; current: boolean; find: string; allLinks: boolean; onToggleLinks: () => void; onOpen: () => void;
 }) {
   const hub = useHub();
   const busy = hub.busy[app.id];
@@ -31,9 +31,10 @@ export function AppRow({ app, find, allLinks, onToggleLinks, onOpen }: {
       <button
         type="button"
         data-row={app.id}
+        aria-current={current ? 'page' : undefined}
         onClick={onOpen}
         className={cn(
-          'group grid min-h-[46px] w-full min-w-0 grid-cols-[10px_minmax(0,1fr)] content-center items-center gap-x-2.5 rounded-lg py-1 pl-3.5 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset',
+          'group grid min-h-[46px] w-full min-w-0 grid-cols-[10px_minmax(0,1fr)] content-center items-center gap-x-2.5 rounded-lg py-1 pl-3.5 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset aria-[current]:bg-accent aria-[current]:shadow-[inset_3px_0_0_var(--primary)]',
           !button && 'pr-3.5',
         )}
       >

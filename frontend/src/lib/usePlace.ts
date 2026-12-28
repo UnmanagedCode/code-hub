@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { liesOverList, OVER_LIST, placeUrl, readPlace, REORDER, type Place } from './place';
+import { paneSelector, type PaneName } from './pane';
+import { scrollerOf } from './scroller';
 import { isTextEntry } from './textEntry';
+import { useWide } from './useWide';
 
 export interface Places {
   place: Place;
+  /** Whether an app's page shows beside the list, not in its place. */
+  wide: boolean;
   openApp: (id: string) => void;
   openReorder: () => void;
   /** Back to the list, from anywhere. */
@@ -12,12 +17,16 @@ export interface Places {
 
 const framed = () => window.self !== window.top;
 const find = (selector: string) => document.querySelector<HTMLElement>(selector);
+const paneOf = (name: PaneName) => find(paneSelector(name));
+/** Scrolls what the pane scrolls: itself, or the window. */
+const scrollPane = (name: PaneName, to: number) => { const pane = paneOf(name); if (pane) scrollerOf(pane).scrollTop = to; };
 const rowOf = (id: string) => find(`[data-row="${CSS.escape(id)}"]`);
 
 /**
  * Which page shows, and the way between them. In a tab of its own an app's page and Reorder are one history entry over
  * the list's, so the browser's Back returns to the list too. In a frame the entries are the host's, which allows a
- * plugin only one: there every move replaces it, and going back in history would leave code-hub.
+ * plugin only one: there every move replaces it, and going back in history would leave code-hub. On a wide screen an app's
+ * page stands beside the list, and all of this holds as well.
  */
 export function usePlace(): Places {
   const [place, setPlace] = useState(() => readPlace(location.search, history.state));
@@ -25,6 +34,13 @@ export function usePlace(): Places {
   /** The place just left, until the new one is on screen. */
   const left = useRef<Place | null>(null);
   const listScroll = useRef(0);
+  const keepListScroll = useCallback(() => {
+    const list = paneOf('list');
+    if (list) listScroll.current = scrollerOf(list).scrollTop;
+  }, []);
+  const wide = useWide(keepListScroll);
+  const wideNow = useRef(wide);
+  wideNow.current = wide;
   /** The app whose row led away from the list. */
   const ledBy = useRef<string | null>(null);
   /** A `history.back()` is on its way: another one would go past the list. */
@@ -36,13 +52,13 @@ export function usePlace(): Places {
     const from = current.current;
     if (JSON.stringify(next) === JSON.stringify(from)) return;
     if (from.kind === 'list') {
-      listScroll.current = window.scrollY;
+      keepListScroll();
       ledBy.current = next.kind === 'app' ? next.id : null;
     }
     left.current = from;
     current.current = next;
     setPlace(next);
-  }, []);
+  }, [keepListScroll]);
 
   useEffect(() => {
     history.scrollRestoration = 'manual';
@@ -96,15 +112,18 @@ export function usePlace(): Places {
     const from = left.current;
     left.current = null;
     if (!from || place.kind === 'link') return;
-    const focus = (el: HTMLElement | null) => (el ?? find('h1'))?.focus({ preventScroll: true });
+    const focus = (el: HTMLElement | null, pane: PaneName = 'list') => (el ?? find(`${paneSelector(pane)} h1`))?.focus({ preventScroll: true });
     if (place.kind === 'reorder') focus(find('[data-pin-grip]'));
     else if (place.kind === 'app') {
-      window.scrollTo(0, 0);
-      focus(null);
+      scrollPane('page', 0);
+      focus(null, 'page');
     } else if (from.kind === 'reorder') focus(find('[data-reorder]'));
     else if (from.kind === 'link') focus(null);
-    else {
-      window.scrollTo(0, listScroll.current);
+    else if (wideNow.current) {
+      // The list has been there all along, at the place where it is wanted.
+      focus((from.kind === 'app' ? rowOf(from.id) : null) ?? rowOf(ledBy.current ?? ''));
+    } else {
+      scrollPane('list', listScroll.current);
       const row = rowOf(ledBy.current ?? (from.kind === 'app' ? from.id : ''));
       focus(row);
       const box = row?.getBoundingClientRect();
@@ -112,5 +131,10 @@ export function usePlace(): Places {
     }
   }, [place]);
 
-  return { place, openApp, openReorder, toList };
+  // The list comes to stand beside a page that had its place.
+  useLayoutEffect(() => {
+    if (wide && current.current.kind === 'app') scrollPane('list', listScroll.current);
+  }, [wide]);
+
+  return { place, wide, openApp, openReorder, toList };
 }

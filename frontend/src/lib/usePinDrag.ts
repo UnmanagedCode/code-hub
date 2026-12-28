@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type Focu
 import { useHub } from '@/hub';
 import { hold, holding } from './heldStyle';
 import { keyPlace, leftToShow, nearest, scrollSpeed, within } from './pinRows';
+import { scrollerOf } from './scroller';
 
 const GLIDE = 'pin-glide';
 const GLIDE_MS = 150;
@@ -119,7 +120,7 @@ export function usePinDrag() {
     const end = down ? (count - 1) * step : 0;
     const y = d.pointer.y - origin - d.grab;
     const left = Math.max(down ? end - y : y - end, leftToShow(down, origin + end, step, window.innerHeight));
-    window.scrollBy(0, Math.sign(speed) * Math.min(Math.abs(speed) * ms, left));
+    scrollerOf(ref.current!).scrollTop += Math.sign(speed) * Math.min(Math.abs(speed) * ms, left);
   };
 
   const onFrame = (now: number) => {

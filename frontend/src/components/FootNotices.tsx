@@ -4,19 +4,29 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { useHub } from '@/hub';
 import { hold, holding } from '@/lib/heldStyle';
+import { scrollerOf } from '@/lib/scroller';
 import { cn } from '@/lib/utils';
 
 // Around the notices, in px: under them (`bottom-3`), and between them and what is scrolled clear of them.
 const AROUND = 20;
 const padding = (px: number) => ({ scrollPaddingBottom: [`${px}px`, `${px}px`] });
 
-/** Has the page scroll whatever takes the focus, or is scrolled to, clear of the notices, however high these are. */
+/** Has the pane scroll whatever takes the focus, or is scrolled to, clear of the notices, however high these are. */
 function useClearance() {
   const ref = useRef<HTMLDivElement>(null);
   const room = useRef<Animation>(null);
-  const follow = () => hold(room.current!, padding(ref.current!.getBoundingClientRect().height + AROUND));
+  const on = useRef<HTMLElement>(null);
+  const follow = () => {
+    // Another one once the window's width puts the list beside a page, or back.
+    const scroller = scrollerOf(ref.current!);
+    if (on.current !== scroller) {
+      room.current?.cancel();
+      room.current = holding(scroller, padding(0));
+      on.current = scroller;
+    }
+    hold(room.current!, padding(ref.current!.getBoundingClientRect().height + AROUND));
+  };
   useLayoutEffect(() => {
-    room.current = holding(document.documentElement, padding(0));
     const resized = new ResizeObserver(() => {
       follow();
       // What a keyboard had focused before the notices came over it. Under a finger or a mouse nothing moves.
@@ -29,6 +39,7 @@ function useClearance() {
     return () => {
       resized.disconnect();
       room.current!.cancel();
+      on.current = null;
     };
   }, []);
   // At once for a notice that takes another's place: Reorder scrolls to a refused row in the same commit.

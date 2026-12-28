@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { CLOSED_SECTIONS_KEY } from '@/lib/useClosedSections';
 import type { App as AppT } from '@/lib/types';
-import { app, far, isOff, json, listing, passHold, rows, says, stubFetch } from '@/test/fixtures';
+import { app, far, isOff, json, listing, passHold, rows, says, setWidth, stubFetch } from '@/test/fixtures';
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); Reflect.deleteProperty(document, 'visibilityState'); });
 
@@ -173,13 +173,18 @@ describe('list states', () => {
 });
 
 describe('layout', () => {
-  // Invariant: <main> is capped by cc's session width, falling back to 42rem standalone.
-  it('main follows --cc-session-width with a 42rem fallback', () => {
-    stubFetch({ 'GET api/apps': listing([]) });
-    render(<App />);
-    const main = screen.getByRole('main');
-    expect(main.classList.contains('max-w-[var(--cc-session-width,42rem)]')).toBe(true);
-    expect(main.classList.contains('max-w-2xl')).toBe(false);
+  const capped = (pane: string) => document.querySelector(`[data-pane=${pane}] > .max-w-\\[var\\(--cc-session-width\\,42rem\\)\\]`) !== null;
+  // Invariant: what shows alone is capped by cc's session width, 42rem standalone; the list and a page side by side are not.
+  it('the session width caps a pane that shows alone', async () => {
+    const { user } = await mount({ 'GET api/apps': listing([app({ id: 'web' })]) });
+    expect(capped('list')).toBe(true);
+    act(() => { setWidth(1280); });
+    expect(capped('list')).toBe(true);
+    await user.click(screen.getByRole('button', { name: says(/^web, /) }));
+    expect([capped('list'), capped('page')]).toStrictEqual([false, false]);
+    act(() => { setWidth(412); });
+    expect(document.querySelector('[data-pane=list]')).toBeNull();
+    expect(capped('page')).toBe(true);
   });
 });
 

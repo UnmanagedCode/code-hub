@@ -75,7 +75,7 @@ export function OpenPage({ link, goTo, onLeave }: { link: DirectLink; goTo: (url
     const act = (view.kind === 'stopped' && view.start) || (view.kind === 'running' && view.share);
     if (!act || hub.fetching || document.visibilityState !== 'visible') return;
     setPast({ ...next, arrival: false }); // it may only ask, which leaves no other trace
-    void hub.press(link.app);
+    void hub.press(link.app, null);
   });
 
   const gone = useRef(false);
@@ -170,7 +170,7 @@ export function OpenPage({ link, goTo, onLeave }: { link: DirectLink; goTo: (url
             className="h-11 w-36"
             current={mainButton}
           />
-          {view.kind === 'noLink' && <Button variant="outline" className="h-11 px-4" onClick={() => hub.ask(link.app, 'now')}>Share another way</Button>}
+          {view.kind === 'noLink' && <Button variant="outline" className="h-11 px-4" onClick={() => hub.ask(link.app, 'now', null)}>Share another way</Button>}
           {stop && (view.kind === 'starting' || view.kind === 'slow') && <StopButton app={app} disabled={stop.disabled} className="h-11 px-4" />}
         </div>
       )}

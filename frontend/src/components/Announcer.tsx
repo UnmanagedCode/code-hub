@@ -6,9 +6,9 @@ import type { App } from '@/lib/types';
 
 /**
  * The page's one live region for app states, of every app or `only` one. It stays mounted, since a region added with
- * its text may go unread. With every app it also says which start was refused; a page of one app shows that as an alert.
+ * its text may go unread. With every app it also says which start was refused; the page of an app, `open` alone or beside the list, shows that as an alert.
  */
-export function Announcer({ only = null }: { only?: string | null }) {
+export function Announcer({ only = null, open = null }: { only?: string | null; open?: string | null }) {
   const { data, actionError } = useHub();
   const before = useRef<App[]>([]);
   const refusedBefore = useRef<ActionError[]>([]);
@@ -28,10 +28,10 @@ export function Announcer({ only = null }: { only?: string | null }) {
     if (known.some((e) => !refusedBefore.current.includes(e))) setText('');
     if (only !== null) return;
     const said = refused.flatMap(([id, e]) => {
-      const app = known.includes(e) ? undefined : before.current.find((a) => a.id === id);
+      const app = known.includes(e) || id === open ? undefined : before.current.find((a) => a.id === id);
       return app ? [`${appLabel(app)} did not start: ${e.text.split('\n')[0]}`] : [];
     });
     if (said.length) setText(said.join('. '));
-  }, [actionError, only]);
+  }, [actionError, only, open]);
   return <div aria-live="polite" className="sr-only">{text}</div>;
 }
