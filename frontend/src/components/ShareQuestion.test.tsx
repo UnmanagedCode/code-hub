@@ -31,6 +31,13 @@ async function load(first: AppT, more: Parameters<typeof stubFetch>[0] = {}) {
 /** Past the hold after a change in an open question. */
 const passChange = () => { for (let t = 0; t <= CHANGED_HOLD_MS; t += HOLD_MS) passHold(); };
 const dialog = () => screen.findByRole('dialog');
+const task = () => act(async () => { await new Promise((r) => { setTimeout(r); }); });
+/** A press beside the question, up to its answer: Radix may give that after the click, and a browser starts no other press before it. */
+const pressBeside = async () => {
+  fireEvent.pointerDown(document.body, { pointerType: 'mouse' });
+  fireEvent.click(document.body);
+  await task();
+};
 const gone = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
 describe('asked for now', () => {
@@ -73,12 +80,11 @@ describe('asked for now', () => {
     const { user, page, writes } = await load(web());
     await user.click(within(page).getByRole('button', { name: 'Start' }));
     await dialog();
-    await act(async () => { await new Promise((r) => { setTimeout(r); }); }); // from here the dialog hears presses beside it
-    const beside = () => { fireEvent.pointerDown(document.body, { pointerType: 'mouse' }); fireEvent.click(document.body); };
-    beside();
+    await task(); // from here the dialog hears presses beside it
+    await pressBeside();
     expect(screen.queryByRole('dialog')).not.toBeNull();
     passHold();
-    beside();
+    await pressBeside();
     await gone();
     expect(writes()).toStrictEqual([]);
   });
@@ -119,8 +125,7 @@ describe('asked for now', () => {
     const controls = within(d).getAllByRole('button');
     expect(controls.length).toBeGreaterThan(4);
     for (const b of controls) await user.click(b);
-    fireEvent.pointerDown(document.body, { pointerType: 'mouse' });
-    fireEvent.click(document.body);
+    await pressBeside();
     expect(screen.queryByRole('dialog')).toBe(d);
     expect(writes()).toStrictEqual([]);
     passChange();
