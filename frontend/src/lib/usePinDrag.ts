@@ -1,4 +1,4 @@
-// The DOM side of moving a pinned card by its grip, for the card grid: pointer, keyboard, floating and gliding.
+// The DOM side of moving a pinned app by its grip, in the grid of their rows: pointer, keyboard, floating and gliding.
 // The hub holds the open move, and the grid renders the order it gives, so the browser's own layout makes the room.
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FocusEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { useHub } from '@/hub';
@@ -40,7 +40,7 @@ const heightOf = (px: number) => ({ minHeight: [`${px}px`, `${px}px`] });
 const translate = (x: number, y: number) => `translate(${x}px, ${y}px)`;
 
 const cardsOf = (grid: HTMLElement) =>
-  [...grid.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el.dataset.card !== undefined);
+  [...grid.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el.dataset.pin !== undefined);
 
 /** The grip an event came from. */
 const gripOf = (target: EventTarget) => (target instanceof Element ? target.closest<HTMLElement>('[data-pin-grip]') : null);
@@ -60,8 +60,8 @@ function measure(grid: HTMLElement, id: string, order: string[]) {
   const columns = css.gridTemplateColumns.split(' ').map(parseFloat);
   const cards = cardsOf(grid);
   const [first] = cards;
-  const card = cards.find((c) => c.dataset.card === id)!;
-  const isPin = (c: HTMLElement) => order.includes(c.dataset.card!);
+  const card = cards.find((c) => c.dataset.pin === id)!;
+  const isPin = (c: HTMLElement) => order.includes(c.dataset.pin!);
   const lead = cards.slice(0, cards.findIndex(isPin));
   const box = grid.getBoundingClientRect();
   return {
@@ -180,7 +180,12 @@ export function usePinDrag() {
     latest.current.cancelPin();
   };
 
-  useEffect(() => stop, []);
+  // Leaving Reorder in the middle of a move, as the browser's Back can, ends it.
+  useEffect(() => () => {
+    stop();
+    const move = latest.current.pinMove;
+    if (move && move.phase !== 'saving') latest.current.cancelPin();
+  }, []);
 
   // Runs on every render: a refresh too can move the slot of a floating card.
   useLayoutEffect(() => {
@@ -198,7 +203,7 @@ export function usePinDrag() {
       for (const el of grid.children) for (const a of el.getAnimations()) if (a.id === GLIDE) a.cancel();
     }
     if (reveal !== null) {
-      const card = cardsOf(grid).find((c) => c.dataset.card === reveal);
+      const card = cardsOf(grid).find((c) => c.dataset.pin === reveal);
       // The card first, then its grip, for a card taller than the screen.
       card?.scrollIntoView({ block: 'nearest' });
       card?.querySelector('[data-pin-grip]')?.scrollIntoView({ block: 'nearest' });
@@ -207,7 +212,7 @@ export function usePinDrag() {
     if (from && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       for (const [el, now] of positions(from.inView)) {
         const was = from.at.get(el);
-        const isHeld = held !== undefined && el instanceof HTMLElement && el.dataset.card === held;
+        const isHeld = held !== undefined && el instanceof HTMLElement && el.dataset.pin === held;
         if (!was || (isHeld && drag.current) || (was.x === now.x && was.y === now.y)) continue;
         const transform = [translate(was.x - now.x, was.y - now.y), 'none'];
         // A card just let go stays above the ones it passes.
@@ -233,7 +238,7 @@ export function usePinDrag() {
     onPointerDown: (e: PointerEvent<HTMLDivElement>) => {
       const id = startOf(e.target);
       if (!id || !e.isPrimary || e.button !== 0 || hub.pinMove) return;
-      const card = cardsOf(e.currentTarget).find((c) => c.dataset.card === id)!;
+      const card = cardsOf(e.currentTarget).find((c) => c.dataset.pin === id)!;
       const box = card.getBoundingClientRect();
       const { height } = e.currentTarget.getBoundingClientRect();
       const pointer = { x: e.clientX, y: e.clientY };
@@ -303,8 +308,8 @@ export function usePinDrag() {
       if (phase !== 'keys' || !gripOf(e.target)) return;
       cancel();
       // Focus that stays in the card goes back with it; anywhere else, the page stays where the user went.
-      const card = e.target.closest<HTMLElement>('[data-card]')!;
-      if (card.contains(e.relatedTarget)) setReveal(card.dataset.card!);
+      const card = e.target.closest<HTMLElement>('[data-pin]')!;
+      if (card.contains(e.relatedTarget)) setReveal(card.dataset.pin!);
     },
   };
 

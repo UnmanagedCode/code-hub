@@ -9,7 +9,7 @@ import { useHub } from '@/hub';
 import { hubSettingsDraftFor, hubSettingsPatch, type HubSettingsDraft } from '@/lib/hubSettingsForm';
 
 /**
- * The hub-wide settings, behind the toolbar's gear. The draft is seeded from the listing when the dialog opens, so
+ * The hub-wide settings, behind the gear under the list. The draft is seeded from the listing when the dialog opens, so
  * the gear waits for the first listing.
  */
 export function HubSettingsDialog() {
@@ -44,7 +44,7 @@ export function HubSettingsDialog() {
 
   return (
     <>
-      <Button variant="ghost" size="icon" aria-label="Hub settings" disabled={!current} onClick={() => onOpenChange(true)}>
+      <Button variant="ghost" className="size-11 p-0" aria-label="Hub settings" disabled={!current} onClick={() => onOpenChange(true)}>
         <SettingsIcon aria-hidden />
       </Button>
       <Dialog open={open} onOpenChange={onOpenChange}>

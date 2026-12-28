@@ -4,7 +4,6 @@
 /** `unconfirmed`: the process is alive but readiness was not confirmed. `crashed`: it exited or never spawned. */
 export type AppStatus = 'stopped' | 'starting' | 'ready' | 'running' | 'unconfirmed' | 'crashed';
 export type ShareKind = 'lan' | 'tunnel' | 'tailscale';
-export type SortKey = 'edited' | 'name' | 'status';
 
 export interface Route {
   name: string;
@@ -128,7 +127,7 @@ export interface AppsResponse {
   funnelPorts: FunnelPort[];
   hubSettings: HubSettings;
   environment: HubEnvironment;
-  /** Pinned app ids in pin order, those with no card included (see lib/pins.ts). */
+  /** Pinned app ids in pin order, those with no app included (see lib/pins.ts). */
   pins: string[];
   apps: App[];
 }

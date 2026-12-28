@@ -1,27 +1,27 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AppCard } from './AppCard';
 import { FEEDBACK_MS } from './CopyButton';
-import { HubProvider } from '@/hub';
-import { EXPANDED_CARDS_KEY } from '@/lib/cardExpansion';
+import { App } from '@/App';
 import { parseDirectLink } from '@/lib/directLink';
 import { PASSWORD_MASK, pausedNotice } from '@/lib/shareState';
-import type { App, HubEnvironment, RelayInfo, Tunnel } from '@/lib/types';
-import { app, isOff, link, listing, stubFetch } from '@/test/fixtures';
+import type { App as AppT, HubEnvironment, RelayInfo, Tunnel } from '@/lib/types';
+import { app, isOff, link, listing, says, stubFetch } from '@/test/fixtures';
 
 const EVIL_HTML = '<img src=x onerror="alert(1)">';
 const EVIL_SCRIPT = '<script>alert(1)</script>';
 const QR = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1" onload="alert(1)"><path d="M0 0h1v1H0z"/></svg>';
 
-/** `expanded` seeds the stored expansion (card ids) before the first render. */
-function renderCard(a: App, worktrees: App[] = [], expanded: string[] = [], environment: HubEnvironment = 'host') {
-  if (expanded.length) localStorage.setItem(EXPANDED_CARDS_KEY, JSON.stringify(expanded));
-  stubFetch({ 'GET api/apps': listing([a, ...worktrees], { environment }) });
-  return render(<HubProvider><AppCard app={a} worktrees={worktrees} /></HubProvider>);
+/** The page of `a`, once its listing is in. */
+async function renderPage(a: AppT, others: AppT[] = [], environment: HubEnvironment = 'host') {
+  history.replaceState(null, '', `${location.pathname}?${new URLSearchParams({ app: a.id })}`);
+  stubFetch({ 'GET api/apps': listing([a, ...others], { environment }) });
+  const page = render(<App />);
+  await screen.findByRole('article', { name: /./ });
+  return page;
 }
 
-const card = (name: string) => screen.getByRole('article', { name });
+const pageOf = (name: string) => screen.getByRole('article', { name });
 /** The links that lead away from code-hub: all but the direct links. */
 const otherLinks = (el: Element) => [...el.querySelectorAll('a')].filter((a) => !a.href.startsWith(`${location.origin}/?open=`));
 
@@ -29,14 +29,14 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('content renders as text', () => {
   // Invariant: a hostile app name, crash output or route name shows as its text and creates no element.
-  it('a hostile name, error and route name render as text, never markup', () => {
-    const { container } = renderCard(app({
-      id: 'evil', name: EVIL_HTML, status: 'running', error: EVIL_SCRIPT,
+  it('a hostile name, error and route name render as text, never markup', async () => {
+    const { container } = await renderPage(app({
+      id: 'evil', name: EVIL_HTML, status: 'crashed', error: `exited\n${EVIL_SCRIPT}`,
       routes: [
         { name: EVIL_HTML, path: '/', urls: ['http://127.0.0.1:5000/'] },
         { name: EVIL_SCRIPT, path: '/x', urls: ['http://127.0.0.1:5000/x'] },
       ],
-    }), [], ['evil']);
+    }));
     expect(container.querySelector('img')).toBeNull();
     expect(container.querySelector('script')).toBeNull();
     expect(screen.getByRole('heading', { name: EVIL_HTML })).toBeTruthy();
@@ -46,14 +46,14 @@ describe('content renders as text', () => {
 
   // Invariant: a URL from data that is not absolute http(s) is shown as text and never becomes a link,
   // and no Open link carries it.
-  it('javascript: and data: route and share URLs render as text, not links', () => {
+  it('javascript: and data: route and share URLs render as text, not links', async () => {
     const js = 'javascript:alert(1)';
     const data = 'data:text/html,<script>alert(2)</script>';
-    const { container } = renderCard(app({
+    const { container } = await renderPage(app({
       id: 'x', status: 'running',
       routes: [{ name: 'Main', path: '/', urls: [js, data] }],
       tunnel: { kind: 'lan', url: js, urls: [js, data], auth: false, links: [link(js, { urls: [js, data], openUrl: data })] },
-    }), [], ['x']);
+    }));
     expect(otherLinks(container)).toHaveLength(0);
     expect(screen.getAllByText(js).length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByText(data).length).toBeGreaterThanOrEqual(2);
@@ -61,12 +61,12 @@ describe('content renders as text', () => {
   });
 
   // Invariant: every link opens in a new tab with no opener and no referrer.
-  it('external links get target=_blank and rel="noopener noreferrer"', () => {
-    const { container } = renderCard(app({
+  it('external links get target=_blank and rel="noopener noreferrer"', async () => {
+    const { container } = await renderPage(app({
       id: 'web', status: 'ready',
       routes: [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/', 'http://192.0.2.1:5000/'] }],
       tunnel: { kind: 'lan', url: 'http://192.0.2.1:6000/', auth: false, links: [link('http://192.0.2.1:6000/', { urls: ['http://192.0.2.1:6000/', 'http://198.51.100.1:6000/'] })] },
-    }), [], ['web']);
+    }));
     const links = [...container.querySelectorAll('a')];
     expect(links.length).toBeGreaterThanOrEqual(5);
     for (const a of links) {
@@ -77,23 +77,23 @@ describe('content renders as text', () => {
 });
 
 describe('route URLs', () => {
-  // Invariant: the backend decides the primary URL — here the bridge address — and the card opens it as given,
+  // Invariant: the backend decides the primary URL — here the bridge address — and the page opens it as given,
   // listing only the other addresses beside it.
-  it('Open goes to the listing\'s first URL, and the rest show as secondary links', () => {
-    renderCard(app({ id: 'web', status: 'ready', routes: [{ name: 'Main', path: '/', urls: ['http://172.17.0.2:5000/', 'http://10.0.0.5:5000/'] }] }), [], ['web']);
-    const routes = screen.getByRole('list', { name: 'Routes' });
+  it('Open goes to the listing\'s first URL, and the rest show as secondary links', async () => {
+    await renderPage(app({ id: 'web', status: 'ready', routes: [{ name: 'Main', path: '/', urls: ['http://172.17.0.2:5000/', 'http://10.0.0.5:5000/'] }] }));
+    const routes = screen.getByRole('list', { name: 'Links' });
     expect(screen.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe('http://172.17.0.2:5000/');
-    const hrefs = otherLinks(routes).map((a) => a.getAttribute('href'));
+    const hrefs = otherLinks(routes).filter((a) => a.dataset.main === undefined).map((a) => a.getAttribute('href'));
     expect(hrefs).toEqual(['http://172.17.0.2:5000/', 'http://10.0.0.5:5000/']);
   });
 });
 
 describe('direct links', () => {
-  // Invariant: each route of an expanded card has its own direct link, in a new tab, and a Copy for the same address.
+  // Invariant: each route has its own direct link, in a new tab, and a Copy for the same address.
   it('one per route, with a Copy', async () => {
     const user = userEvent.setup();
     const routes = [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }, { name: 'Editor', path: '/edit?a=1&b=x y', urls: ['http://127.0.0.1:5000/edit?a=1&b=x%20y'] }];
-    renderCard(app({ id: 'web:feat', name: 'web', isWorktree: true, branch: 'feat', status: 'running', routes }), [], ['web:feat']);
+    await renderPage(app({ id: 'web:feat', name: 'web', isWorktree: true, branch: 'feat', status: 'running', routes }));
     for (const r of routes) {
       const a = screen.getByRole('link', { name: `Direct link to ${r.name}` }) as HTMLAnchorElement;
       expect(parseDirectLink(new URL(a.href).search)).toStrictEqual({ app: 'web:feat', route: r.path });
@@ -103,10 +103,10 @@ describe('direct links', () => {
     }
   });
   // Invariant: a direct link leads to the hub the page is on, under any mount.
-  it('under a mount: the hub\'s own address', () => {
+  it('under a mount: the hub\'s own address', async () => {
     history.replaceState(null, '', '/plugins/code-hub/');
     try {
-      renderCard(app({ id: 'web', status: 'running', routes: [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }] }), [], ['web']);
+      await renderPage(app({ id: 'web', status: 'running', routes: [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }] }));
       const url = new URL((screen.getByRole('link', { name: 'Direct link' }) as HTMLAnchorElement).href);
       expect(url.origin + url.pathname).toBe(`${location.origin}/plugins/code-hub/`);
     } finally {
@@ -116,15 +116,15 @@ describe('direct links', () => {
 });
 
 describe('share panel', () => {
-  const shared = (over: Partial<App> = {}) => app({
+  const shared = (over: Partial<AppT> = {}) => app({
     id: 'web', status: 'running',
     tunnel: { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'real-pass', passwordIsDefault: true, links: [link('https://x.trycloudflare.com', { openUrl: 'https://x.trycloudflare.com/?__hubauth=T', qrSvg: QR })] },
     ...over,
   });
 
   // Invariant: the QR is an <img> of a data: SVG, so the server's markup never enters the DOM (no live svg[onload]).
-  it('the QR is a data: image, and no svg[onload] reaches the DOM', () => {
-    const { container } = renderCard(shared(), [], ['web']);
+  it('the QR is a data: image, and no svg[onload] reaches the DOM', async () => {
+    const { container } = await renderPage(shared());
     const img = screen.getByRole('button', { name: 'Enlarge QR code' }).querySelector('img')!;
     expect(img.getAttribute('src')).toMatch(/^data:image\/svg\+xml;charset=utf-8,/);
     expect(document.querySelector('svg[onload]')).toBeNull();
@@ -135,7 +135,7 @@ describe('share panel', () => {
   // and focus returns to the thumbnail.
   it('keyboard: Tab to the QR, Enter opens "Scan to open", Escape closes and focus returns', async () => {
     const user = userEvent.setup();
-    renderCard(shared(), [], ['web']);
+    await renderPage(shared());
     const thumb = screen.getByRole('button', { name: 'Enlarge QR code' });
     for (let i = 0; i < 40 && document.activeElement !== thumb; i++) await user.tab();
     expect(document.activeElement).toBe(thumb);
@@ -152,8 +152,8 @@ describe('share panel', () => {
   it('Copy writes the real password, shows Copied, then reverts', async () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    await renderPage(shared());
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    renderCard(shared(), [], ['web']);
     expect(screen.getByText(PASSWORD_MASK)).toBeTruthy();
     expect(screen.queryByText('real-pass')).toBeNull();
     const copy = screen.getByRole('button', { name: 'Copy pass' });
@@ -167,36 +167,10 @@ describe('share panel', () => {
   // Invariant: a refused clipboard write says so instead of claiming success.
   it('a failed copy says Copy failed', async () => {
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn(async () => { throw new Error('denied'); }) } });
-    renderCard(shared(), [], ['web']);
+    await renderPage(shared());
     const copy = screen.getByRole('button', { name: 'Copy link' });
     await act(async () => { fireEvent.click(copy); });
     expect(copy.textContent).toBe('Copy failed');
-  });
-});
-
-describe('worktrees', () => {
-  // Invariant: the worktree list starts collapsed, its toggle reports the state, and expanding shows the subcards,
-  // each named apart from its parent; the only style then present is Radix's own collapsible bookkeeping, never content.
-  it('the toggle flips aria-expanded and shows the subcards', async () => {
-    const user = userEvent.setup();
-    // Worktrees inherit the project's name; a detached one has no branch.
-    const wts = [app({ id: 'web:b', project: 'web', name: 'web', isWorktree: true, branch: 'beta' }), app({ id: 'web:a', project: 'web', name: 'web', isWorktree: true, branch: null })];
-    renderCard(app({ id: 'web' }), wts, ['web']);
-    const toggle = screen.getByRole('button', { name: '2 worktrees' });
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(screen.queryByRole('article', { name: 'web — beta' })).toBeNull();
-    await user.click(toggle);
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    // Each card is told apart from its parent by branch, else id.
-    expect(screen.getAllByRole('article').map((a) => a.getAttribute('aria-label'))).toStrictEqual(['web', 'web — beta', 'web — web:a']);
-    for (const el of card('web').querySelectorAll('[style]')) {
-      expect(el.getAttribute('data-slot')).toBe('collapsible-content');
-      for (const decl of (el.getAttribute('style') ?? '').split(';').map((d) => d.trim()).filter(Boolean)) {
-        expect(decl).toMatch(/^(?:transition-duration|animation-name|--radix-collapsible-(?:content-height|content-width|measured-height|measured-width)):/);
-      }
-    }
-    await user.click(toggle);
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
 });
 
@@ -210,22 +184,13 @@ function expectOnlyRealButtons(scope: Element) {
 }
 
 describe('refused URLs', () => {
-  // Invariant: a route whose URL is refused can't be opened from the controls row, and its URL doesn't show there.
-  it('the controls row offers no link for a refused route URL', () => {
-    renderCard(app({ id: 'x', status: 'running', routes: [{ name: 'Main', path: '/', urls: ['javascript:alert(1)'] }] }));
-    const c = card('x');
-    expect(isOff(within(c).getByRole('button', { name: /open/i }))).toBe(true);
-    expect(c.querySelectorAll('a')).toHaveLength(0);
-    expect(within(c).queryByText('javascript:alert(1)')).toBeNull();
-    expectOnlyRealButtons(c);
-  });
-
-  // Invariant: expanded, the refused URL is listed as plain text once, still with nothing to open.
-  it('an expanded card shows a refused route URL as text with no link', () => {
-    renderCard(app({ id: 'x', status: 'running', routes: [{ name: 'Main', path: '/', urls: ['javascript:alert(1)'] }] }), [], ['x']);
-    const c = card('x');
-    const routes = within(c).getByRole('list', { name: 'Routes' });
+  // Invariant: a refused URL is listed as plain text once, with nothing to open: the main button is off.
+  it('a refused route URL shows as text with no link', async () => {
+    await renderPage(app({ id: 'x', status: 'running', routes: [{ name: 'Main', path: '/', urls: ['javascript:alert(1)'] }] }));
+    const c = pageOf('x');
+    const routes = within(c).getByRole('list', { name: 'Links' });
     expect(within(routes).getAllByText('javascript:alert(1)')).toHaveLength(1);
+    expect(isOff(within(c).getByRole('button', { name: /open/i }))).toBe(true);
     expect(otherLinks(c)).toHaveLength(0);
     expectOnlyRealButtons(c);
   });
@@ -233,7 +198,7 @@ describe('refused URLs', () => {
   // Invariant: when the share's Open URL is refused, neither the panel nor the QR dialog offers Open.
   it('QrDialog and the share panel render no Open control for a refused open URL', async () => {
     const user = userEvent.setup();
-    renderCard(app({ id: 'x', status: 'running', tunnel: { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'pw', links: [link('https://x.trycloudflare.com', { openUrl: 'javascript:alert(1)', qrSvg: QR })] } }), [], ['x']);
+    await renderPage(app({ id: 'x', status: 'running', tunnel: { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'pw', links: [link('https://x.trycloudflare.com', { openUrl: 'javascript:alert(1)', qrSvg: QR })] } }));
     const share = screen.getByRole('region', { name: 'Share' });
     expect(within(share).queryByText(/^Open/)).toBeNull();
     expect(within(share).queryByRole('button', { name: /open/i })).toBeNull();
@@ -259,8 +224,8 @@ describe('share links per route', () => {
   const qrIn = (el: HTMLElement) => decodeURIComponent(el.querySelector('img')!.getAttribute('src')!);
 
   // Invariant: with one route there is nothing to choose, so there is no picker.
-  it('one route: no picker', () => {
-    renderCard(app({ id: 'web', status: 'running', tunnel: { kind: 'tunnel', url: 'https://h.example', auth: true, links: [routeLink('https://h.example', 'Main', '/app/')] } }), [], ['web']);
+  it('one route: no picker', async () => {
+    await renderPage(app({ id: 'web', status: 'running', tunnel: { kind: 'tunnel', url: 'https://h.example', auth: true, links: [routeLink('https://h.example', 'Main', '/app/')] } }));
     const share = screen.getByRole('region', { name: 'Share' });
     expect(within(share).queryByRole('combobox', { name: 'route' })).toBeNull();
     expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('https://h.example/app/?__hubauth=T');
@@ -278,7 +243,7 @@ describe('share links per route', () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
     const links = [routeLink(base, 'Main', '/app/', extra), routeLink(base, 'Editor', '/edit', extra)];
-    renderCard(app({ id: 'web', status: 'running', tunnel: { url: base, links, ...tunnel } }), [], ['web']);
+    await renderPage(app({ id: 'web', status: 'running', tunnel: { url: base, links, ...tunnel } }));
     const share = screen.getByRole('region', { name: 'Share' });
     const picker = within(share).getByRole('combobox', { name: 'route' }) as HTMLSelectElement;
     expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual(['Main', 'Editor']);
@@ -307,9 +272,9 @@ describe('share links per route', () => {
 
 describe('share links of an unconfirmed app', () => {
   // Invariant: a shared app that is alive but unconfirmed hands out its links as a ready one does.
-  it('the panel offers the route picker and the chosen link', () => {
+  it('the panel offers the route picker and the chosen link', async () => {
     const links = ['/app/', '/edit'].map((path) => link(`https://h.example${path}`, { name: path, path, openUrl: `https://h.example${path}?__hubauth=T` }));
-    renderCard(app({ id: 'web', status: 'unconfirmed', error: 'no answer from /up after 30s', tunnel: { kind: 'tunnel', url: 'https://h.example', auth: true, links } }), [], ['web']);
+    await renderPage(app({ id: 'web', status: 'unconfirmed', error: 'no answer from /up after 30s', tunnel: { kind: 'tunnel', url: 'https://h.example', auth: true, links } }));
     const share = screen.getByRole('region', { name: 'Share' });
     expect(within(share).getByRole('combobox', { name: 'route' })).toBeTruthy();
     expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('https://h.example/app/?__hubauth=T');
@@ -321,10 +286,10 @@ describe('a paused share', () => {
   const url = 'https://h.example';
   const tunnel: Tunnel = { kind: 'tunnel', url, paused: true, auth: true, links: [link(url)] };
 
-  // Invariant: a crashed app's share is visible on the collapsed card, offers no link to open, and Unshare ends it.
-  it('shows on a collapsed crashed card, where Unshare ends it', async () => {
+  // Invariant: a crashed app's share is visible on its page, offers no link to open, and Unshare ends it.
+  it('shows on a crashed app\'s page, where Unshare ends it', async () => {
     const crashed = app({ id: 'web', status: 'crashed', error: 'boom', tunnel });
-    renderCard(crashed);
+    await renderPage(crashed);
     const { calls } = stubFetch({ 'GET api/apps': listing([crashed]), 'DELETE api/apps/web/share': { id: 'web', tunnel: null } });
     const share = screen.getByRole('region', { name: 'Share' });
     expect(share.textContent).toContain(url);
@@ -334,8 +299,8 @@ describe('a paused share', () => {
   });
 
   // Invariant: the panel promises that Start brings the link back exactly when Start is enabled.
-  it.each([[{}, true], [{ sourceMissing: true }, false], [{ manifestError: 'bad json' }, false]] as const)('with %o the promise of Start is there: %s', (over, promised) => {
-    renderCard(app({ id: 'web', status: 'stopped', tunnel, ...over }));
+  it.each([[{}, true], [{ sourceMissing: true }, false], [{ manifestError: 'bad json' }, false]] as const)('with %o the promise of Start is there: %s', async (over, promised) => {
+    await renderPage(app({ id: 'web', status: 'stopped', tunnel, ...over }));
     const share = screen.getByRole('region', { name: 'Share' });
     expect(/\bStart\b/.test(share.textContent ?? '')).toBe(promised);
     expect(isOff(screen.getByRole('button', { name: 'Start' }))).toBe(!promised);
@@ -343,15 +308,15 @@ describe('a paused share', () => {
   });
 
   // Invariant: a LAN share on the app's fixed port may be what stops it, so no promise about Start, which stays enabled.
-  it('a LAN share on the fixed port promises nothing about Start', () => {
-    renderCard(app({ id: 'web', status: 'stopped', manifestPort: 3000, tunnel: { ...tunnel, kind: 'lan', proxyPort: 3000 } }));
+  it('a LAN share on the fixed port promises nothing about Start', async () => {
+    await renderPage(app({ id: 'web', status: 'stopped', manifestPort: 3000, tunnel: { ...tunnel, kind: 'lan', proxyPort: 3000 } }));
     expect(screen.getByRole('region', { name: 'Share' }).textContent).not.toMatch(/\bStart\b/);
     expect(isOff(screen.getByRole('button', { name: 'Start' }))).toBe(false);
   });
 
   // Invariant: a starting app keeps the normal panel, with the reason its link forwards nothing yet.
-  it('a starting card keeps the panel and says why the link is not live', () => {
-    renderCard(app({ id: 'web', status: 'starting', tunnel }), [], ['web']);
+  it('a starting app keeps the panel and says why the link is not live', async () => {
+    await renderPage(app({ id: 'web', status: 'starting', tunnel }));
     const share = screen.getByRole('region', { name: 'Share' });
     expect(within(share).getByText(pausedNotice({ status: 'starting' }, tunnel)!)).toBeTruthy();
     expect(within(share).getByRole('button', { name: 'Copy link' })).toBeTruthy();
@@ -362,38 +327,38 @@ describe('control states', () => {
   const btn = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
 
   // Invariant: Start is disabled when the source is gone or the manifest is broken, enabled otherwise.
-  it('Start: disabled with the source removed or a manifest error', () => {
-    const { unmount } = renderCard(app({ id: 'a', status: 'stopped' }));
+  it('Start: disabled with the source removed or a manifest error', async () => {
+    const { unmount } = await renderPage(app({ id: 'a', status: 'stopped' }));
     expect(isOff(btn('Start'))).toBe(false);
     unmount();
-    const second = renderCard(app({ id: 'a', status: 'stopped', sourceMissing: true }));
+    const second = await renderPage(app({ id: 'a', status: 'stopped', sourceMissing: true }));
     expect(isOff(btn('Start'))).toBe(true);
     second.unmount();
-    renderCard(app({ id: 'a', status: 'stopped', manifestError: 'bad json' }));
+    await renderPage(app({ id: 'a', status: 'stopped', manifestError: 'bad json' }));
     expect(isOff(btn('Start'))).toBe(true);
   });
 
   // Invariant: a running app whose source is gone can be stopped but not restarted.
-  it('Restart is disabled with the source removed; Stop is not', () => {
-    renderCard(app({ id: 'a', status: 'running', sourceMissing: true }));
+  it('Restart is disabled with the source removed; Stop is not', async () => {
+    await renderPage(app({ id: 'a', status: 'running', sourceMissing: true }));
     expect(isOff(btn('Restart'))).toBe(true);
     expect(isOff(btn('Stop'))).toBe(false);
   });
 
-  // Invariant: a shared app's Share control reads Shared and is disabled.
-  it('Shared is disabled', () => {
-    renderCard(app({ id: 'a', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:5001', auth: false, links: [] } }));
-    expect(isOff(btn('Shared'))).toBe(true);
+  // Invariant: a shared app has no Share to press.
+  it('no Share while shared', async () => {
+    await renderPage(app({ id: 'a', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:5001', auth: false, links: [link('http://192.0.2.1:5001')] } }));
     expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Unshare' })).toBeTruthy();
   });
 });
 
 describe('unconfirmed and control groups', () => {
   const routes = [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }];
 
-  // Invariant: an unconfirmed card says why it isn't confirmed, once, and offers Open and Stop but no Start.
-  it('an unconfirmed card shows the notice, Open and Stop, and no Start', () => {
-    renderCard(app({ id: 'web', status: 'unconfirmed', error: 'no answer from /up after 30s', routes }));
+  // Invariant: an unconfirmed app's page says why it isn't confirmed, once, and offers Open and Stop but no Start.
+  it('an unconfirmed app shows the notice, Open and Stop, and no Start', async () => {
+    await renderPage(app({ id: 'web', status: 'unconfirmed', error: 'no answer from /up after 30s', routes }));
     expect(screen.getByRole('alert').textContent).toContain('no answer from /up after 30s');
     expect(screen.getAllByText(/no answer from \/up/)).toHaveLength(1);
     expect(screen.getByRole('link', { name: 'Open' })).toBeTruthy();
@@ -401,12 +366,12 @@ describe('unconfirmed and control groups', () => {
     expect(screen.queryByRole('button', { name: 'Start' })).toBeNull();
   });
 
-  // Invariant: in every status Stop and Restart sit apart from the group the main button leads (the one Settings stays in).
-  it.each(['stopped', 'starting', 'ready', 'running', 'unconfirmed', 'crashed'] as const)('%s: Stop and Restart are never in the main button\'s group', (status) => {
-    renderCard(app({ id: 'web', status, routes }));
-    const group = screen.getByRole('button', { name: 'Settings' }).parentElement!;
+  // Invariant: in every status Stop and Restart sit apart from the row the main button is in.
+  it.each(['stopped', 'starting', 'ready', 'running', 'unconfirmed', 'crashed'] as const)('%s: Stop and Restart are never in the main button\'s group', async (status) => {
+    await renderPage(app({ id: 'web', status, routes }));
     const main = { stopped: 'Start', crashed: 'Start', starting: 'Starting' }[status as string];
-    expect(group.firstElementChild).toBe(main ? screen.getByRole('button', { name: main }) : screen.getByRole('link', { name: 'Open' }));
+    const group = document.querySelector<HTMLElement>('[data-main]')!.closest('li')!;
+    expect(group.querySelector('[data-main]')).toBe(main ? screen.getByRole('button', { name: main }) : screen.getByRole('link', { name: 'Open' }));
     expect(within(group).queryByRole('button', { name: 'Stop' })).toBeNull();
     expect(within(group).queryByRole('button', { name: 'Restart' })).toBeNull();
     const up = status !== 'stopped' && status !== 'crashed';
@@ -419,7 +384,7 @@ describe('call sites', () => {
   // Invariant: with a default password, the Edit form's password field starts empty and says the default is kept.
   it('a default password: the field starts blank with the masked placeholder', async () => {
     const user = userEvent.setup();
-    renderCard(app({ id: 'a', status: 'running', tunnel: { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'secret-default', passwordIsDefault: true, links: [link('https://x.trycloudflare.com')] } }), [], ['a']);
+    await renderPage(app({ id: 'a', status: 'running', tunnel: { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'secret-default', passwordIsDefault: true, links: [link('https://x.trycloudflare.com')] } }));
     await user.click(screen.getByRole('button', { name: 'Edit' }));
     const pass = screen.getByLabelText('pass') as HTMLInputElement;
     expect(pass.value).toBe('');
@@ -434,8 +399,8 @@ describe('call sites', () => {
   const relayInfo = (over: Partial<RelayInfo> = {}): RelayInfo => ({ state: 'up', error: null, port: 7200, requestedPort: null, portFallback: false, ...over });
 
   // Invariant: a container-internal share warns and offers no QR to scan, while Open stays.
-  it('a container-internal LAN share: a warning, and no QR', () => {
-    renderCard(lan({ containerInternal: true, relay: null }), [], ['web']);
+  it('a container-internal LAN share: a warning, and no QR', async () => {
+    await renderPage(lan({ containerInternal: true, relay: null }));
     expect(screen.getByRole('alert').textContent).toMatch(/internal to code-hub's container/);
     expect(screen.queryByRole('button', { name: 'Enlarge QR code' })).toBeNull();
     expect(screen.getByRole('link', { name: /open/i })).toBeTruthy();
@@ -443,229 +408,188 @@ describe('call sites', () => {
 
   // Invariant: sharePanelView's call site passes the listing's environment, so a WSL 2 share is told about the WSL VM.
   it('a WSL-internal LAN share: a warning naming WSL, and no QR', async () => {
-    renderCard(lan({ containerInternal: true, relay: null }), [], ['web'], 'wsl');
+    await renderPage(lan({ containerInternal: true, relay: null }), [], 'wsl');
     // The environment arrives with the listing, after the first render.
     await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/WSL/));
     expect(screen.queryByRole('button', { name: 'Enlarge QR code' })).toBeNull();
   });
 
   // Invariant: a relay-backed share shows the relay note (not an alert) and keeps its QR.
-  it('a relay-backed LAN share: the relay note, and the QR', () => {
-    renderCard(lan({ url: 'https://192.168.1.20:7200', containerInternal: false, relay: relayInfo() }), [], ['web']);
+  it('a relay-backed LAN share: the relay note, and the QR', async () => {
+    await renderPage(lan({ url: 'https://192.168.1.20:7200', containerInternal: false, relay: relayInfo() }));
     expect(screen.getByText(/host's LAN through the code-hub relay/)).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByRole('button', { name: 'Enlarge QR code' })).toBeTruthy();
   });
 
   // Invariant: a failed relay is an alert naming the error.
-  it('a failed relay: an alert with the error', () => {
-    renderCard(lan({ containerInternal: true, relay: relayInfo({ state: 'failed', error: 'connect ECONNREFUSED 10.0.0.1:7077' }) }), [], ['web']);
+  it('a failed relay: an alert with the error', async () => {
+    await renderPage(lan({ containerInternal: true, relay: relayInfo({ state: 'failed', error: 'connect ECONNREFUSED 10.0.0.1:7077' }) }));
     expect(screen.getByRole('alert').textContent).toMatch(/Host exposure failed: connect ECONNREFUSED 10\.0\.0\.1:7077/);
   });
 
   // Invariant: a relay that isn't connected is an alert carrying the reason (resolveLanReachNotice's call site).
-  it('a relay that is down: an alert with its reason', () => {
-    renderCard(lan({ containerInternal: true, relay: relayInfo({ state: 'down', error: 'connection to the relay lost: the relay closed the connection', port: null }) }), [], ['web']);
+  it('a relay that is down: an alert with its reason', async () => {
+    await renderPage(lan({ containerInternal: true, relay: relayInfo({ state: 'down', error: 'connection to the relay lost: the relay closed the connection', port: null }) }));
     expect(screen.getByRole('alert').textContent).toMatch(/host relay isn't connected \(connection to the relay lost: the relay closed the connection\)/);
   });
 
   // Invariant: a relay waiting for its host.json to change says so, and promises no retry (resolveLanReachNotice's call site).
-  it('a relay waiting for its host.json: an alert that names the wait', () => {
-    renderCard(lan({ containerInternal: true, relay: relayInfo({ state: 'down', error: 'bad host.json', port: null, recovery: 'relay-file' }) }), [], ['web']);
+  it('a relay waiting for its host.json: an alert that names the wait', async () => {
+    await renderPage(lan({ containerInternal: true, relay: relayInfo({ state: 'down', error: 'bad host.json', port: null, recovery: 'relay-file' }) }));
     const text = screen.getByRole('alert').textContent ?? '';
     expect(text).toMatch(/waits for the relay's host\.json to change/);
     expect(text).not.toMatch(/retrying/);
   });
 
   // Invariant: the "edited X ago" label carries the commit's absolute date as its title.
-  it('the edited label carries the absolute date', () => {
+  it('the edited label carries the absolute date', async () => {
     const iso = '2026-01-02T03:04:05Z';
-    renderCard(app({ id: 'a', lastCommitAt: iso }));
+    await renderPage(app({ id: 'a', lastCommitAt: iso }));
     expect(screen.getByText(/^edited /).getAttribute('title')).toBe(new Date(iso).toLocaleString());
   });
 });
 
-describe('collapsible card', () => {
-  const stored = () => JSON.parse(localStorage.getItem(EXPANDED_CARDS_KEY) ?? 'null');
-  const wt = () => app({ id: 'web:k', project: 'web', name: 'web', isWorktree: true, branch: 'feat' });
-  const sharedWeb = (over: Partial<App> = {}) => app({
-    id: 'web', name: 'web', status: 'running',
-    routes: [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/', 'http://10.0.0.5:5000/'] }],
-    tunnel: { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'pw', links: [link('https://x.trycloudflare.com', { openUrl: 'https://x.trycloudflare.com/?__hubauth=T', qrSvg: QR })] },
-    ...over,
-  });
-
-  // Invariant: a card starts collapsed: only the summary (controls, Open, Shared) shows, never the body.
-  it('starts collapsed, with the essentials and no body', () => {
-    renderCard(sharedWeb(), [wt()]);
-    expect(screen.getByRole('button', { name: 'web details' }).getAttribute('aria-expanded')).toBe('false');
-    expect(screen.queryByRole('list', { name: 'Routes' })).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Share' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '1 worktree' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Settings' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Shared' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe('http://127.0.0.1:5000/');
-  });
-
-  // Invariant: the toggle controls a region holding the body, and each change is persisted.
-  it('the toggle expands the body it controls and persists the choice', async () => {
-    const user = userEvent.setup();
-    renderCard(sharedWeb(), [wt()]);
-    const toggle = screen.getByRole('button', { name: 'web details' });
-    await user.click(toggle);
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    const body = document.getElementById(toggle.getAttribute('aria-controls')!)!;
-    expect(within(body).getByRole('list', { name: 'Routes' })).toBeTruthy();
-    expect(within(body).getByRole('region', { name: 'Share' })).toBeTruthy();
-    expect(within(body).getByRole('button', { name: '1 worktree' })).toBeTruthy();
-    expect(stored()).toStrictEqual(['web']);
-    await user.click(toggle);
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(stored()).toStrictEqual([]);
-  });
-
-  // Invariant: the stored expansion is restored on mount.
-  it('restores an expanded card from storage', () => {
-    renderCard(sharedWeb(), [], ['web']);
-    expect(screen.getByRole('button', { name: 'web details' }).getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByRole('list', { name: 'Routes' })).toBeTruthy();
-  });
-
-  // Invariant: corrupt stored data renders collapsed and is reported with a warning, never thrown.
-  it('corrupt storage renders collapsed and warns without throwing', () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    localStorage.setItem(EXPANDED_CARDS_KEY, '{bad');
-    renderCard(sharedWeb());
-    expect(screen.getByRole('button', { name: 'web details' }).getAttribute('aria-expanded')).toBe('false');
-    expect(warn).toHaveBeenCalledTimes(1);
-    warn.mockRestore();
-  });
-
-  // Invariant: a refusing localStorage never breaks the card; toggling still works in memory and warns.
-  it('a throwing storage renders collapsed, still toggles, and warns', async () => {
-    const user = userEvent.setup();
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const deny = () => { throw new Error('denied'); };
-    vi.stubGlobal('localStorage', { getItem: deny, setItem: deny });
-    renderCard(sharedWeb());
-    const toggle = screen.getByRole('button', { name: 'web details' });
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    await user.click(toggle);
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(warn).toHaveBeenCalled();
-    warn.mockRestore();
-  });
-
-  // Invariant: a card with nothing to reveal has no toggle.
-  it('a stopped card with no worktrees has no toggle', () => {
-    renderCard(app({ id: 'web', status: 'stopped' }));
-    expect(screen.queryByRole('button', { name: 'web details' })).toBeNull();
-  });
-
-  // Invariant: auto-share outcomes in flight or failed are visible on a collapsed card.
+describe('controls of the page', () => {
+  // Invariant: a project's page has Pin in every status; a worktree's and the always-on app's have none.
   it.each([
-    ['failed', /Auto-share failed/],
-    ['pending', /Sharing automatically…/],
-  ] as const)('autoShareStatus %s shows while collapsed', (status, text) => {
-    renderCard(app({ id: 'web', status: 'running', autoShareStatus: status, autoShareError: 'boom' }));
-    expect(screen.getByText(text)).toBeTruthy();
+    ...(['stopped', 'starting', 'running', 'ready', 'crashed'] as const).map((status) => [status, { status }, true] as const),
+    ['a worktree', { id: 'web:k', isWorktree: true, branch: 'k' }, false],
+    ['always on', { alwaysOn: true, status: 'running' }, false],
+  ] as [string, Partial<AppT>, boolean][])('Pin: %s', async (_, over, there) => {
+    await renderPage(app({ id: 'web', ...over }));
+    expect(!!screen.queryByRole('button', { name: 'Pin' })).toBe(there);
   });
 
-  // Invariant: a worktree subcard is expanded and stored under its own id.
-  it('a subcard is keyed by its own id', async () => {
-    const user = userEvent.setup();
-    const sub = { ...wt(), status: 'running' as const, routes: [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5001/'] }] };
-    renderCard(app({ id: 'web' }), [sub], ['web']);
-    await user.click(screen.getByRole('button', { name: '1 worktree' }));
-    await user.click(screen.getByRole('button', { name: 'web — feat details' }));
-    expect(stored()).toStrictEqual(['web', 'web:k']);
-  });
-
-  // Invariant: a write drops the ids of apps that are not in the listing.
-  it('prunes ids missing from the listing on write', async () => {
-    const user = userEvent.setup();
-    renderCard(sharedWeb(), [], ['gone', 'web']);
-    await user.click(screen.getByRole('button', { name: 'web details' }));
-    expect(stored()).toStrictEqual([]);
-  });
-
-  // Invariant: with several routes each gets its own named Open in the controls row, collapsed.
-  it('several routes: one Open per route, each named, while collapsed', () => {
-    renderCard(app({ id: 'web', status: 'running', routes: [
-      { name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] },
-      { name: 'Editor', path: '/editor.html', urls: ['http://127.0.0.1:5000/editor.html'] },
-    ] }));
+  // Invariant: with several links down there is one Start for them all; up, each has its own Open.
+  it('several links: one Start, then an Open each', async () => {
+    const routes = [{ name: 'Main', path: '/', urls: [] as string[] }, { name: 'Editor', path: '/editor.html', urls: [] as string[] }];
+    const { unmount } = await renderPage(app({ id: 'web', routes }));
+    expect(screen.getAllByRole('button', { name: /^Start/ })).toHaveLength(1);
+    expect(screen.getByText('Start makes all 2 links available.')).toBeTruthy();
+    for (const r of routes) expect(screen.getByText(r.path)).toBeTruthy();
+    unmount();
+    await renderPage(app({ id: 'web', status: 'running', routes: routes.map((r) => ({ ...r, urls: [`http://127.0.0.1:5000${r.path}`] })) }));
     const main = screen.getByRole('link', { name: 'Open Main' });
     expect(main.getAttribute('href')).toBe('http://127.0.0.1:5000/');
     expect(main.textContent).toBe('Open');
     expect(screen.getByRole('link', { name: 'Open Editor' }).getAttribute('href')).toBe('http://127.0.0.1:5000/editor.html');
   });
 
-  // Invariant: an expanded LAN share with auth off offers Edit, and Edit opens the login form (the only way to turn auth back on).
+  // Invariant: a LAN share with auth off offers Edit, and Edit opens the login form (the only way to turn auth back on).
   it('Edit on an auth-off LAN share opens the Edit share login form', async () => {
     const user = userEvent.setup();
-    renderCard(app({ id: 'web', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:5001', auth: false, links: [link('http://192.0.2.1:5001')] } }), [], ['web']);
+    await renderPage(app({ id: 'web', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:5001', auth: false, links: [link('http://192.0.2.1:5001')] } }));
     await user.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByRole('form', { name: 'Edit share login' })).toBeTruthy();
   });
 
-  // Invariant: a failed auto-share with no routes or worktrees shows its alert but gives no chevron.
-  it('a transient share view alone gives no details toggle', () => {
-    renderCard(app({ id: 'web', status: 'running', autoShareStatus: 'failed', autoShareError: 'boom', routes: [] }));
-    expect(screen.getByText(/Auto-share failed/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'web details' })).toBeNull();
+  // Invariant: an app that runs an older commit says so and offers a restart, which is asked for once.
+  it('an older commit: Restart to update', async () => {
+    const old = app({ id: 'web', status: 'running', outOfDate: true });
+    await renderPage(old);
+    const { calls } = stubFetch({ 'GET api/apps': listing([old]), 'POST api/apps/web/restart': { id: 'web' } });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Restart to update' }));
+    await waitFor(() => expect(calls.filter((c) => c.method === 'POST').map((c) => c.url)).toStrictEqual(['api/apps/web/restart']));
   });
 
-  // Invariant: routeRows() is gated on status, so a stopped or starting app has no route rows and no toggle, even with route definitions (the backend's shape for a non-running app).
-  it.each(['stopped', 'starting'] as const)('a %s app with route definitions has no details toggle', (status) => {
-    renderCard(app({ id: 'web', status, routes: [{ name: 'Main', path: '/', urls: [] }] }));
-    expect(screen.queryByRole('button', { name: 'web details' })).toBeNull();
+  // Invariant: a crash shows its reason, and the log opened at its end.
+  it('a crash: the reason, and the log at its end', async () => {
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(900);
+    await renderPage(app({ id: 'web', status: 'crashed', error: 'exited with code 1\nline 1\nline 2' }));
+    expect(screen.getByRole('alert').textContent).toBe('exited with code 1');
+    const log = screen.getByRole('region', { name: 'Log' });
+    expect(log.textContent).toBe('line 1\nline 2');
+    expect(log.scrollTop).toBe(900);
+    vi.restoreAllMocks();
   });
 
-  // Invariant: a localStorage whose access throws still renders collapsed, toggles in memory, and warns naming the key.
-  it('an inaccessible localStorage renders collapsed, toggles, and warns naming the key', async () => {
-    const user = userEvent.setup();
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const desc = Object.getOwnPropertyDescriptor(window, 'localStorage');
-    Object.defineProperty(window, 'localStorage', { configurable: true, get: () => { throw new Error('sandboxed'); } });
-    try {
-      renderCard(sharedWeb());
-      const toggle = screen.getByRole('button', { name: 'web details' });
-      expect(toggle.getAttribute('aria-expanded')).toBe('false');
-      await user.click(toggle);
-      expect(toggle.getAttribute('aria-expanded')).toBe('true');
-      expect(warn.mock.calls.some((c) => String(c[0]).includes(EXPANDED_CARDS_KEY))).toBe(true);
-    } finally {
-      if (desc) Object.defineProperty(window, 'localStorage', desc);
-      warn.mockRestore();
-    }
+  // Invariant: an app that isn't listed is named, with the way back.
+  it('an unknown app', async () => {
+    stubFetch({ 'GET api/apps': listing([app({ id: 'web' })]) });
+    history.replaceState(null, '', '/?app=gone');
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: 'No such app' })).toBeTruthy();
+    expect(screen.getByText('gone')).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Back to list' }));
+    expect(screen.getByRole('button', { name: says(/^web, /) })).toBeTruthy();
   });
 });
 
-describe('pin controls', () => {
-  const pinNames = () => screen.queryAllByRole('button', { name: /^(Pin|Move) / }).map((b) => b.getAttribute('aria-label'));
-
-  // Invariant: a project card has the pin button in every status.
-  it.each(['stopped', 'starting', 'running', 'ready', 'crashed'] as const)('a %s project card has a pin button', (status) => {
-    renderCard(app({ id: 'web', status }));
-    expect(pinNames()).toStrictEqual(['Pin web']);
+describe('versions', () => {
+  // Invariant: a project with worktrees lists its main checkout and them, told apart, the current one marked; each leads
+  // to its own page, and the list is still one step back.
+  it('each leads to its page', async () => {
+    const user = userEvent.setup();
+    const wts = [app({ id: 'web:b', name: 'web', isWorktree: true, branch: 'beta' }), app({ id: 'web:a', name: 'web', isWorktree: true, branch: null })];
+    stubFetch({ 'GET api/apps': listing([app({ id: 'web' }), ...wts, app({ id: 'api' })]) });
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: says(/^web, /) }));
+    const versions = () => within(screen.getByRole('heading', { name: 'Versions' }).parentElement!).getAllByRole('button');
+    expect(versions().map((b) => b.textContent)).toStrictEqual(['Main checkout, Not running', 'beta, Not running', 'a, Not running']);
+    const current = () => versions().findIndex((b) => b.getAttribute('aria-current') === 'page');
+    expect(current()).toBe(0);
+    await user.click(versions()[1]);
+    expect(await screen.findByRole('article', { name: 'web — beta' })).toBeTruthy();
+    expect(current()).toBe(1);
+    act(() => history.back());
+    expect(await screen.findByRole('button', { name: says(/^api, /) })).toBeTruthy();
   });
 
-  // Invariant: worktree subcards and the always-on card have no pin controls.
-  it('a worktree subcard and the always-on card have none', () => {
-    renderCard(app({ id: 'host', alwaysOn: true, status: 'running' }));
-    expect(pinNames()).toStrictEqual([]);
-    stubFetch({ 'GET api/apps': listing([]) });
-    render(<HubProvider><AppCard app={app({ id: 'web:k', isWorktree: true, branch: 'k' })} subcard /></HubProvider>);
-    expect(pinNames()).toStrictEqual([]);
+  it('none for a project without worktrees', async () => {
+    await renderPage(app({ id: 'web' }), [app({ id: 'api' })]);
+    expect(screen.queryByRole('heading', { name: 'Versions' })).toBeNull();
+  });
+});
+
+describe('going back', () => {
+  const links = Array.from({ length: 6 }, (_, i) => ({ name: `Tool ${i}`, path: `/${i}`, urls: [`http://127.0.0.1:5000/${i}`] }));
+  // Invariant: the search, the folding, a group's open links, the scroll and the focus are as they were, whichever way
+  // one goes back.
+  it.each([
+    ['Back to list', (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole('button', { name: 'Back to list' }))],
+    ['Escape', (user: ReturnType<typeof userEvent.setup>) => user.keyboard('{Escape}')],
+    ['the browser\'s Back', async () => { act(() => history.back()); }],
+  ])('%s restores the list', async (_, back) => {
+    const user = userEvent.setup();
+    stubFetch({ 'GET api/apps': listing([app({ id: 'tools', status: 'running', routes: links }), app({ id: 'toolbox' }), app({ id: 'other' })]) });
+    let y = 0;
+    vi.spyOn(window, 'scrollY', 'get').mockImplementation(() => y);
+    vi.spyOn(window, 'scrollTo').mockImplementation(((_x: number, to: number) => { y = to; }) as typeof window.scrollTo);
+    render(<App />);
+    await user.click(await screen.findByRole('button', { name: /^Other apps/ }));
+    await user.type(screen.getByRole('searchbox'), 'tool');
+    expect(screen.getAllByRole('link')).toHaveLength(6);
+    await user.clear(screen.getByRole('searchbox'));
+    await user.click(screen.getByRole('button', { name: 'Show 3 more links of tools' }));
+    await user.type(screen.getByRole('searchbox'), 'tool');
+    y = 340;
+    await user.click(screen.getByRole('button', { name: says(/^toolbox, /) }));
+    await screen.findByRole('article', { name: 'toolbox' });
+    expect(y).toBe(0);
+    expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+    await back(user);
+    const row = await screen.findByRole('button', { name: says(/^toolbox, /) });
+    expect((screen.getByRole('searchbox') as HTMLInputElement).value).toBe('tool');
+    expect(y).toBe(340);
+    expect(document.activeElement).toBe(row);
+    await user.clear(screen.getByRole('searchbox'));
+    expect(screen.getByRole('button', { name: /^Other apps/ }).getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByRole('button', { name: 'Show fewer links of tools' })).toBeTruthy();
+    vi.restoreAllMocks();
   });
 
-  // Invariant: the grip appears only on a pinned card.
-  it('the grip appears only when pinned', async () => {
-    const web = app({ id: 'web' });
-    stubFetch({ 'GET api/apps': listing([web, app({ id: 'api' })], { pins: ['web'] }) });
-    render(<HubProvider><AppCard app={web} /><AppCard app={app({ id: 'api' })} /></HubProvider>);
-    await waitFor(() => expect(pinNames()).toStrictEqual(['Move web', 'Pin web', 'Pin api']));
+  // Invariant: Escape that closes a dialog, or is pressed in a field, does not leave the page.
+  it('Escape in a dialog or a field stays', async () => {
+    const user = userEvent.setup();
+    await renderPage(app({ id: 'web', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:5001', auth: true, username: 'hub', password: 'pw', links: [link('http://192.0.2.1:5001')] } }));
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await screen.findByRole('dialog');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('article', { name: 'web' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.type(screen.getByLabelText('user'), 'x{Escape}');
+    expect(screen.getByRole('article', { name: 'web' })).toBeTruthy();
   });
 });

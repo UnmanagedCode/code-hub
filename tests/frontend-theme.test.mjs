@@ -72,12 +72,10 @@ const COLOR_PROP = String.raw`(?<![\w-])(?:color|background(?:-color|-image)?|bo
 const LITERAL = new RegExp(`#[0-9a-fA-F]{3,8}\\b|\\brgba?\\(|\\bhsla?\\(|\\boklch\\(|\\b(?:${COLOR_UTIL})-(?:(?:${PALETTE})\\b|${ARBITRARY})|${IN_BRACKET}|${COLOR_PROP}`, 'i');
 const own = sourceFiles().filter(([n]) => n.startsWith('src/') && !n.startsWith('src/components/ui/') && n !== 'src/cc-theme-fallback.css');
 
-// Invariant: the plugin's own code uses colours only through the theme tokens; the card accent palette
-// (lib/accent.ts, decoration) is the one named exception.
+// Invariant: the plugin's own code uses colours only through the theme tokens.
 test('own code has no literal colours', () => {
   assert.ok(own.length > 10);
   for (const [n, src] of own) {
-    if (n === 'src/lib/accent.ts') continue;
     assert.equal(LITERAL.test(src), false, `${n}: ${src.match(LITERAL)?.[0]}`);
   }
 });
@@ -130,14 +128,6 @@ test('every var(--x) in own CSS and code resolves to a declared token, or a host
     assert.deepEqual(badVars(src, tokens), [], `${n}: undeclared token, or host property without a fallback`);
   }
   assert.ok(seen > 20, 'scanned the var() references');
-});
-
-// Invariant: the accent exemption covers only the left-border palette classes, nothing else literal.
-test('lib/accent.ts names only left-border palette classes', () => {
-  const src = own.find(([n]) => n === 'src/lib/accent.ts')[1];
-  const literals = [...src.matchAll(new RegExp(LITERAL.source, 'g'))].map((m) => m[0]);
-  assert.ok(literals.length > 0);
-  for (const l of literals) assert.match(l, new RegExp(`^border-l-(?:${PALETTE})$`), l);
 });
 
 // Invariant: only public/theme-init.js (standalone) touches the dark class or data-cc-theme; cc's choice applies.

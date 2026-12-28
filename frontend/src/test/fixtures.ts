@@ -111,7 +111,7 @@ export interface FakeGrid {
 }
 
 /**
- * Lays the card grid out, which happy-dom does not: equal columns with `gap` between the cards, below and to the right
+ * Lays the grid of the pinned rows out, which happy-dom does not: equal columns with `gap` between the cards, below and to the right
  * of the viewport's corner, each grip near the bottom right of its card. It honours the transform that floats a card
  * and the least height that a drag gives the grid, and scrolls the page no further than its end, as a browser does:
  * `scrollTo` and `scrolled` set and read the position. Undo with `vi.restoreAllMocks()`.
@@ -119,7 +119,7 @@ export interface FakeGrid {
 export function fakeGrid({ columns, cardHeight = () => 100, gap = 10, viewport = 768, below = 2000 }: FakeGrid) {
   let scroll = 0;
   const isCard = (el: Element): el is HTMLElement =>
-    el instanceof HTMLElement && el.dataset.card !== undefined && !el.parentElement?.closest('[data-card]');
+    el instanceof HTMLElement && el.dataset.pin !== undefined && !el.parentElement?.closest('[data-pin]');
   const isGrid = (el: Element) => [...el.children].some(isCard);
   // The value an unnamed animation holds; the named ones are glides.
   const held = (el: Element, property: string): string | undefined => {
@@ -129,7 +129,7 @@ export function fakeGrid({ columns, cardHeight = () => 100, gap = 10, viewport =
   const layout = (grid: Element) => {
     const first = [...grid.children].some((el) => !isCard(el)) ? ALERT_HEIGHT + gap : 0;
     const cards = [...grid.children].filter(isCard);
-    const heights = cards.map((c) => cardHeight(c.dataset.card!));
+    const heights = cards.map((c) => cardHeight(c.dataset.pin!));
     const tops = [first];
     for (let row = 0; row * columns < cards.length; row++) tops.push(tops[row] + Math.max(...heights.slice(row * columns, (row + 1) * columns)) + gap);
     return { cards, heights, tops, height: Math.max(tops.at(-1)! - gap, parseFloat(held(grid, 'minHeight') ?? '0')) };
@@ -143,7 +143,7 @@ export function fakeGrid({ columns, cardHeight = () => 100, gap = 10, viewport =
     return { left: GRID_AT.left + (cell % columns) * (COLUMN + gap), top: GRID_AT.top + tops[Math.floor(cell / columns)], width: COLUMN, height: heights[cell] };
   };
   const position = () => {
-    const grid = [...document.querySelectorAll('[data-card]')].find(isCard)?.parentElement;
+    const grid = [...document.querySelectorAll('[data-pin]')].find(isCard)?.parentElement;
     if (grid) scroll = Math.max(0, Math.min(scroll, GRID_AT.top + layout(grid).height + below - viewport));
     return scroll;
   };
@@ -153,7 +153,7 @@ export function fakeGrid({ columns, cardHeight = () => 100, gap = 10, viewport =
   stub('offsetTop', 'top');
   stub('offsetHeight', 'height');
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-    const card = this.closest('[data-pin-grip]') === this ? this.closest('[data-card]') : null;
+    const card = this.closest('[data-pin-grip]') === this ? this.closest('[data-pin]') : null;
     const el = card ?? this;
     const box = boxOf(el);
     const [x = 0, y = 0] = (isCard(el) && held(el, 'transform')?.match(/-?[\d.]+(?:e-?\d+)?/g)?.map(Number)) || [];
@@ -180,3 +180,10 @@ export function fakeGrid({ columns, cardHeight = () => 100, gap = 10, viewport =
   });
   return { scrollTo: (y: number) => { scroll = y; position(); }, scrolled: position };
 }
+
+/** The ids of the apps in the list, in the order on screen. */
+export const rows = () => [...document.querySelectorAll<HTMLElement>('[data-row]')].map((el) => el.dataset.row);
+
+/** For `name` of a role query: the control's own text, where the library's name has spaces a browser may not add. */
+export const says = (text: string | RegExp) => (_: string, el: Element) =>
+  (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));

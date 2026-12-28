@@ -24,10 +24,10 @@ interface Follower {
   wake: (() => void) | null;
 }
 
-// Loads `api/apps` on events: on mount, on refresh() (each action, the toolbar's Refresh), and when the tab becomes
+// Loads `api/apps` on events: on mount, on refresh() (each action, the list's Refresh), and when the tab becomes
 // visible again. An app the listing shows mid-way (see `appsToFollow`) is followed until it settles: wait on the
 // server, reload, and while that brought it no further, pause and repeat. With nothing to follow there is no timer
-// and no request. `watched`: the app a page is about, followed in more states than a card's.
+// and no request. `watched`: the app a page is about, followed in more states than the others.
 export function useApps(watched: string | null = null): AppsFeed {
   const [data, setData] = useState<AppsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);

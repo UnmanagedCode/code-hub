@@ -149,13 +149,26 @@ export function rowStatus(app: App, { error, busy, now }: { error?: ActionError;
   if (state === 'slow') return say(firstLine(app.error ?? 'no ready signal'), 'Slow');
   if (state === 'stopped') {
     if (app.tunnel) return say('Not running, shared');
-    const links = app.routes.length > 1 ? ` · ${app.routes.length} links` : '';
-    return say((app.lastCommitAt ? `Edited ${relativeTime(app.lastCommitAt, now)}` : 'Not running') + links);
+    return say(app.lastCommitAt ? `Edited ${relativeTime(app.lastCommitAt, now)}` : 'Not running');
   }
   if (app.sourceMissing) return say('Running, source removed');
   if (app.autoShareStatus === 'pending') return say('Running, making the link');
   if (app.autoShareStatus === 'failed' && !app.tunnel) return say(firstLine(app.autoShareError ?? 'sharing failed'), 'No link');
   return say(`Running${app.outOfDate ? ' an older commit' : ''}${app.tunnel ? ', shared' : ''}`);
+}
+
+/**
+ * What a row's line says beside the status: a worktree's app, the links a search matched, and how many links a stopped
+ * app has. A failure's reason comes before the app's name. `unfolded`: the links have rows of their own.
+ */
+export function rowNotes(app: App, about: Parameters<typeof rowStatus>[1], find: string, unfolded: boolean): { before: string; after: string } {
+  const { state } = rowStatus(app, about);
+  const several = app.routes.length > 1 && !unfolded;
+  const hits = several ? linkHits(app, find).map((r) => r.name).join(', ') : '';
+  const project = app.isWorktree ? app.name : '';
+  const count = several && !hits && state === 'stopped' && !app.tunnel ? `${app.routes.length} links` : '';
+  const line = (...parts: string[]) => parts.filter(Boolean).join(' · ');
+  return state === 'failed' ? { before: hits, after: project } : { before: line(hits, project), after: count };
 }
 
 /** Whether a row has a main button: not for an app that is down and can't be started. */

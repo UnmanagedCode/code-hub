@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ActionError, BusyAction } from '@/hub';
 import { app, link } from '@/test/fixtures';
-import { keepPlan, linkHits, linksShown, planList, rowStatus, rowTitle, sectionCounts, sectionTitle, type Plan } from './appList';
+import { keepPlan, linkHits, linksShown, planList, rowNotes, rowStatus, rowTitle, sectionCounts, sectionTitle, type Plan } from './appList';
 import type { App, Route } from './types';
 
 const HOUR = 3_600_000;
@@ -14,6 +14,7 @@ const refused = (text = 'port 3000 is busy', action: BusyAction = 'start'): Acti
 const show = (plan: Plan) => plan.map((s) => `${s.id}: ${s.ids.join(' ')}`);
 const plan = (apps: App[], pins: string[] = [], find = '', errors: Record<string, ActionError> = {}) => show(planList(apps, pins, find, errors));
 const named = (...names: string[]): Route[] => names.map((name) => ({ name, path: `/${name}`, urls: [`http://127.0.0.1:5000/${name}`] }));
+const several = named('Main', 'Editor', 'Admin');
 
 describe('planList', () => {
   // Invariant: pinned apps come first in pin order, whatever their state, and appear nowhere else.
@@ -129,13 +130,11 @@ it('rowTitle', () => {
 });
 
 describe('rowStatus', () => {
-  const several = named('Main', 'Editor', 'Admin');
   type Case = [string, Partial<App>, string, string, { error?: ActionError; busy?: BusyAction }?];
   // Invariant: what each state reads as, and the dot it has.
   it.each<Case>([
     ['stopped', { lastCommitAt: ago(9) }, 'stopped', 'Edited 9h ago'],
     ['stopped, no commit', {}, 'stopped', 'Not running'],
-    ['stopped, several links', { lastCommitAt: ago(9), routes: several }, 'stopped', 'Edited 9h ago · 3 links'],
     ['stopped, share kept', { lastCommitAt: ago(9), tunnel }, 'stopped', 'Not running, shared'],
     ['start asked', {}, 'starting', 'Starting', { busy: 'start' }],
     ['restart asked', { status: 'running' }, 'starting', 'Starting', { busy: 'restart' }],
@@ -160,6 +159,22 @@ describe('rowStatus', () => {
     const s = rowStatus(app(over), { error, busy, now: NOW });
     expect([s.state, [s.mark && `[${s.mark}]`, s.text].filter(Boolean).join(': ')]).toStrictEqual([state, text]);
   });
+});
+
+// Invariant: a worktree's line names its app, before the status, or after a failure's reason; a stopped app says how many
+// links it has, unless it has one, is shared or a search matched some, which then come first; unfolded links are not told.
+it.each<[string, Partial<App>, string, boolean, string, string]>([
+  ['one link', {}, '', false, '', ''],
+  ['several links', { routes: several }, '', false, '', '3 links'],
+  ['several links, shared', { routes: several, tunnel }, '', false, '', ''],
+  ['several links, starting', { routes: several, status: 'starting' }, '', false, '', ''],
+  ['a worktree', { id: 'web:k', name: 'Web', isWorktree: true, routes: several }, '', false, 'Web', '3 links'],
+  ['a failed worktree', { id: 'web:k', name: 'Web', isWorktree: true, status: 'crashed', error: 'exited' }, '', false, '', 'Web'],
+  ['a matched link', { routes: several }, several[1].name, false, several[1].name, ''],
+  ['a matched link of a worktree', { id: 'web:k', name: 'Web', isWorktree: true, routes: several }, several[1].name, false, `${several[1].name} · Web`, ''],
+  ['a matched link with a row of its own', { routes: several, status: 'running' }, several[1].name, true, '', ''],
+])('rowNotes: %s', (_, over, find, unfolded, before, after) => {
+  expect(rowNotes(app(over), { now: NOW }, find, unfolded)).toStrictEqual({ before, after });
 });
 
 describe('links', () => {

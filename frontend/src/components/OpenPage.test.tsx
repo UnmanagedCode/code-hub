@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
-import { app, json, link, listing, passHold, stopClock, stubFetch } from '@/test/fixtures';
+import { app, json, link, listing, passHold, stopClock, says, stubFetch } from '@/test/fixtures';
 import type { App as AppT } from '@/lib/types';
 
 const routes = [
@@ -368,7 +368,7 @@ describe('the rest', () => {
     await title('No such app');
     expect(screen.getByText('gone')).toBeTruthy();
     await user.click(button('All apps'));
-    expect(await screen.findByRole('article', { name: 'web' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: says(/^web, /) })).toBeTruthy();
     expect(location.search).toBe('');
     expect(starts()).toBe(0);
   });
@@ -381,7 +381,7 @@ describe('the rest', () => {
     await title('api is not running');
     history.replaceState(null, '', '/');
     await act(async () => { window.dispatchEvent(new PopStateEvent('popstate')); });
-    expect(await screen.findByRole('article', { name: 'api' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: says(/^api, /) })).toBeTruthy();
     expect(calls.filter((c) => c.method !== 'GET')).toStrictEqual([]);
   });
   // Invariant: what happened under one link says nothing about the next, not even one to the same app.

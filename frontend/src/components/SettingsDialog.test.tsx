@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import type { App as AppT, AppSettings } from '@/lib/types';
 import { portError, portNote, portPlaceholder } from '@/lib/settingsForm';
-import { app, json, listing, stubFetch, type Call } from '@/test/fixtures';
+import { app, json, link, listing, stubFetch, type Call } from '@/test/fixtures';
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -12,28 +12,31 @@ const settings = (over: Partial<AppSettings> = {}): AppSettings => ({ username: 
 const puts = (calls: Call[]) => calls.filter((c) => c.method === 'PUT');
 const gets = (calls: Call[]) => calls.filter((c) => c.method === 'GET' && c.url === 'api/apps').length;
 
-async function openSettings(apps: AppT[], cardName = 'web', extra: Record<string, unknown> = {}) {
+async function openSettings(apps: AppT[], name = 'web', extra: Record<string, unknown> = {}) {
   const user = userEvent.setup();
   const stub = stubFetch({ 'GET api/apps': listing(apps, { tailscaleAvailable: true }), 'PUT api/apps/web/settings': { id: 'web' }, ...extra });
+  history.replaceState(null, '', `/?app=${name}`);
   render(<App />);
-  const card = await screen.findByRole('article', { name: cardName });
-  await user.click(within(card).getByRole('button', { name: 'Settings' }));
-  const dialog = await screen.findByRole('dialog', { name: `Settings — ${cardName}` });
-  return { user, card, dialog, ...stub };
+  const page = await screen.findByRole('article', { name });
+  await user.click(within(page).getByRole('button', { name: 'Settings' }));
+  const dialog = await screen.findByRole('dialog', { name: `Settings — ${name}` });
+  return { user, page, dialog, ...stub };
 }
 
 describe('Settings dialog', () => {
-  // Invariant: Settings is reachable from a card in any state, stopped and running alike.
-  it('a stopped and a running card both open their Settings dialog', async () => {
+  // Invariant: Settings is reachable from an app's page in any state, stopped and running alike.
+  it('a stopped and a running app both open their Settings dialog', async () => {
     const user = userEvent.setup();
-    stubFetch({ 'GET api/apps': listing([app({ id: 'idle' }), app({ id: 'web', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:1', auth: false, links: [] } })]) });
-    render(<App />);
+    stubFetch({ 'GET api/apps': listing([app({ id: 'idle' }), app({ id: 'web', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:1', auth: false, links: [link('http://192.0.2.1:1')] } })]) });
     for (const name of ['idle', 'web']) {
-      const card = await screen.findByRole('article', { name });
-      await user.click(within(card).getByRole('button', { name: 'Settings' }));
+      history.replaceState(null, '', `/?app=${name}`);
+      const { unmount } = render(<App />);
+      const page = await screen.findByRole('article', { name });
+      await user.click(within(page).getByRole('button', { name: 'Settings' }));
       const dialog = await screen.findByRole('dialog', { name: `Settings — ${name}` });
       await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      unmount();
     }
   });
 
@@ -41,11 +44,10 @@ describe('Settings dialog', () => {
   it('a worktree\'s dialog has the login fields but no auto-start or auto-share', async () => {
     const user = userEvent.setup();
     stubFetch({ 'GET api/apps': listing([app({ id: 'web' }), app({ id: 'web:k', project: 'web', name: 'web', isWorktree: true, branch: 'feat' })]) });
+    history.replaceState(null, '', '/?app=web:k');
     render(<App />);
-    await user.click(await screen.findByRole('button', { name: 'web details' }));
-    await user.click(screen.getByRole('button', { name: '1 worktree' }));
-    const card = screen.getByRole('article', { name: 'web — feat' });
-    await user.click(within(card).getByRole('button', { name: 'Settings' }));
+    const page = await screen.findByRole('article', { name: 'web — feat' });
+    await user.click(within(page).getByRole('button', { name: 'Settings' }));
     const dialog = await screen.findByRole('dialog', { name: 'Settings — web — feat' });
     expect(within(dialog).getByLabelText('user')).toBeTruthy();
     expect(within(dialog).getByLabelText('pass')).toBeTruthy();
@@ -56,7 +58,7 @@ describe('Settings dialog', () => {
 
   // Invariant: the always-on dialog renders what automationFor decides: the login, auto-start present but disabled
   // and unchecked — even with a hand-written autoStart:true stored — with its reason attached, and auto-share enabled.
-  it('the always-on card\'s Settings has the login, a disabled unchecked auto-start with its reason, and auto-share', async () => {
+  it('the always-on app\'s Settings has the login, a disabled unchecked auto-start with its reason, and auto-share', async () => {
     const { dialog } = await openSettings(
       [app({ id: 'code-conductor', status: 'running', alwaysOn: true, settings: settings({ autoStart: true }) })],
       'code-conductor',
@@ -89,8 +91,8 @@ describe('Settings dialog', () => {
     expect(gets(calls)).toBe(before + 1);
   });
 
-  // Invariant: a main card offers the port field, with the manifest fallback as its placeholder, wired to the body.
-  it('a main card offers the port field with the manifest fallback, and Save PUTs the typed port', async () => {
+  // Invariant: a main checkout offers the port field, with the manifest fallback as its placeholder, wired to the body.
+  it('a main checkout offers the port field with the manifest fallback, and Save PUTs the typed port', async () => {
     const web = app({ id: 'web', manifestPort: 3000 });
     const { user, dialog, calls } = await openSettings([web]);
     const field = within(dialog).getByLabelText('Fixed port');
@@ -137,10 +139,9 @@ describe('Settings dialog', () => {
       'GET api/apps': listing([app({ id: 'web' }), app({ id: 'web:k', project: 'web', name: 'web', isWorktree: true, branch: 'feat', settings: settings({ port: 80 }) })]),
       'PUT api/apps/web%3Ak/settings': { id: 'web:k' },
     });
+    history.replaceState(null, '', '/?app=web:k');
     render(<App />);
-    await user.click(await screen.findByRole('button', { name: 'web details' }));
-    await user.click(screen.getByRole('button', { name: '1 worktree' }));
-    await user.click(within(screen.getByRole('article', { name: 'web — feat' })).getByRole('button', { name: 'Settings' }));
+    await user.click(within(await screen.findByRole('article', { name: 'web — feat' })).getByRole('button', { name: 'Settings' }));
     const dialog = await screen.findByRole('dialog', { name: 'Settings — web — feat' });
     await user.type(within(dialog).getByLabelText('user'), 'alice');
     const save = within(dialog).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
