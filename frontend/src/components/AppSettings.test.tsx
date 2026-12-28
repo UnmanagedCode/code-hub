@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
@@ -322,5 +322,44 @@ describe('the settings, closed', () => {
     await user.click(within(back).getByRole('button', { name: 'Cancel' }));
     await user.click(screen.getByRole('button', { name: 'Edit settings' }));
     expect((screen.getByLabelText('user') as HTMLInputElement).value).toBe('');
+  });
+});
+
+describe('settings that change elsewhere while the form is open', () => {
+  const off = settings({ username: 'alice', port: 4100, autoStart: true });
+  const on = settings({ username: 'alice', port: 4100, autoStart: true, autoShare: { mode: 'tunnel', auth: true } });
+  const tabReturn = () => act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  // Invariant: Save sends what was changed in this form, and never the old value of a field that has changed elsewhere since:
+  // an auto-share by a public link that another device has switched off stays off.
+  it.each([
+    ['no edit', null, []],
+    ['one edit', 'bob', [{ username: 'bob' }]],
+  ])('%s', async (_, typed, sent) => {
+    const { user, form, routes, calls } = await openSettings([app({ id: 'web', settings: on })]);
+    routes['GET api/apps'] = listing([app({ id: 'web', settings: off })]);
+    await tabReturn();
+    await waitFor(() => expect(calls.filter((c) => c.url === 'api/apps').length).toBe(2));
+    if (typed) {
+      const field = within(form).getByLabelText('user');
+      await user.clear(field);
+      await user.type(field, typed);
+    }
+    await user.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(closed);
+    expect(puts(calls).map((c) => c.body)).toStrictEqual(sent);
+  });
+
+  // Invariant: a second press on Save while the first is on its way sends nothing.
+  it('Save twice', async () => {
+    let answer = () => {};
+    const { user, form, calls } = await openSettings([app({ id: 'web' })], 'web', { 'PUT api/apps/web/settings': () => new Promise<Response>((r) => { answer = () => r(json({ id: 'web' })); }) });
+    await user.type(within(form).getByLabelText('user'), 'alice');
+    const save = within(form).getByRole('button', { name: 'Save' });
+    await user.click(save);
+    await user.click(save);
+    expect(puts(calls)).toHaveLength(1);
+    await act(async () => answer());
+    await waitFor(closed);
+    expect(puts(calls)).toHaveLength(1);
   });
 });

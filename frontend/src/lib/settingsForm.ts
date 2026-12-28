@@ -140,7 +140,7 @@ const sameAutoShare = (a: AutoShare, b: AutoShare | null) =>
   !!b && a.mode === b.mode && a.auth === b.auth && (a.tls ?? null) === (b.tls ?? null) && (a.funnelPort ?? null) === (b.funnelPort ?? null);
 
 /**
- * The PUT body for what the draft changed, or null when nothing did. Both login fields are sent trimmed, as the server
+ * The PUT body for what the draft changed from the settings in `app`, which are those it was filled with, or null when nothing did. Both login fields are sent trimmed, as the server
  * stores them. A blanked username clears it; a typed password replaces the stored one, else "forget" clears it. Each toggle is sent only where `automationFor` offers it enabled; the port only where `mainCheckoutSettingsAllowed`, and an invalid port is left out.
  */
 export function settingsPatch(draft: SettingsDraft, app: Pick<App, 'settings' | 'isWorktree' | 'alwaysOn'>): SettingsPatch | null {

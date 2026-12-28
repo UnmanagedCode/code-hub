@@ -11,7 +11,7 @@ import { dropMove, visiblePins, withMove, type PinPlace } from '@/lib/pins';
 import { reachesBridge, useBridgeChecked } from '@/lib/bridgeCheck';
 import { onTap, type Question } from '@/lib/shareQuestion';
 import { useApps, type AppsFeed } from '@/lib/useApps';
-import type { AppLog, CredDraft, LogState, ShareKind, ShareState, Tunnel } from '@/lib/types';
+import type { App, AppLog, CredDraft, LogState, ShareKind, ShareState, Tunnel } from '@/lib/types';
 
 /** The control an app's in-flight action belongs to (its button shows the spinner; the pin controls only dim). */
 export type BusyAction = 'start' | 'stop' | 'restart' | 'share' | 'unshare' | 'save' | 'pin';
@@ -25,8 +25,9 @@ export interface ActionError {
 /** A pinned app being moved: by pointer, by keyboard, or dropped and not yet in a listing. */
 export type OpenPinMove = PinPlace & { phase: 'drag' | 'keys' | 'saving' };
 
-/** An app's settings being edited: what is typed, whether it is being saved, and why the last save was refused. */
+/** An app's settings being edited: what is typed, the stored ones that it started from, whether it is being saved, and why the last save was refused. */
 export interface SettingsEdit {
+  from: App['settings'];
   draft: SettingsDraft;
   saving: boolean;
   error: string | null;
@@ -339,7 +340,7 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
     },
     editSettings: (id: string) => {
       const app = dataRef.current?.apps.find((a) => a.id === id);
-      if (app) setSettingsEdit((m) => ({ ...m, [id]: { draft: settingsDraftFor(app), saving: false, error: null } }));
+      if (app) setSettingsEdit((m) => ({ ...m, [id]: { draft: settingsDraftFor(app), from: app.settings, saving: false, error: null } }));
     },
     updateSettings: (id: string, patch: Partial<SettingsDraft>) =>
       setSettingsEdit((m) => (m[id] ? { ...m, [id]: { ...m[id], draft: { ...m[id].draft, ...patch } } } : m)),
@@ -349,7 +350,8 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
       const edit = settingsEditRef.current[id];
       if (!app || !edit || edit.saving) return;
       const now = (over: Partial<SettingsEdit>) => setSettingsEdit((m) => (m[id] ? { ...m, [id]: { ...m[id], ...over } } : m));
-      const body = settingsPatch(edit.draft, app);
+      // Against what the form was filled with: a field that another device has changed since, and that nobody touched here, is not sent back. Whether there is a password to forget is as it is now.
+      const body = settingsPatch(edit.draft, { ...app, settings: { ...edit.from, hasPassword: app.settings.hasPassword } });
       if (body) {
         now({ saving: true, error: null });
         try {
