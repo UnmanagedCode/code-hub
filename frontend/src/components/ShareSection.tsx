@@ -9,7 +9,7 @@ import { WayButton } from '@/components/WayButton';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { useHub } from '@/hub';
-import { appLabel, canStart, controlsFor, isUp } from '@/lib/appView';
+import { appLabel, canStart, isUp } from '@/lib/appView';
 import { funnelPortChoices } from '@/lib/funnelPorts';
 import { shareFacts, WAY_NAME, wayText } from '@/lib/shareQuestion';
 import { credRowValues, pickLink, qrImageSrc, shareChooserModes, sharePanelView, type PanelLink, type SharePanelView } from '@/lib/shareState';

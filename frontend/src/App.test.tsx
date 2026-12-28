@@ -574,6 +574,17 @@ describe('share lifecycle', () => {
     const share = within(page).getByRole('region', { name: 'Share' });
     expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe(`${TUNNEL.url}/edit`);
   });
+
+  // Invariant: it outlives a visit to the list too.
+  it('the chosen route survives a visit to the list', async () => {
+    const user = userEvent.setup();
+    stubFetch({ 'GET api/apps': listing([running({ tunnel: { ...TUNNEL, links: [link(TUNNEL.url), link(`${TUNNEL.url}/edit`, { name: 'Editor', path: '/edit' })] } })]) });
+    render(<App />);
+    await user.click(await screen.findByRole('radio', { name: /^Editor/ }));
+    await user.click(screen.getByRole('button', { name: 'Back to list' }));
+    await user.click(await screen.findByRole('button', { name: says(/^web, /) }));
+    expect((screen.getByRole('radio', { name: /^Editor/ }) as HTMLInputElement).checked).toBe(true);
+  });
 });
 
 describe('edit form details', () => {
@@ -654,6 +665,27 @@ describe('edit form details', () => {
     const back = await screen.findByRole('article', { name: 'web' });
     expect(within(back).queryByRole('form', { name: 'Edit share login' })).toBeNull();
     expect(within(back).getByRole('button', { name: 'Edit' })).toBeTruthy();
+  });
+
+  // Invariant: so are the settings draft, the log and the chosen route.
+  it('nor do its settings draft, log and chosen route', async () => {
+    const user = userEvent.setup();
+    const there = running({ tunnel: { ...TUNNEL, links: [link(TUNNEL.url), link(`${TUNNEL.url}/edit`, { name: 'Editor', path: '/edit' })] } });
+    const { routes } = stubFetch({ 'GET api/apps': listing([there]), 'GET api/apps/web/log': { text: 'line 1', cut: false } });
+    render(<App />);
+    await user.click(await screen.findByRole('radio', { name: /^Editor/ }));
+    await user.click(screen.getByRole('button', { name: 'Show log' }));
+    await screen.findByText('line 1');
+    await user.click(screen.getByRole('button', { name: 'Edit settings' }));
+    routes['GET api/apps'] = listing([]);
+    await tabReturn();
+    await screen.findByRole('heading', { name: 'No such app' });
+    routes['GET api/apps'] = listing([there]);
+    await tabReturn();
+    expect(((await screen.findByRole('radio', { name: /^Editor/ })) as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByRole('button', { name: 'Show log' })).toBeTruthy();
+    expect(screen.queryByText('line 1')).toBeNull();
+    expect(screen.queryByRole('form', { name: 'App settings' })).toBeNull();
   });
 });
 

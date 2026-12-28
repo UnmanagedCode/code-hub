@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FEEDBACK_MS } from './CopyButton';
@@ -306,6 +306,20 @@ describe('share links of an unconfirmed app', () => {
     expect(within(share).getAllByRole('radio')).toHaveLength(2);
     expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('https://h.example/app/?__hubauth=T');
     expect(within(share).getByRole('button', { name: 'Copy link' })).toBeTruthy();
+// Invariant: the page of a live share says who can open it and whether its address lasts, for each way to share.
+it.each<[string, Partial<Tunnel>, Partial<AppT>, RegExp, RegExp]>([
+  ['Tailscale', { kind: 'tailscale' }, {}, /^Anyone with the link$/, /^Same address each time/],
+  ['Cloudflare', { kind: 'tunnel' }, {}, /^Anyone with the link$/, /^New address each time/],
+  ['the network', { kind: 'lan', proxyPort: 40000 }, {}, /^Devices on this network$/, /^New address each time/],
+  ['the network, on the app\'s own port', { kind: 'lan', proxyPort: 4100 }, { manifestPort: 4100 }, /^Devices on this network$/, /^Same address each time/],
+  ['the network, without a login', { kind: 'lan', proxyPort: 40000, auth: false }, {}, /without a login$/, /^New address each time/],
+])('a live share by %s: who can open it, and how long its address lasts', async (_, tunnel, over, who, address) => {
+  await renderPage(app({ id: 'web', status: 'running', tunnel: shared('https://s.example', tunnel), ...over }));
+  const share = within(screen.getByRole('region', { name: 'Share' }));
+  expect(share.getByText(who)).toBeTruthy();
+  expect(share.getByText(address)).toBeTruthy();
+});
+
   });
 });
 

@@ -34,22 +34,15 @@ export interface Control {
 export interface Controls {
   stop: Control | null;
   restart: Control | null;
-  /** Only while the app isn't shared. */
-  share: Control | null;
 }
 
 // The controls beside the main button (`mainAction`); null: not shown.
-// Stop and Restart are absent on an always-on app (the host conductor). Share
-// waits while the app is starting — it isn't listening yet, so a share would
-// hand out a dead link — and while its auto-share is running: the backend runs
-// one share operation per app at a time, and the auto-share is about to be it.
+// Both are absent on an always-on app (the host conductor).
 export function controlsFor(app: App, busy: boolean): Controls {
-  const starting = app.status === 'starting';
-  if (!starting && !isUp(app.status)) return { stop: null, restart: null, share: null };
+  if (app.status !== 'starting' && !isUp(app.status)) return { stop: null, restart: null };
   return {
     stop: app.alwaysOn ? null : { disabled: busy },
     restart: app.alwaysOn ? null : { disabled: busy || app.sourceMissing },
-    share: app.tunnel ? null : { disabled: busy || starting || app.autoShareStatus === 'pending' },
   };
 }
 
