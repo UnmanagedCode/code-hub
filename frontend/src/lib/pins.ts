@@ -1,25 +1,25 @@
-// What the pinned list means for the cards, and what a move of one of them means for the list, as pure functions.
+// What the pinned list means for the apps, and what a move of one of them means for the list, as pure functions.
 
 import type { App } from './types';
 
-/** Whether a card can be pinned: a project's main checkout, and not the always-on host. */
+/** Whether an app can be pinned: a project's main checkout, and not the always-on host. */
 export const canPin = (app: App): boolean => !app.isWorktree && !app.alwaysOn;
 
-/** The ids of the pinned cards on screen, in pin order. */
+/** The ids of the pinned apps on screen, in pin order. */
 export function visiblePins(apps: App[], pins: string[]): string[] {
   return pins.filter((id) => apps.some((a) => a.id === id && canPin(a)));
 }
 
-/** The body of a move request: next to which other pin the card goes. */
+/** The body of a move request: next to which other pin the app goes. */
 export type PinMove = { before: string } | { after: string };
 
-/** A card and the index it is to have among the pinned cards on screen. */
+/** An app and the index it is to have among the pinned apps on screen. */
 export interface PinPlace {
   id: string;
   to: number;
 }
 
-/** `order` with the card at its place; a place past the end is the last one. Unchanged when the card is not in it. */
+/** `order` with the app at its place; a place past the end is the last one. Unchanged when the app is not in it. */
 export function withMove(order: string[], { id, to }: PinPlace): string[] {
   if (!order.includes(id)) return order;
   const next = order.filter((x) => x !== id);
@@ -29,7 +29,7 @@ export function withMove(order: string[], { id, to }: PinPlace): string[] {
 
 /**
  * The request that takes the stored visible `order` to `withMove(order, place)`; null when nothing moves. It names the
- * last card passed, so a pin with no card on screen keeps its place among the cards that stay.
+ * last app passed, so a pin that is not on screen keeps its place among the apps that stay.
  */
 export function dropMove(order: string[], place: PinPlace): PinMove | null {
   const from = order.indexOf(place.id);
@@ -38,6 +38,6 @@ export function dropMove(order: string[], place: PinPlace): PinMove | null {
   return to > from ? { after: order[to] } : { before: order[to] };
 }
 
-/** What a screen reader hears about a move; `to` is the card's index. */
+/** What a screen reader hears about a move; `to` is the app's index. */
 export const moveStatus = (label: string, to: number, count: number, saving: boolean): string =>
   `${label}${saving ? ' dropped at' : ':'} place ${to + 1} of ${count}`;

@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '@/App';
-import { app, json, listing, passHold, stopClock, stubFetch } from '@/test/fixtures';
+import { app, isOff, json, listing, passHold, stopClock, stubFetch } from '@/test/fixtures';
 import type { App as AppT } from '@/lib/types';
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -15,10 +15,10 @@ const onClick = (e: MouseEvent) => {
   if ((e.target as Element).closest('a') && !e.defaultPrevented) followed++;
   e.preventDefault();
 };
-beforeEach(() => { followed = 0; document.addEventListener('click', onClick); });
+beforeEach(() => { history.replaceState(null, '', '/?app=web'); followed = 0; document.addEventListener('click', onClick); });
 afterEach(() => { document.removeEventListener('click', onClick); });
 
-/** A card whose start is held until `settle(status)`. */
+/** The page of an app whose start is held until `settle(status)`. */
 async function startable() {
   let release!: () => void;
   const gate = new Promise<void>((r) => { release = r; });
@@ -33,7 +33,7 @@ async function startable() {
   const settle = async (over: Partial<AppT>) => { stub.routes['GET api/apps'] = web(over); await act(async () => release()); };
   return { starts, settle };
 }
-const slot = () => screen.getByRole('button', { name: 'Settings' }).parentElement!.firstElementChild as HTMLElement;
+const slot = () => document.querySelector<HTMLElement>('[data-main]')!;
 
 // Invariant: Start, the spinner and Open take turns in one spot, and the keyboard focus stays there throughout.
 it('keeps its place and the focus from Start to Open', async () => {
@@ -47,7 +47,7 @@ it('keeps its place and the focus from Start to Open', async () => {
   expect(spinner).toBe(slot());
   expect(spinner.getAttribute('aria-disabled')).toBe('true');
   expect((spinner as HTMLButtonElement).disabled).toBe(false); // a browser takes the focus off a disabled button
-  await screen.findByText(/^starting/);
+  await screen.findByText(/^Starting/);
   expect(document.activeElement).toBe(slot());
   await settle({ status: 'running' });
   const open = await screen.findByRole('link', { name: 'Open' });
@@ -59,13 +59,12 @@ it('keeps its place and the focus from Start to Open', async () => {
 // Invariant: the button takes no focus it did not have.
 it('leaves the focus where it is', async () => {
   const { settle } = await startable();
-  screen.getByRole('button', { name: 'Refresh' }).focus();
-  await settle({});
+  screen.getByRole('button', { name: 'Settings' }).focus();
   passHold();
   await act(async () => { slot().click(); });
   await settle({ status: 'running' });
   await screen.findByRole('link', { name: 'Open' });
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Refresh' }));
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Settings' }));
 });
 
 // Invariant: a start opens nothing by itself.
@@ -110,7 +109,7 @@ it('Open is held after a long start too', async () => {
   const { settle } = await startable();
   passHold();
   await user.click(slot());
-  await screen.findByText(/^starting/);
+  await screen.findByText(/^Starting/);
   passHold();
   await settle({ status: 'running' });
   await screen.findByRole('link', { name: 'Open' });
@@ -141,5 +140,22 @@ it('shows a disabled Open when no address can be opened', async () => {
   render(<App />);
   const open = await screen.findByRole('button', { name: 'Open' }) as HTMLButtonElement;
   expect(open).toBe(slot());
-  expect(open.disabled).toBe(true);
+  expect(isOff(open)).toBe(true);
+});
+
+// Invariant: Start is never `disabled`, which would refuse the focus; off, it sends nothing.
+it('a Start that is off takes the focus and starts nothing', async () => {
+  const user = userEvent.setup();
+  // Off while another action of the app is under way.
+  const { calls } = stubFetch({ 'GET api/apps': web(), 'PUT api/apps/web/pin': () => new Promise<Response>(() => {}) });
+  render(<App />);
+  const start = await screen.findByRole('button', { name: 'Start' });
+  await user.click(screen.getByRole('button', { name: 'Pin' }));
+  start.focus();
+  expect(document.activeElement).toBe(start);
+  expect(isOff(start)).toBe(true);
+  passHold();
+  await user.click(start);
+  await user.keyboard('{Enter}');
+  expect(calls.filter((c) => c.method === 'POST')).toStrictEqual([]);
 });

@@ -1,5 +1,5 @@
 import { useCallback, useRef, type KeyboardEvent, type RefObject } from 'react';
-import { ExternalLinkIcon, LoaderCircleIcon } from 'lucide-react';
+import { ExternalLinkIcon, LoaderCircleIcon, PlayIcon } from 'lucide-react';
 import { ExternalLink } from '@/components/ExternalLink';
 import { Button } from '@/components/ui/button';
 import { useHub } from '@/hub';
@@ -11,9 +11,13 @@ import { cn } from '@/lib/utils';
 /** A held Enter clicks over and over: past the hold, it would press whatever the button has become. */
 const ignoreHeldEnter = (e: KeyboardEvent) => { if (e.repeat && e.key === 'Enter') e.preventDefault(); };
 
-/** An app's main button: Start, a spinner, Open. It keeps its size, and the keyboard focus, as it changes. `label` replaces the words Start and Open, `current` holds the element. */
-export function MainButton({ app, action, label, className, current }: {
-  app: App; action: MainAction; label?: string; className?: string; current?: RefObject<HTMLElement | null>;
+/**
+ * An app's main button: Start, a spinner, Open. It keeps its size, and the keyboard focus, as it changes. `label`
+ * replaces the words Start and Open, `name` follows the verb in its accessible name, `quiet` leaves Start unfilled and
+ * `current` holds the element.
+ */
+export function MainButton({ app, action, name, label, quiet = false, className, current }: {
+  app: App; action: MainAction; name?: string; label?: string; quiet?: boolean; className?: string; current?: RefObject<HTMLElement | null>;
 }) {
   const hub = useHub();
   const tooSoon = useHold(action.kind);
@@ -31,6 +35,7 @@ export function MainButton({ app, action, label, className, current }: {
     };
   }, [current]);
 
+  const text = label ?? (action.kind === 'start' ? 'Start' : 'Open');
   if (action.kind === 'open') {
     return (
       <Button asChild variant="outline" size="sm" className={cn('w-22', className)}>
@@ -38,31 +43,38 @@ export function MainButton({ app, action, label, className, current }: {
           ref={handOver}
           url={action.url}
           fallback="none"
-          aria-label={action.route === null ? undefined : `Open ${action.route}`}
+          data-main=""
+          aria-label={name && `${text} ${name}`}
           onKeyDown={ignoreHeldEnter}
           onClick={(e) => { if (tooSoon(e)) e.preventDefault(); }}
         >
-          {label ?? 'Open'}
+          {text}
           <ExternalLinkIcon aria-hidden />
         </ExternalLink>
       </Button>
     );
   }
   const waiting = action.kind === 'wait';
+  const off = action.kind === 'none' || (action.kind === 'start' && action.disabled);
   return (
     <Button
       ref={handOver}
       size="sm"
-      variant={action.kind === 'start' ? 'default' : 'outline'}
-      className={cn('w-22 aria-disabled:cursor-default', className)}
-      // Not `disabled` while waiting: that would drop the focus.
-      disabled={action.kind === 'none' || (action.kind === 'start' && action.disabled)}
-      aria-disabled={waiting || undefined}
-      aria-label={waiting ? 'Starting' : undefined}
+      variant={action.kind === 'start' && !quiet ? 'default' : 'outline'}
+      className={cn('w-22 aria-disabled:cursor-default', off && 'opacity-50', className)}
+      data-main=""
+      // Never `disabled`: that would drop the focus, and refuse one handed to it while another action ends.
+      aria-disabled={waiting || off || undefined}
+      aria-label={waiting ? ['Starting', name].filter(Boolean).join(' ') : name && `${text} ${name}`}
       onKeyDown={ignoreHeldEnter}
-      onClick={(e) => { if (action.kind === 'start' && !tooSoon(e)) void hub.start(app.id); }}
+      onClick={(e) => { if (action.kind === 'start' && !off && !tooSoon(e)) void hub.start(app.id); }}
     >
-      {waiting ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : label ?? (action.kind === 'start' ? 'Start' : 'Open')}
+      {waiting ? <LoaderCircleIcon className="animate-spin" aria-hidden /> : (
+        <>
+          {action.kind === 'start' && <PlayIcon className="fill-current" aria-hidden />}
+          {text}
+        </>
+      )}
     </Button>
   );
 }

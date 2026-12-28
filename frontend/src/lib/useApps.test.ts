@@ -40,6 +40,26 @@ it('loads once on mount; ten minutes later it has sent no further request', asyn
   expect(calls).toHaveLength(1);
 });
 
+// Invariant: an answer or a failure that arrives while a finger is down shows only once it is lifted, dated as it arrived.
+it.each([
+  ['an answer', () => json(listing([app({ id: 'api' })])), (r: ReturnType<typeof useApps>) => r.data?.apps[0].id === 'api'],
+  ['a failure', () => json({ error: 'down' }, 502), (r: ReturnType<typeof useApps>) => r.error !== null],
+] as const)('%s waits for the finger', async (_, reply, shown) => {
+  const { routes } = stubFetch({ 'GET api/apps': listing([app({ id: 'web' })]) });
+  const { result } = renderHook(() => useApps());
+  await flush();
+  const first = result.current.updatedAt!.getTime();
+  routes['GET api/apps'] = reply;
+  window.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, buttons: 1 }));
+  setVisibility('visible');
+  await pass(5000);
+  expect(shown(result.current)).toBe(false);
+  window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1 }));
+  await flush();
+  expect(shown(result.current)).toBe(true);
+  expect(result.current.updatedAt!.getTime() - first).toBeLessThan(5000);
+});
+
 // Invariant: returning to the tab reloads the listing; hiding it does not.
 it('visibilitychange to visible loads once; to hidden, not at all', async () => {
   const { calls } = stubFetch({ 'GET api/apps': listing([]) });

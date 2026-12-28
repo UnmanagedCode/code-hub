@@ -13,7 +13,7 @@ export interface Followed {
 
 /**
  * The apps to follow for a listing: one mid-start (its wait ends with the start, not with the auto-share after it) or
- * with an auto-share running. `watched` is the app of a page about that app alone: it is also followed while its
+ * with an auto-share running. `watched` is the app of a direct link's page: it is also followed while its
  * readiness is unconfirmed, and while code-hub can't be reached (`failed`: the latest load did).
  */
 export function appsToFollow(apps: Phase[] | null, failed: boolean, watched: string | null): Map<string, Followed> {

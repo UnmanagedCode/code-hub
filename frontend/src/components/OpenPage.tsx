@@ -1,16 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeftIcon } from 'lucide-react';
-import { CopyButton } from '@/components/CopyButton';
 import { ExternalLink } from '@/components/ExternalLink';
+import { LogView } from '@/components/LogView';
 import { MainButton } from '@/components/MainButton';
 import { StopButton } from '@/components/StopButton';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { useHub } from '@/hub';
-import { cardLabel, controlsFor, readinessNotice } from '@/lib/appView';
+import { appLabel, controlsFor, readinessNotice } from '@/lib/appView';
 import { directLinkUrl, takeAutoStart, type DirectLink } from '@/lib/directLink';
-import { ARRIVAL, linkedApp, linkedRoute, nextPast, openPageAction, openView } from '@/lib/openView';
 import { useHold } from '@/lib/hold';
+import { mainAction } from '@/lib/mainAction';
+import { ARRIVAL, linkedApp, linkedRoute, nextPast, openView } from '@/lib/openView';
 import { useElapsed } from '@/lib/useElapsed';
 import type { App, Route } from '@/lib/types';
 
@@ -59,9 +60,6 @@ function RouteLinks({ id, routes }: { id: string; routes: Route[] }) {
   );
 }
 
-/** What went wrong is at a log's end. */
-const showEnd = (el: HTMLElement | null) => { if (el) el.scrollTop = el.scrollHeight; };
-
 /** A direct link's page: starts the app where it may, shows how that goes, and goes on to it. */
 export function OpenPage({ link, goTo, onLeave }: { link: DirectLink; goTo: (url: string) => void; onLeave: () => void }) {
   const hub = useHub();
@@ -71,7 +69,7 @@ export function OpenPage({ link, goTo, onLeave }: { link: DirectLink; goTo: (url
   const app = linkedApp(apps, link);
   const route = app && linkedRoute(app, link);
   const busy = hub.busy[link.app];
-  const actionError = hub.actionError[link.app];
+  const actionError = hub.actionError[link.app]?.text;
   const next = nextPast(past, app, busy);
   if (next !== past) setPast(next);
 
@@ -94,11 +92,6 @@ export function OpenPage({ link, goTo, onLeave }: { link: DirectLink; goTo: (url
     goTo(target);
   }, [target, goTo]);
 
-  // A refused start of an app that is on its way or up after all: another tab was first.
-  const moot = !!actionError && !busy && next.asked === 'start' && (view.kind === 'starting' || view.kind === 'slow' || view.kind === 'running' || view.kind === 'go');
-  const { dismissError } = hub;
-  useEffect(() => { if (moot) dismissError(link.app); }, [moot, dismissError, link.app]);
-
   // Stop loses the focus when it is disabled, and is gone once the app has stopped. Moved only when that is over: the
   // main button has just become Start then, so its hold drops a second Enter.
   const mainButton = useRef<HTMLElement>(null);
@@ -108,7 +101,7 @@ export function OpenPage({ link, goTo, onLeave }: { link: DirectLink; goTo: (url
     stopping.current = busy === 'stop';
   }, [busy]);
 
-  const name = app ? cardLabel(app) : link.app;
+  const name = app ? appLabel(app) : link.app;
   const stop = app && controlsFor(app, !!busy).stop;
   const body = (): ReactNode => {
     switch (view.kind) {
@@ -133,7 +126,7 @@ export function OpenPage({ link, goTo, onLeave }: { link: DirectLink; goTo: (url
         return (
           <>
             <Alert variant="destructive"><AlertDescription className="wrap-anywhere">{view.reason}</AlertDescription></Alert>
-            {view.log && <pre key={view.log} ref={showEnd} aria-label="Log" className="max-h-80 overflow-auto rounded-md bg-muted p-3 font-mono text-xs whitespace-pre-wrap">{view.log}</pre>}
+            {view.log && <LogView log={view.log} />}
           </>
         );
       case 'starting':
@@ -173,13 +166,12 @@ export function OpenPage({ link, goTo, onLeave }: { link: DirectLink; goTo: (url
         <div className="flex flex-wrap gap-3">
           <MainButton
             app={app}
-            action={openPageAction(app, route, busy, pageHost)}
+            action={mainAction(app, busy, route, pageHost)}
             label={view.kind === 'failed' ? 'Try again' : view.kind === 'slow' ? 'Open anyway' : undefined}
             className="h-11 w-36"
             current={mainButton}
           />
           {stop && (view.kind === 'starting' || view.kind === 'slow') && <StopButton app={app} disabled={stop.disabled} className="h-11 px-4" />}
-          {view.kind === 'failed' && view.log && <CopyButton value={view.log} label="Copy log" text="Copy log" className="h-11 px-4" />}
         </div>
       )}
     </section>

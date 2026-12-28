@@ -15,22 +15,22 @@ it('canPin is false for a worktree and the host', () => {
   expect(apps.filter(canPin).map((a) => a.id)).toStrictEqual(['a', 'b', 'c']);
 });
 
-// Invariant: pin order wins; ids with no project card (missing, a worktree, the always-on host) are skipped.
-it('visiblePins keeps pin order and skips ids with no card', () => {
+// Invariant: pin order wins; ids with no project app (missing, a worktree, the always-on host) are skipped.
+it('visiblePins keeps pin order and skips ids with no such app', () => {
   expect(visiblePins(apps, ['c', 'gone', 'a:wt', 'host', 'a'])).toStrictEqual(['c', 'a']);
 });
 
 describe('withMove', () => {
-  // Invariant: the card gets its place and the others keep their relative order; past the end is the last place.
-  it('moves only the named card', () => {
+  // Invariant: the app gets its place and the others keep their relative order; past the end is the last place.
+  it('moves only the named app', () => {
     const order = ['a', 'b', 'c', 'd'];
     expect(withMove(order, { id: 'b', to: 0 })).toStrictEqual(['b', 'a', 'c', 'd']);
     expect(withMove(order, { id: 'b', to: 2 })).toStrictEqual(['a', 'c', 'b', 'd']);
     expect(withMove(order, { id: 'b', to: 9 })).toStrictEqual(['a', 'c', 'd', 'b']);
   });
 
-  // Invariant: a card that is not in the order changes nothing.
-  it('leaves the order alone for a card not in it', () => {
+  // Invariant: an app that is not in the order changes nothing.
+  it('leaves the order alone for an app not in it', () => {
     expect(withMove(['a', 'b'], { id: 'x', to: 0 })).toStrictEqual(['a', 'b']);
   });
 });
@@ -43,7 +43,7 @@ describe('dropMove', () => {
     return next;
   };
 
-  // Invariant: for every card and place, the server's answer to the request shows the order the user dropped, and the
+  // Invariant: for every app and place, the server's answer to the request shows the order the user dropped, and the
   // pins that did not move, dormant ones included, keep their relative order.
   it('gives the order shown, for every from/to pair with dormant pins between', () => {
     const stored = ['x1', 'a', 'x2', 'b', 'c', 'x3', 'd', 'x4'];
@@ -58,7 +58,7 @@ describe('dropMove', () => {
     }
   });
 
-  // Invariant: a drop on the card's own place is no move, also when that place is given as past the end.
+  // Invariant: a drop on the app's own place is no move, also when that place is given as past the end.
   it('is null when nothing moves', () => {
     expect(dropMove(['a', 'b'], { id: 'a', to: 0 })).toBeNull();
     expect(dropMove(['a', 'b'], { id: 'b', to: 5 })).toBeNull();
@@ -66,8 +66,8 @@ describe('dropMove', () => {
   });
 });
 
-// Invariant: a screen reader hears the card and its place counted from 1, and that a drop is a drop.
-it('moveStatus names the card and its place', () => {
+// Invariant: a screen reader hears the app and its place counted from 1, and that a drop is a drop.
+it('moveStatus names the app and its place', () => {
   expect(moveStatus('web', 1, 5, false)).toBe('web: place 2 of 5');
   expect(moveStatus('web', 1, 5, true)).toBe('web dropped at place 2 of 5');
 });

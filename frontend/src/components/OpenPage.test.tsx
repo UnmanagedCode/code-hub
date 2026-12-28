@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
-import { app, json, link, listing, passHold, stopClock, stubFetch } from '@/test/fixtures';
+import { app, json, link, listing, passHold, stopClock, says, stubFetch } from '@/test/fixtures';
 import type { App as AppT } from '@/lib/types';
 
 const routes = [
@@ -175,7 +175,7 @@ describe('starting by itself', () => {
   it('a start refused because another tab was first: follows, no error', async () => {
     const stub = open({ routes: { 'POST api/apps/web/start': () => { stub.routes['GET api/apps'] = web({ status: 'starting' }); return json({ error: 'already starting' }, 409); } } });
     await title('Starting web');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Stop' }).hasAttribute('disabled')).toBe(false));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Stop' }).hasAttribute('aria-disabled')).toBe(false));
     expect(screen.queryByText('already starting')).toBeNull();
     await stub.relist(web());
     await title('web is not running');
@@ -274,6 +274,19 @@ describe('a start that fails', () => {
     expect(starts()).toBe(1);
   });
   // Invariant: a failed Stop says why while the app goes on starting.
+  it('refused while a listing says it is starting: the refusal, once a later one says it is down', async () => {
+    let refuse = () => {};
+    let next = () => {};
+    const { routes: replies, relist } = open({ routes: { 'POST api/apps/web/start': () => new Promise<Response>((r) => { refuse = () => r(json({ error: 'port 3000 is busy' }, 409)); }) } });
+    await title('Starting web');
+    await relist(web({ status: 'starting' }));
+    replies['GET api/apps'] = () => new Promise<Response>((r) => { next = () => r(json(web())); });
+    await act(async () => refuse());
+    await act(async () => next());
+    await title('web did not start');
+    expect(screen.getByRole('alert').textContent).toBe('port 3000 is busy');
+  });
+
   it('a failed Stop shows its error', async () => {
     const user = userEvent.setup();
     open({ first: web({ status: 'starting' }), routes: { 'POST api/apps/web/stop': () => json({ error: 'cannot stop' }, 500) } });
@@ -368,7 +381,7 @@ describe('the rest', () => {
     await title('No such app');
     expect(screen.getByText('gone')).toBeTruthy();
     await user.click(button('All apps'));
-    expect(await screen.findByRole('article', { name: 'web' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: says(/^web, /) })).toBeTruthy();
     expect(location.search).toBe('');
     expect(starts()).toBe(0);
   });
@@ -381,7 +394,7 @@ describe('the rest', () => {
     await title('api is not running');
     history.replaceState(null, '', '/');
     await act(async () => { window.dispatchEvent(new PopStateEvent('popstate')); });
-    expect(await screen.findByRole('article', { name: 'api' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: says(/^api, /) })).toBeTruthy();
     expect(calls.filter((c) => c.method !== 'GET')).toStrictEqual([]);
   });
   // Invariant: what happened under one link says nothing about the next, not even one to the same app.

@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
-import { app, json, listing, stubFetch, type Call } from '@/test/fixtures';
+import { app, json, listing, says, stubFetch, type Call } from '@/test/fixtures';
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -17,7 +17,7 @@ async function openHubSettings(bridgeFallback: boolean, extra: Record<string, un
     ...extra,
   });
   render(<App />);
-  await screen.findByRole('article', { name: 'web' });
+  await screen.findByRole('button', { name: says(/^web, /) });
   await user.click(screen.getByRole('button', { name: 'Hub settings' }));
   const dialog = await screen.findByRole('dialog', { name: 'Hub settings' });
   const checkbox = within(dialog).getByRole('checkbox', { name: 'Bridge-address fallback' });
@@ -25,8 +25,8 @@ async function openHubSettings(bridgeFallback: boolean, extra: Record<string, un
 }
 
 describe('Hub settings dialog', () => {
-  // Invariant: the toolbar offers the hub settings, and the dialog's checkbox shows the stored value.
-  it('the toolbar opens it, and the checkbox reflects the stored setting', async () => {
+  // Invariant: the list offers the hub settings, and the dialog's checkbox shows the stored value.
+  it('the gear opens it, and the checkbox reflects the stored setting', async () => {
     for (const stored of [true, false]) {
       const { checkbox, dialog, user } = await openHubSettings(stored);
       expect(checkbox.getAttribute('aria-checked')).toBe(String(stored));

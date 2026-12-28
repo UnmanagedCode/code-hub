@@ -7,13 +7,13 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useHub } from '@/hub';
-import { cardLabel } from '@/lib/appView';
+import { appLabel } from '@/lib/appView';
 import { automationFor, autoShareClashWarning, mainCheckoutSettingsAllowed, portErrorFor, portNote, portPlaceholder, settingsDraftFor, settingsPatch, type SettingsDraft } from '@/lib/settingsForm';
 import { PASSWORD_MASK, shareModes } from '@/lib/shareState';
 import type { App } from '@/lib/types';
 
 /**
- * An app's stored settings, reachable from its card in every state: the default share login, and — for a main
+ * An app's stored settings, reachable from its page in every state: the default share login, and — for a main
  * checkout — the fixed port (where `mainCheckoutSettingsAllowed`) and the automation toggles `automationFor` offers
  * (auto-start at boot, auto-share on start; the always-on conductor's auto-start shows disabled with its reason).
  * The draft is local: it is seeded when the dialog opens, and the modal dialog keeps the listing's rare refreshes
@@ -77,14 +77,14 @@ export function SettingsDialog({ app }: { app: App }) {
 
   return (
     <>
-      <Button size="sm" variant="ghost" onClick={() => onOpenChange(true)}>
+      <Button variant="ghost" className="h-11 px-4" onClick={() => onOpenChange(true)}>
         <SettingsIcon aria-hidden />
         Settings
       </Button>
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Settings — {cardLabel(app)}</DialogTitle>
+            <DialogTitle>Settings — {appLabel(app)}</DialogTitle>
             <DialogDescription>Stored for this app only; a worktree has its own.</DialogDescription>
           </DialogHeader>
           <form

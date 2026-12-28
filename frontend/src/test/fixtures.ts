@@ -1,4 +1,5 @@
 // App builders and a fetch stub for the component tests.
+import { fireEvent } from '@testing-library/react';
 import { vi } from 'vitest';
 import { HOLD_MS } from '@/lib/hold';
 import type { App, AppsResponse, ShareLink } from '@/lib/types';
@@ -72,6 +73,9 @@ export function stubFetch(routes: Record<string, Reply>) {
   return { fn, calls, routes };
 }
 
+/** Whether a control is off, by `disabled` or by `aria-disabled`, which keeps the focus. */
+export const isOff = (el: HTMLElement) => (el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true';
+
 const realNow = performance.now.bind(performance);
 let skipped = 0;
 let stoppedAt: number | null = null;
@@ -93,72 +97,68 @@ export function restoreClock() {
   Reflect.deleteProperty(performance, 'now'); // the prototype's shows again
 }
 
-const GRID_AT = { left: 30, top: 60 };
-const COLUMN = 200;
-const ALERT_HEIGHT = 50;
+const BOX_AT = { left: 30, top: 60 };
+const ROW = { width: 200, height: 100 };
 
-export interface FakeGrid {
-  columns: number;
-  /** A card's height by its id. */
-  cardHeight?: (id: string) => number;
-  gap?: number;
-  /** The viewport's height, and that of the page below the grid. */
+export interface FakeRows {
+  /** The viewport's height, and that of the page below the rows. */
   viewport?: number;
   below?: number;
+  /** The height of the notices at the foot of the screen, while there are any. */
+  foot?: number;
 }
 
 /**
- * Lays the card grid out, which happy-dom does not: equal columns with `gap` between the cards, below and to the right
- * of the viewport's corner, each grip near the bottom right of its card. It honours the transform that floats a card
- * and the least height that a drag gives the grid, and scrolls the page no further than its end, as a browser does:
- * `scrollTo` and `scrolled` set and read the position. Undo with `vi.restoreAllMocks()`.
+ * Lays the rows of Reorder out, which happy-dom does not: one under the other, below and to the right of the page's
+ * corner, under the search and the heading, each grip near the bottom right of its row. It honours the transform that floats a row, and scrolls the page
+ * no further than its end and clear of its scroll padding, as a browser does: `scrollTo` and `scrolled` set and read the position. Undo with `vi.restoreAllMocks()`.
  */
-export function fakeGrid({ columns, cardHeight = () => 100, gap = 10, viewport = 768, below = 2000 }: FakeGrid) {
+export function fakeRows({ viewport = 768, below = 2000, foot = 0 }: FakeRows = {}) {
   let scroll = 0;
-  const isCard = (el: Element): el is HTMLElement =>
-    el instanceof HTMLElement && el.dataset.card !== undefined && !el.parentElement?.closest('[data-card]');
-  const isGrid = (el: Element) => [...el.children].some(isCard);
+  const isRow = (el: Element): el is HTMLElement => el instanceof HTMLElement && el.dataset.pin !== undefined;
+  const isBox = (el: Element) => [...el.children].some(isRow);
   // The value an unnamed animation holds; the named ones are glides.
   const held = (el: Element, property: string): string | undefined => {
     const animation = el.getAnimations().find((a) => !a.id);
     return animation && ((animation.effect as KeyframeEffect).getKeyframes()[0][property] as string | undefined);
   };
-  const layout = (grid: Element) => {
-    const first = [...grid.children].some((el) => !isCard(el)) ? ALERT_HEIGHT + gap : 0;
-    const cards = [...grid.children].filter(isCard);
-    const heights = cards.map((c) => cardHeight(c.dataset.card!));
-    const tops = [first];
-    for (let row = 0; row * columns < cards.length; row++) tops.push(tops[row] + Math.max(...heights.slice(row * columns, (row + 1) * columns)) + gap);
-    return { cards, heights, tops, height: Math.max(tops.at(-1)! - gap, parseFloat(held(grid, 'minHeight') ?? '0')) };
-  };
+  const heightOf = (box: Element) => box.children.length * ROW.height;
   /** An element's box in the page, without its transform. */
   const boxOf = (el: Element) => {
-    if (isGrid(el)) return { ...GRID_AT, width: columns * (COLUMN + gap) - gap, height: layout(el).height };
-    if (!isCard(el)) return { left: 0, top: 0, width: 0, height: 0 };
-    const { cards, heights, tops } = layout(el.parentElement!);
-    const cell = cards.indexOf(el);
-    return { left: GRID_AT.left + (cell % columns) * (COLUMN + gap), top: GRID_AT.top + tops[Math.floor(cell / columns)], width: COLUMN, height: heights[cell] };
+    if (isBox(el)) return { ...BOX_AT, width: ROW.width, height: heightOf(el) };
+    if (!isRow(el)) return { left: 0, top: 0, width: 0, height: 0 };
+    return { ...ROW, left: BOX_AT.left, top: BOX_AT.top + [...el.parentElement!.children].indexOf(el) * ROW.height };
   };
   const position = () => {
-    const grid = [...document.querySelectorAll('[data-card]')].find(isCard)?.parentElement;
-    if (grid) scroll = Math.max(0, Math.min(scroll, GRID_AT.top + layout(grid).height + below - viewport));
+    const box = document.querySelector('[data-pin]')?.parentElement;
+    if (box) scroll = Math.max(0, Math.min(scroll, BOX_AT.top + heightOf(box) + below - viewport));
     return scroll;
   };
-  const stub = (name: 'offsetLeft' | 'offsetTop' | 'offsetHeight', key: 'left' | 'top' | 'height') =>
+  const stub = (name: 'offsetTop' | 'offsetHeight', key: 'top' | 'height') =>
     vi.spyOn(HTMLElement.prototype, name, 'get').mockImplementation(function (this: HTMLElement) { return boxOf(this)[key]; });
-  stub('offsetLeft', 'left');
   stub('offsetTop', 'top');
   stub('offsetHeight', 'height');
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-    const card = this.closest('[data-pin-grip]') === this ? this.closest('[data-card]') : null;
-    const el = card ?? this;
+    if (this.matches('[data-foot]')) return new DOMRect(0, viewport - foot, 400, foot);
+    if (this.matches('[data-bar]')) return new DOMRect(0, -position(), 400, 30);
+    if (this.matches('[data-still]')) return new DOMRect(0, 30 - position(), 400, 30);
+    const row = this.closest('[data-pin-grip]') === this ? this.closest('[data-pin]') : null;
+    const el = row ?? this;
     const box = boxOf(el);
-    const [x = 0, y = 0] = (isCard(el) && held(el, 'transform')?.match(/-?[\d.]+(?:e-?\d+)?/g)?.map(Number)) || [];
-    const at = { left: box.left + x, top: box.top + y - position() };
-    return card ? new DOMRect(at.left + 130, at.top + box.height - 34, 24, 24) : new DOMRect(at.left, at.top, box.width, box.height);
+    const y = Number((isRow(el) && held(el, 'transform')?.match(/-?[\d.]+(?:e-?\d+)?/)?.[0]) || 0);
+    const top = box.top + y - position();
+    return row ? new DOMRect(box.left + 130, top + box.height - 34, 24, 24) : new DOMRect(box.left, top, box.width, box.height);
   });
   vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(viewport);
+  vi.spyOn(window, 'scrollY', 'get').mockImplementation(position);
+  vi.spyOn(window, 'scrollTo').mockImplementation(((_: number, y: number) => { scroll = y; position(); }) as typeof window.scrollTo);
   vi.spyOn(window, 'scrollBy').mockImplementation(((_: number, y: number) => { scroll += y; position(); }) as typeof window.scrollBy);
+  vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) {
+    const { top, bottom } = this.getBoundingClientRect();
+    const end = viewport - parseFloat(held(document.documentElement, 'scrollPaddingBottom') ?? '0');
+    if (top < 0 || bottom > end) scroll += top < 0 ? top : bottom - end;
+    position();
+  });
   // Two gaps in happy-dom: an animation does not take its `id` from the options, and a cancelled one's `finished` is
   // reported as an unhandled rejection, which the platform marks handled.
   const animate = Element.prototype.animate;
@@ -168,12 +168,82 @@ export function fakeGrid({ columns, cardHeight = () => 100, gap = 10, viewport =
     animation.finished.catch(() => {});
     return animation;
   });
-  const real = window.getComputedStyle.bind(window);
-  vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
-    const style = real(el, pseudo);
-    if (!isGrid(el)) return style;
-    const own: Record<string, string> = { gridTemplateColumns: Array(columns).fill(`${COLUMN}px`).join(' '), columnGap: `${gap}px`, rowGap: `${gap}px` };
-    return new Proxy(style, { get: (s, k) => own[k as string] ?? Reflect.get(s, k) });
-  });
   return { scrollTo: (y: number) => { scroll = y; position(); }, scrolled: position };
+}
+
+/** The ids of the apps in the list, in the order on screen. */
+export const rows = () => [...document.querySelectorAll<HTMLElement>('[data-row]')].map((el) => el.dataset.row);
+
+/** For `name` of a role query: the computed name, without the space that is put between two elements and before a comma or colon. */
+export const says = (text: string | RegExp) => (name: string) => {
+  const said = name.replace(/\s+(?=[,:])/g, '').replace(/\s+/g, ' ').trim();
+  return typeof text === 'string' ? said === text : text.test(said);
+};
+
+const CONTROLS = 'a, button, input, select';
+const LINE = 50;
+/** The width of a control, or of the first of several on a line. */
+const WIDE = 300;
+
+/**
+ * Lays the list or a page out, which happy-dom does not: every control and alert on a line of its own, in document order,
+ * but the controls of one parent side by side and a main button always at the right, and each `[data-still]` around its own. It honours the height that an
+ * animation holds, and scrolls no further than the page's end. Undo with `vi.restoreAllMocks()`.
+ */
+export function fakeList({ viewport = 400 } = {}) {
+  let scroll = 0;
+  const layout = () => {
+    const boxes = new Map<Element, { left: number; top: number; width: number; height: number }>();
+    let last: Element | null = null;
+    let end = 0;
+    for (const el of document.querySelectorAll(`main :is(${CONTROLS}, [role=alert])`)) {
+      if (el.parentElement?.closest(CONTROLS)) continue;
+      const beside = last && last.parentElement === el.parentElement ? boxes.get(last)! : null;
+      const box = beside ? { left: beside.left + beside.width, top: beside.top, width: 88, height: LINE } : { left: 0, top: end, width: WIDE, height: LINE };
+      if (!beside && el.matches('[data-main]')) Object.assign(box, { left: WIDE, width: 88 });
+      boxes.set(el, box);
+      end = Math.max(end, box.top + LINE);
+      last = el;
+    }
+    for (const el of document.querySelectorAll('[data-still], [data-bar]')) {
+      const own = [...boxes].filter(([c]) => el.contains(c)).map(([, b]) => b);
+      if (own.length) boxes.set(el, { left: 0, top: own[0].top, width: WIDE + 88, height: Math.max(...own.map((b) => b.top + b.height)) - own[0].top });
+    }
+    const held = [...document.querySelectorAll('main [aria-hidden]')].flatMap((el) => el.getAnimations())
+      .map((a) => parseFloat(String((a.effect as KeyframeEffect).getKeyframes()[0].height ?? '0')));
+    return { boxes, height: end + Math.max(0, ...held) };
+  };
+  const limit = () => Math.max(0, layout().height - viewport);
+  const position = () => (scroll = Math.max(0, Math.min(scroll, limit())));
+  const boxOf = (el: Element) => {
+    const at = position();
+    const b = layout().boxes.get(el);
+    return b ? new DOMRect(b.left, b.top - at, b.width, b.height) : new DOMRect(0, 0, 0, 0);
+  };
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) { return boxOf(this); });
+  const at = (x: number, y: number) => {
+    const hit = [...layout().boxes.keys()].filter((el) => { const b = boxOf(el); return x >= b.left && x < b.right && y >= b.top && y < b.bottom; });
+    return hit.find((el) => el.matches(CONTROLS)) ?? hit[0] ?? document.body;
+  };
+  document.elementFromPoint = at;
+  vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(viewport);
+  vi.spyOn(window, 'scrollY', 'get').mockImplementation(position);
+  vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockImplementation(() => Math.max(viewport, layout().height));
+  vi.spyOn(window, 'scrollTo').mockImplementation(((_: number, y: number) => { scroll = y; position(); }) as typeof window.scrollTo);
+  return {
+    /** The element at a point of the viewport, as a pointer finds it. */
+    at,
+    /** The middle of an element. */
+    middle: (el: Element) => { const b = boxOf(el); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; },
+    top: (el: Element) => boxOf(el).top,
+    /** A finger's press and release at a point, and their click. */
+    tap: (x: number, y: number) => {
+      const el = at(x, y);
+      const where = { clientX: x, clientY: y, pointerId: 1 };
+      fireEvent.pointerDown(el, { ...where, buttons: 1 });
+      fireEvent.pointerUp(el, where);
+      fireEvent.click(el, { ...where, detail: 1 });
+      return el;
+    },
+  };
 }

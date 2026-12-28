@@ -1,0 +1,74 @@
+import { AppStatus, StatusDot } from '@/components/AppStatus';
+import { MainButton } from '@/components/MainButton';
+import { Button } from '@/components/ui/button';
+import { useHub } from '@/hub';
+import { hasButton, linksShown, rowNotes, rowTitle } from '@/lib/appList';
+import { appLabel } from '@/lib/appView';
+import { mainAction } from '@/lib/mainAction';
+import { cn } from '@/lib/utils';
+import type { App } from '@/lib/types';
+
+const MAIN = 'h-11 rounded-lg';
+
+/**
+ * An app in the list: a button that leads to its page, with its main button beside it. An app with several links
+ * unfolds once they can be opened, into its own row and one per link.
+ */
+export function AppRow({ app, find, allLinks, onToggleLinks, onOpen }: {
+  app: App; find: string; allLinks: boolean; onToggleLinks: () => void; onOpen: () => void;
+}) {
+  const hub = useHub();
+  const busy = hub.busy[app.id];
+  const label = appLabel(app);
+  const action = mainAction(app, busy, app.routes[0], location.hostname);
+  const unfolded = app.routes.length > 1 && (action.kind === 'open' || action.kind === 'none');
+  const { before, after } = rowNotes(app, { error: hub.actionError[app.id], busy, now: Date.now() }, find, unfolded);
+  const button = !unfolded && hasButton(app);
+  const row = (
+    <div className={cn('grid min-h-[58px] items-center gap-x-2 py-1.5', button ? 'grid-cols-[minmax(0,1fr)_auto] pr-2' : 'grid-cols-[minmax(0,1fr)]')}>
+      <button
+        type="button"
+        data-row={app.id}
+        onClick={onOpen}
+        className={cn(
+          'group grid min-h-[46px] w-full min-w-0 grid-cols-[10px_minmax(0,1fr)] content-center items-center gap-x-2.5 rounded-lg py-1 pl-3.5 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset',
+          !button && 'pr-3.5',
+        )}
+      >
+        <StatusDot app={app} />
+        <span className="relative truncate font-semibold underline decoration-muted-foreground/55 decoration-1 underline-offset-4 group-hover:decoration-current">{rowTitle(app)}<span className="sr-only">, </span></span>
+        <span className="col-start-2 truncate text-[13px] text-muted-foreground tabular-nums"><AppStatus app={app} before={before} after={after} /></span>
+      </button>
+      {button && <MainButton app={app} action={action} name={label} quiet className={MAIN} />}
+    </div>
+  );
+  const shell = 'border-t first:border-t-0';
+  if (!unfolded) return <div data-still={`app:${app.id}`} className={shell}>{row}</div>;
+  const { links, more } = linksShown(app, find, allLinks);
+  return (
+    <div data-still={`app:${app.id}`} role="group" aria-label={`${label}, ${app.routes.length} links`} className={cn(shell, 'bg-muted/45')}>
+      {row}
+      <div className="-mt-1 ml-[18px] border-l-2 pb-1.5">
+        {links.map((route) => (
+          <div key={`${route.name}\u0000${route.path}`} className="grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 py-0.5 pr-2 pl-3">
+            <span className="line-clamp-2 text-sm leading-tight wrap-anywhere">{route.name}</span>
+            <MainButton app={app} action={mainAction(app, busy, route, location.hostname)} name={`${route.name}, ${label}`} quiet className={MAIN} />
+          </div>
+        ))}
+        {more > 0 && (
+          <div className="min-h-12 py-0.5 pr-2 pl-3">
+            <Button
+              variant="link"
+              className="h-11 px-0 text-foreground underline"
+              aria-expanded={allLinks}
+              aria-label={allLinks ? `Show fewer links of ${label}` : `Show ${more} more links of ${label}`}
+              onClick={onToggleLinks}
+            >
+              {allLinks ? 'Show fewer' : `Show ${more} more links`}
+            </Button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

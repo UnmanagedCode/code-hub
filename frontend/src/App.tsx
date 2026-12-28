@@ -1,51 +1,49 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useRef } from 'react';
 import { Announcer } from '@/components/Announcer';
 import { AppList } from '@/components/AppList';
-import { Header } from '@/components/Header';
+import { AppPage } from '@/components/AppPage';
+import { HoldStill } from '@/components/HoldStill';
 import { OpenPage } from '@/components/OpenPage';
-import { Toolbar } from '@/components/Toolbar';
+import { ReorderPins } from '@/components/ReorderPins';
 import { HubProvider, useHub } from '@/hub';
-import { parseDirectLink } from '@/lib/directLink';
-import type { SortKey } from '@/lib/types';
-
-function Footer() {
-  const { updatedAt } = useHub();
-  return <footer className="pb-2 text-center text-xs text-muted-foreground">{updatedAt && `updated ${updatedAt.toLocaleTimeString()}`}</footer>;
-}
+import { useAppList } from '@/lib/useAppList';
+import { useClosedSections } from '@/lib/useClosedSections';
+import { useDialogHold } from '@/lib/useDialogHold';
+import { usePlace, type Places } from '@/lib/usePlace';
 
 const replacePage = (url: string) => location.replace(url);
 
+/** The page for the place, and the list's state, which outlives a visit to any other place. */
+function Shown({ places: { place, openApp, openReorder, toList }, goTo }: { places: Places; goTo: (url: string) => void }) {
+  const { data } = useHub();
+  const list = useAppList(place.kind === 'reorder');
+  const { closed, toggleSection } = useClosedSections();
+  if (place.kind === 'link') return <OpenPage key={JSON.stringify(place.link)} link={place.link} goTo={goTo} onLeave={toList} />;
+  const reorder = place.kind === 'reorder' && data;
+  return (
+    <HoldStill place={place.kind === 'app' ? `app:${place.id}` : reorder ? 'reorder' : 'list'}>
+      {place.kind === 'app' ? <AppPage id={place.id} onOpen={openApp} onBack={toList} />
+        : reorder ? <ReorderPins list={list} onDone={toList} />
+        : <AppList list={list} closed={closed} onToggleSection={toggleSection} onOpen={openApp} onReorder={openReorder} />}
+    </HoldStill>
+  );
+}
+
 /** `goTo` leaves the page for an app, keeping it out of the tab's history. */
 export function App({ goTo = replacePage }: { goTo?: (url: string) => void }) {
-  const [link, setLink] = useState(() => parseDirectLink(location.search));
-  // Back, and code-conductor taking an open frame to another link.
-  useEffect(() => {
-    const onPop = () => setLink(parseDirectLink(location.search));
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, []);
-  const toList = useCallback(() => {
-    history.pushState(null, '', location.pathname);
-    setLink(null);
-  }, []);
-  const [sort, setSort] = useState<SortKey>('edited');
+  const places = usePlace();
+  const page = useRef<HTMLElement>(null);
+  useDialogHold(page);
+  const { place } = places;
+  const link = place.kind === 'link' ? place.link.app : null;
   return (
-    <HubProvider watched={link?.app}>
-      {/* While a pinned card is moved, scroll anchoring would shift the page at every reorder. */}
-      <main className="has-[[data-moving]]:[overflow-anchor:none] mx-auto flex min-h-full max-w-[var(--cc-session-width,42rem)] flex-col gap-3 p-3 sm:p-4">
-        {link ? (
-          <OpenPage key={JSON.stringify(link)} link={link} goTo={goTo} onLeave={toList} />
-        ) : (
-          <>
-            <Header />
-            <Toolbar sort={sort} onSort={setSort} />
-            <div className="flex-1">
-              <AppList sort={sort} />
-            </div>
-            <Footer />
-          </>
-        )}
-        <Announcer key={link?.app ?? null} only={link?.app} />
+    <HubProvider watched={link}>
+      <main ref={page} className="mx-auto min-h-full max-w-[var(--cc-session-width,42rem)] p-3 [overflow-anchor:none] sm:p-4">
+        {/* A session width of `none` would pull a row's name and button apart. */}
+        <div className="mx-auto max-w-[45rem]">
+          <Shown places={places} goTo={goTo} />
+        </div>
+        <Announcer only={place.kind === 'app' ? place.id : link} />
       </main>
     </HubProvider>
   );

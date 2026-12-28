@@ -218,7 +218,7 @@ test('onChange listeners hear every child exit with the app id: crash, self-exit
   await waitFor(() => heard.includes('exit-self'));
   const rt = runner.runtime('exit-self');
   assert.equal(rt.status, 'exited');
-  assert.equal(rt.reason, 'start command exited (code=0, signal=null)');
+  assert.equal(rt.reason, 'exited with code 0');
   assert.ok(rt.error.startsWith(`${rt.reason}\n`), rt.error);
 
   const stopped = await runner.start({ id: 'exit-stop', path: dir, manifest: { start: fakeAppCmd(), healthPath: null, readyWhen: null } }, await allocatePort());
@@ -241,7 +241,7 @@ test('a child that exits after readiness carries the end of its log', async (t) 
   await fs.writeFile(gate, '');
   await waitFor(() => runner.runtime('later').status === 'exited');
   const rt = runner.runtime('later');
-  assert.equal(rt.reason, 'start command exited (code=7, signal=null)');
+  assert.equal(rt.reason, 'exited with code 7');
   assert.equal(rt.error, `${rt.reason}\n${rt.output.slice(-runner.CRASH_TAIL_CHARS)}`);
   assert.ok(rt.output.endsWith('LAST-WORDS\n'));
   assert.equal(rt.outputTruncated, true);
@@ -482,7 +482,7 @@ test('an exit while unconfirmed is a crash with its output', { skip: process.pla
   writeFileSync(gate, 'go');
   await waitFor(() => runner.runtime('lateexit').status === 'crashed');
   const rt = runner.runtime('lateexit');
-  assert.equal(rt.reason, 'start command exited (code=3, signal=null)');
+  assert.equal(rt.reason, 'exited with code 3');
   assert.match(rt.error, /before-limit\nafter-limit/);
   assert.deepEqual(openFdsOf(appLog.logFile('lateexit')), []);
 });
@@ -558,6 +558,18 @@ test('waitGone stays false while only a non-leader member of the group lives', a
   assert.equal(await runner.waitGone(leader.pid, 50), false);
 });
 
+// Invariant: a child that a signal ended is said to be stopped by that signal, not to have exited with a code.
+test('a child killed by a signal names the signal as its reason', async (t) => {
+  const root = await mkRoot();
+  t.after(() => rmRoot(root));
+  const dir = await mkProject(root, 'app', null);
+  const rec = await runner.start({ id: 'killed', path: dir, manifest: { start: 'exec sleep 60', healthPath: null, readyWhen: 'never-printed' } }, await allocatePort());
+  t.after(() => runner.stop({ id: 'killed', pgid: rec.pgid }));
+  process.kill(rec.pid, 'SIGKILL');
+  assert.equal(await rec.settled, 'crashed');
+  assert.equal(runner.runtime('killed').reason, 'stopped by SIGKILL');
+});
+
 // Pins: stop() SIGKILLs the group on the group's liveness, not the leader's — a
 // member that ignores SIGTERM outlives an already-exited leader unless it is
 // escalated, so the group is gone within the stop wait.
@@ -601,7 +613,7 @@ test('a crashed child reports reason and outputTruncated; error keeps reason + t
   };
 
   const small = await crash('small', 5000);
-  assert.equal(small.reason, 'start command exited (code=1, signal=null)');
+  assert.equal(small.reason, 'exited with code 1');
   assert.equal(small.error, `${small.reason}\n${small.output.slice(-runner.CRASH_TAIL_CHARS)}`);
   assert.equal(small.outputTruncated, false);
 
