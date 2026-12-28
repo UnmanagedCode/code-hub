@@ -9,6 +9,8 @@ import { cn } from '@/lib/utils';
 import type { App } from '@/lib/types';
 
 const MAIN = 'h-11 rounded-lg';
+/** The fill of a row under the pointer, and of the one whose app is open, which wins. For the element that is, or holds, the `aria-current` one. */
+export const ROW_FILL = 'hover:bg-foreground/5 [&:is([aria-current],:has([aria-current]))]:bg-primary/10';
 /** The main button at the right of the name, or under it where there is little room. */
 const WITH_BUTTON = 'grid-cols-[minmax(0,1fr)] gap-y-1 @min-[14rem]:grid-cols-[minmax(0,1fr)_auto]';
 
@@ -27,14 +29,14 @@ export function AppRow({ app, current, find, allLinks, onToggleLinks, onOpen }: 
   const { before, after } = rowNotes(app, { error: hub.actionError[app.id], busy, now: Date.now() }, find, unfolded);
   const button = !unfolded && hasButton(app);
   const row = (
-    <div className={cn('grid min-h-[58px] items-center gap-x-2 py-1.5', button ? `${WITH_BUTTON} pr-2` : 'grid-cols-[minmax(0,1fr)]')}>
+    <div className={cn('grid min-h-[58px] items-center gap-x-2 py-1.5', ROW_FILL, button ? `${WITH_BUTTON} pr-2` : 'grid-cols-[minmax(0,1fr)]')}>
       <button
         type="button"
         data-row={app.id}
         aria-current={current ? 'page' : undefined}
         onClick={onOpen}
         className={cn(
-          'group grid min-h-[46px] w-full min-w-0 grid-cols-[10px_minmax(0,1fr)] content-center items-center gap-x-2.5 rounded-lg py-1 pl-3.5 text-left outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset aria-[current]:bg-accent aria-[current]:shadow-[inset_3px_0_0_var(--primary)]',
+          'group grid min-h-[46px] w-full min-w-0 grid-cols-[10px_minmax(0,1fr)] content-center items-center gap-x-2.5 rounded-lg py-1 pl-3.5 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset',
           !button && 'pr-3.5',
         )}
       >

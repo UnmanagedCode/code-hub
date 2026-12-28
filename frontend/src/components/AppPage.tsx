@@ -1,6 +1,7 @@
 import { ArrowLeftIcon, GitBranchIcon, PinIcon, XIcon } from 'lucide-react';
 import { NoListing, ROWS } from '@/components/AppList';
 import { AppLog } from '@/components/AppLog';
+import { ROW_FILL } from '@/components/AppRow';
 import { AppSettings } from '@/components/AppSettings';
 import { AppStatus, StatusDot } from '@/components/AppStatus';
 import { FootNotices } from '@/components/FootNotices';
@@ -19,6 +20,7 @@ import { rowTitle } from '@/lib/appList';
 import { appLabel, controlsFor, failure, isUp, metaItems, readinessNotice, type MetaItem } from '@/lib/appView';
 import { canPin } from '@/lib/pins';
 import type { App } from '@/lib/types';
+import { cn } from '@/lib/utils';
 
 function Meta({ item }: { item: MetaItem }) {
   switch (item.kind) {
@@ -85,7 +87,7 @@ function Versions({ app, onOpen }: { app: App; onOpen: (id: string) => void }) {
             type="button"
             aria-current={v.id === app.id ? 'page' : undefined}
             onClick={() => onOpen(v.id)}
-            className="grid min-h-[58px] w-full grid-cols-[10px_minmax(0,1fr)] content-center items-center gap-x-2.5 border-t px-3.5 py-2 text-left outline-none first:border-t-0 hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset aria-[current]:bg-accent"
+            className={cn('grid min-h-[58px] w-full grid-cols-[10px_minmax(0,1fr)] content-center items-center gap-x-2.5 border-t px-3.5 py-2 text-left outline-none first:border-t-0 focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset', ROW_FILL)}
           >
             <StatusDot app={v} />
             <span className="font-semibold">{v.isWorktree ? rowTitle(v) : 'Main checkout'}<span className="sr-only">, </span></span>
