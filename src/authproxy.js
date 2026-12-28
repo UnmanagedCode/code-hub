@@ -43,7 +43,7 @@ import { credsMatch, shareCookies, withHubCookie } from './shareCookies.js';
 // While the app isn't serving there is no target: past the gate, requests and
 // upgrades get 503 and nothing is connected to.
 
-const REALM = 'code-hub share';
+export const REALM = 'code-hub share';
 
 function isAuthed(req, expected) {
   const h = req.headers['authorization'] || '';
