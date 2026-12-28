@@ -4,19 +4,29 @@ import { HOLD_MS } from '@/lib/hold';
 import { DIALOG } from '@/lib/useDialogHold';
 
 type Boxes = Map<Element, DOMRect>;
+/** Where something was: an element of the page, and its top on screen. */
+interface Spot { el: Element; top: number }
 interface Before {
   scroll: number;
+  /** On an app's page: the part in use, with the control last used in it and its heading. */
+  part: { name: string; used: Spot; heading: Spot } | null;
   /** The row or heading that is to keep its place on screen, and its top; null when the page's scroll position is to stay. */
   anchor: { key: string; top: number } | null;
   controls: Boxes;
   /** The focused element, and the app it belongs to. */
   focused: Element | null;
   app: string | undefined;
+  /** Whether it was in a notice at the foot of the screen. */
+  foot: boolean;
 }
 
-const CONTROL = 'a, button, input, select';
+const CONTROL = 'a, button, input, select, label';
 const STILL = '[data-still]';
 const BAR = '[data-bar]';
+const PART = 'section[data-part]';
+const FOOT = '[data-foot]';
+const STRIP = '[data-strip]';
+const topOf = (el: Element) => el.getBoundingClientRect().top;
 const keyOf = (el: Element | null | undefined) => el?.closest<HTMLElement>(STILL)?.dataset.still;
 const contains = (b: DOMRect, x: number, y: number) => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom;
 const same = (a: Boxes, b: Boxes) => a.size === b.size && [...a].every(([el, was]) => {
@@ -29,7 +39,7 @@ const inList = (place: string) => place === 'list' || place === 'reorder';
 /**
  * Keeps a tap from landing on something that has just moved under it. Whatever its content changes to, the row in use
  * keeps its place on screen (with none in use, the search and Refresh do, or once these are scrolled away the first row in
- * view), a control that is new to its spot takes no tap for a moment, and a focus whose control went
+ * view; on an app's page, the part in use), a control that is new to its spot takes no tap for a moment, and a focus whose control went
  * away is handed on. `place` names what shows, `asked` the app that a dialog is about: its row is the one in use until the
  * page itself is pressed again. Its parent must hold all the state that can change the layout.
  */
@@ -42,8 +52,12 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
   private pointer: { x: number; y: number } | null = null;
   /** The app the last dialog was about. */
   private asked: string | undefined;
+  /** The control last pressed or focused. */
+  private used: Element | null = null;
   /** What a click is being handled for. */
   private clicked: string | undefined;
+  /** A label's click is on its way to the label's own control. */
+  private byLabel = false;
   /** The controls as they were before each recent change. */
   private kept: { at: number; controls: Boxes }[] = [];
 
@@ -57,7 +71,12 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
     if (!document.querySelector(DIALOG)) this.asked = undefined;
   };
 
+  private onFocus = (e: FocusEvent) => {
+    if (e.target instanceof Element && this.root.current!.contains(e.target)) this.used = e.target;
+  };
+
   componentDidMount() {
+    window.addEventListener('focusin', this.onFocus);
     window.addEventListener('pointerdown', this.onPointer, true);
     window.addEventListener('pointermove', this.onPointer, true);
     window.addEventListener('pointercancel', this.forgetPointer, true);
@@ -66,6 +85,7 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
   }
 
   componentWillUnmount() {
+    window.removeEventListener('focusin', this.onFocus);
     window.removeEventListener('pointerdown', this.onPointer, true);
     window.removeEventListener('pointermove', this.onPointer, true);
     window.removeEventListener('pointercancel', this.forgetPointer, true);
@@ -74,16 +94,22 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
 
   getSnapshotBeforeUpdate(): Before {
     const focused = this.root.current!.contains(document.activeElement) ? document.activeElement : null;
-    return { scroll: window.scrollY, anchor: this.anchor(focused), controls: this.controls(), focused, app: keyOf(focused) };
+    return { scroll: window.scrollY, part: this.part(), anchor: this.anchor(focused), controls: this.controls(), focused, app: keyOf(focused), foot: !!focused?.closest(FOOT) };
   }
 
   componentDidUpdate({ place: was }: { place: string }, _: unknown, before: Before) {
     const { place, asked } = this.props;
     if (asked) this.asked = asked;
     // Within Reorder its own drag code scrolls.
-    if (!inList(was) || !inList(place)) hold(this.room!, height(0));
-    else if (!(was === 'reorder' && place === 'reorder')) this.keepPlace(before);
-    if (was === place && before.focused && !before.focused.isConnected && document.activeElement === document.body) this.handOn(before.app);
+    if (was !== place && !(inList(was) && inList(place))) hold(this.room!, height(0));
+    else if (inList(place) && !(was === 'reorder' && place === 'reorder')) this.keepPlace(before);
+    const lost = was === place && before.focused && !before.focused.isConnected && document.activeElement === document.body;
+    if (lost) this.handOn(before);
+    if (was === place && !inList(place)) {
+      this.keepPart(before);
+      // Whoever uses a keyboard is to see where the focus went.
+      if (lost && !this.pointer) document.activeElement!.scrollIntoView({ block: 'nearest' });
+    }
     const now = performance.now();
     this.kept = this.kept.filter((k) => now - k.at < HOLD_MS);
     if (!same(before.controls, this.controls())) this.kept.push({ at: now, controls: before.controls });
@@ -116,19 +142,71 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
 
   /** Scrolls the anchor back to where it was, with room under the content when the page has become too short for that. */
   private keepPlace({ anchor, scroll }: Before) {
+    this.scrollTo(() => {
+      const el = this.still(anchor?.key);
+      return el ? topOf(el) + window.scrollY - anchor!.top : scroll;
+    });
+  }
+
+  /** The part of an app's page that is in use, if any of it is on screen. */
+  private part(): Before['part'] {
+    const part = this.used?.isConnected ? this.used.closest<HTMLElement>(PART) : null;
+    const heading = part?.querySelector('h2');
+    const box = part?.getBoundingClientRect();
+    if (!heading || !box || box.bottom <= 0 || box.top >= window.innerHeight) return null;
+    return { name: part!.dataset.part!, used: { el: this.used!, top: topOf(this.used!) }, heading: { el: heading, top: topOf(heading) } };
+  }
+
+  private partOf(was: Before['part']) {
+    return was && this.root.current!.querySelector<HTMLElement>(`[data-part="${CSS.escape(was.name)}"]`);
+  }
+
+  /**
+   * Keeps the control in use, else the heading of its part, where it was on screen. When the control has gone and the part no
+   * longer reaches to its place, or its heading has the focus instead, the part shows from its start.
+   */
+  private keepPart({ part: was, scroll, focused }: Before) {
+    const section = this.partOf(was);
+    const heading = section?.querySelector('h2');
+    const inView = (top: number) => top >= 0 && top < window.innerHeight;
+    const focus = document.activeElement;
+    const moved = !!section && focus !== focused && section.contains(focus) && !focus!.matches('[data-main]');
+    this.scrollTo(() => {
+      const from = window.scrollY;
+      // As in the list: with the page's start on screen it stays, so that a notice there is not scrolled away.
+      const start = this.root.current!.querySelector('h1');
+      if (!heading || (start && topOf(start) + from - scroll >= 0)) return scroll;
+      if (was!.used.el.isConnected && inView(was!.used.top)) return topOf(was!.used.el) + from - was!.used.top;
+      if (inView(was!.heading.top)) return topOf(heading) + from - was!.heading.top;
+      const gone = !was!.used.el.isConnected && !was!.used.el.matches('[data-main]');
+      const reaches = section!.getBoundingClientRect().bottom + from - scroll > was!.used.top;
+      if (!gone || (moved && focus !== heading && reaches)) return scroll;
+      return topOf(heading) + from - (parseFloat(getComputedStyle(heading).scrollMarginTop) || 0);
+    });
+    if (section && !was!.used.el.isConnected) this.used = moved ? focus : heading!;
+    if (moved) focus!.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** Scrolls to where `target` says, with room under the content when the page has become too short for that. */
+  private scrollTo(where: () => number) {
     const plenty = 2 * window.innerHeight;
     hold(this.room!, height(plenty));
-    const el = this.still(anchor?.key);
-    const target = Math.max(0, el ? el.getBoundingClientRect().top + window.scrollY - anchor!.top : scroll);
+    const target = Math.max(0, where());
     const spare = document.documentElement.scrollHeight - window.innerHeight - target;
     if (Math.abs(target - window.scrollY) >= 1) window.scrollTo(0, target);
     hold(this.room!, height(target > 0 ? Math.max(0, Math.ceil(plenty - spare)) : 0));
   }
 
-  private handOn(app: string | undefined) {
+  /**
+   * The focus stays near where it was: the strip that a notice at the foot was in, the part of an app's page, the app. That
+   * strip is no control: the notice goes by itself, while Enter may be pressed again, and what is above it can be any app's.
+   */
+  private handOn({ app, part, foot }: Before) {
+    const root = this.root.current!;
     const own = this.still(app);
-    const to = own?.querySelector<HTMLElement>('[data-main]') ?? own?.querySelector<HTMLElement>('[data-row]')
-      ?? this.root.current!.querySelector<HTMLElement>('h1');
+    const near = this.partOf(part);
+    const to = (foot ? root.querySelector<HTMLElement>(STRIP) : null) ?? near?.querySelector<HTMLElement>('[data-main]') ?? near?.querySelector('h2') ?? own?.querySelector<HTMLElement>('[data-main]') ?? own?.querySelector<HTMLElement>('[data-row]')
+      ?? root.querySelector<HTMLElement>('h1');
     to?.focus({ preventScroll: true });
   }
 
@@ -156,14 +234,20 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
 
   private onClick = (e: MouseEvent) => {
     const control = this.controlOf(e);
-    if (!control) return;
+    // A click that a label hands on has the label's place, and the label has been judged by then.
+    if (!control || this.byLabel) return;
     if (this.justCame(control, e)) {
       e.preventDefault();
       e.stopPropagation();
       return;
     }
     this.clicked = keyOf(control);
-    setTimeout(() => { this.clicked = undefined; });
+    this.used = control;
+    this.byLabel = control instanceof HTMLLabelElement;
+    setTimeout(() => {
+      this.clicked = undefined;
+      this.byLabel = false;
+    });
   };
 
   render() {

@@ -350,8 +350,8 @@ test('a settings file that becomes unreadable before readiness is reported on th
 
 // Invariant: one share operation per app at a time — a share overlapping an
 // in-flight auto-share is refused, exactly one tunnel child ever runs, and
-// Unshare kills it.
-test('a manual share overlapping an in-flight auto-share is refused; one child, and Unshare kills it', async (t) => {
+// Stop sharing kills it.
+test('a manual share overlapping an in-flight auto-share is refused; one child, and Stop sharing kills it', async (t) => {
   const { root, base } = await boot(t);
   const cf = gatedCloudflared(t, root);
   await j(base, 'PUT', '/api/apps/app/settings', { autoShare: { mode: 'tunnel' } });
@@ -587,9 +587,9 @@ test('a tunnel share abandoned by a restart kills its child and leaves the new r
   assert.equal((await cf.pids()).length, 1);
 });
 
-// Invariant: an Unshare that lands while a share is still starting cancels it:
-// the app doesn't end up shared after the Unshare, and the share's child dies.
-test('Unshare during an in-flight share cancels it: no share afterwards, no child left', async (t) => {
+// Invariant: Stop sharing that lands while a share is still starting cancels it:
+// the app doesn't end up shared after the Stop sharing, and the share's child dies.
+test('Stop sharing during an in-flight share cancels it: no share afterwards, no child left', async (t) => {
   const { root, base } = await boot(t);
   const cf = gatedCloudflared(t, root);
   await j(base, 'POST', '/api/apps/app/start');
@@ -601,7 +601,7 @@ test('Unshare during an in-flight share cancels it: no share afterwards, no chil
   await cf.open();
   const res = await sharing;
   assert.equal(res.status, 409);
-  assert.match(res.body.error, /cancelled by an unshare/);
+  assert.match(res.body.error, /cancelled by Stop sharing/);
   await waitFor(() => !pidAlive(child));
   assert.equal((await getApp(base)).tunnel, null);
   assert.equal((await j(base, 'POST', '/api/apps/app/share', { mode: 'lan', tls: false })).status, 200); // nothing left holding the slot
@@ -609,10 +609,10 @@ test('Unshare during an in-flight share cancels it: no share afterwards, no chil
 
 // --- Round 3 ---
 
-// Invariant: a deliberate Unshare while an auto-share is still starting is not
+// Invariant: a deliberate Stop sharing while an auto-share is still starting is not
 // an auto-share failure — the card ends unshared with nothing to report, and
 // the cancelled share's child dies.
-test('Unshare during an in-flight auto-share leaves no failure on the card', async (t) => {
+test('Stop sharing during an in-flight auto-share leaves no failure on the card', async (t) => {
   const { root, base } = await boot(t);
   const cf = gatedCloudflared(t, root);
   await j(base, 'PUT', '/api/apps/app/settings', { autoShare: { mode: 'tunnel' } });

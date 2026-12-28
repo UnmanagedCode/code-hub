@@ -10,6 +10,8 @@ import { createServer } from '../server.js';
 import * as appManager from '../src/appManager.js';
 import { qrSvg } from '../src/qr.js';
 import { storeRoot } from '../src/projects.js';
+import { logFile } from '../src/appLog.js';
+import { OUTPUT_CAP } from '../src/runner.js';
 import { READY_MATCH_DEADLINE_MS } from '../src/readyWhen.js';
 import net from 'node:net';
 import { localIPv4s } from '../src/net.js';
@@ -909,12 +911,12 @@ const funnelPidOf = async (id) => {
 };
 
 // Invariant: a listing that notices a shared app has died keeps its record and
-// shows the share paused; Unshare then kills the funnel, frees its slot and lets
+// shows the share paused; Stop sharing then kills the funnel, frees its slot and lets
 // the record go. The record is the ONLY place a funnel child's pid is written
 // down, so dropping it with the share alive would strand the funnel. Driven
 // through an ADOPTED record (live pid, no runner runtime): an app started in
 // this process reports 'crashed'/'exited' instead.
-test('list() keeps a dead adopted app while it is shared, and Unshare kills its funnel', async (t) => {
+test('list() keeps a dead adopted app while it is shared, and Stop sharing kills its funnel', async (t) => {
   const root = await mkRoot();
   const appChild = spawn('sleep', ['30'], { detached: true, stdio: 'ignore' });
   t.after(async () => {
@@ -1060,9 +1062,9 @@ test('a dead holder does not block the next share even with no poll in between',
 });
 
 // Invariant: Start on a shared app whose process died hands the live funnel to
-// the new record, so the link is unchanged and Unshare still reaches the child
+// the new record, so the link is unchanged and Stop sharing still reaches the child
 // and frees its Funnel port.
-test('starting an app whose process died keeps its live funnel, which Unshare then ends', async (t) => {
+test('starting an app whose process died keeps its live funnel, which Stop sharing then ends', async (t) => {
   const root = await mkRoot();
   await mkProject(root, 'app', { start: fakeAppCmd() }, { git: true });
   await mkProject(root, 'other', { start: fakeAppCmd() }, { git: true });
@@ -1978,4 +1980,45 @@ test('fixed-port LAN share: where the holder probe cannot run, an exposure warni
   const ungated = await fetch(`http://${lanIp}:${port}/`);
   assert.equal(ungated.status, 200);
   assert.equal(await ungated.text(), 'ok');
+});
+
+// Invariant: an app's page reads the end of its latest run's output at any time: while it runs, after a stop, with its
+// manifest broken since; empty before a first start; and an id that is no app's is refused.
+test('GET /log: running, stopped, broken manifest, never started, unknown', async (t) => {
+  const root = await mkRoot();
+  const dir = await mkProject(root, 'app', { start: `echo hello-from-app; ${fakeAppCmd()}` });
+  await mkProject(root, 'idle', { start: fakeAppCmd() });
+  const { server, base } = await boot(root);
+  t.after(async () => { await appManager.stop('app').catch(() => {}); server.close(); await rmRoot(root); });
+  const log = (id) => j(base, 'GET', `/api/apps/${encodeURIComponent(id)}/log`);
+
+  assert.deepEqual(await log('idle'), { status: 200, body: { text: '', cut: false } });
+  for (const id of ['nope', '../state', 'constructor']) assert.equal((await log(id)).status, 404, id);
+
+  await j(base, 'POST', '/api/apps/app/start');
+  await waitFor(async () => (await log('app')).body.text.includes('hello-from-app'));
+  assert.equal((await log('app')).body.cut, false);
+  await j(base, 'POST', '/api/apps/app/stop');
+  assert.match((await log('app')).body.text, /hello-from-app/);
+  await fs.writeFile(path.join(dir, '.hub.json'), '{ broken');
+  const broken = await log('app');
+  assert.equal(broken.status, 200);
+  assert.match(broken.body.text, /hello-from-app/);
+});
+
+// Invariant: a long log comes as its last OUTPUT_CAP bytes and says that it was cut, wherever a rotation has split it.
+test('GET /log: a long log is cut to its end, across a rotation too', async (t) => {
+  const root = await mkRoot();
+  await mkProject(root, 'app', { start: fakeAppCmd() });
+  const { server, base } = await boot(root);
+  t.after(async () => { server.close(); await rmRoot(root); });
+  const file = logFile('app');
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const read = async () => (await j(base, 'GET', '/api/apps/app/log')).body;
+  const long = `${'x'.repeat(OUTPUT_CAP)}THE-END`;
+  await fs.writeFile(file, long);
+  assert.deepEqual(await read(), { text: long.slice(-OUTPUT_CAP), cut: true });
+  await fs.writeFile(`${file}.1`, 'before ');
+  await fs.writeFile(file, 'after');
+  assert.deepEqual(await read(), { text: 'before after', cut: true });
 });

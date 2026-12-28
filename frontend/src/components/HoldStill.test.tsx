@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createPortal } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -31,6 +31,8 @@ const tabReturn = () => act(async () => {
 });
 const row = (id: string) => document.querySelector<HTMLElement>(`[data-row="${id}"]`)!;
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
+
+const tap = (list: ReturnType<typeof fakeList>, el: Element) => { const { x, y } = list.middle(el); let hit!: Element; act(() => { hit = list.tap(x, y); }); return { x, y, hit }; };
 
 describe('the tap guard', () => {
   const pressed = vi.fn();
@@ -87,6 +89,32 @@ describe('the tap guard', () => {
     expect(press('c')).toBe(true);
   });
 
+  // Invariant: a label counts as a control of its own: one that was there passes its tap on to its field, though that lies elsewhere, and a new one doesn't.
+  it('a label', () => {
+    const chosen = vi.fn();
+    const choice = (...names: string[]) => (
+      <HoldStill place="list">
+        {names.map((name) => <label key={name} data-name={name}>{name}<input type="radio" name="x" onChange={() => chosen(name)} /></label>)}
+      </HoldStill>
+    );
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const i = [...document.querySelectorAll('label')].findIndex((l) => l === this || l === this.parentElement);
+      return i < 0 ? new DOMRect(0, 0, 0, 0) : new DOMRect(i * 100, 0, this.tagName === 'LABEL' ? 100 : 10, 50);
+    });
+    const { rerender } = render(choice('a', 'b'));
+    rerender(choice('a', 'b', 'c'));
+    const tap = (name: string) => act(() => {
+      const el = document.querySelector<HTMLElement>(`[data-name=${name}]`)!;
+      const where = { bubbles: true, cancelable: true, clientX: el.getBoundingClientRect().x + 60, clientY: 25, detail: 1 };
+      // A browser gives the click it makes on the field the label's place; happy-dom may give it none.
+      if (el.dispatchEvent(new MouseEvent('click', where)) && !chosen.mock.calls.length) el.querySelector('input')!.dispatchEvent(new MouseEvent('click', where));
+    });
+    tap('c');
+    expect(chosen).not.toHaveBeenCalled();
+    tap('b');
+    expect(chosen.mock.calls).toStrictEqual([['b']]);
+  });
+
   // Invariant: a commit that moves nothing holds nothing back.
   it('a change that moves nothing', () => {
     const { rerender } = render(shown('a', 'b'));
@@ -139,7 +167,6 @@ describe('in the app', () => {
     const up = async (id: string) => { set(id, { status: 'running' }); await waitFor(() => expect(waits[id]).toBeTruthy()); await act(async () => waits[id]()); };
     return { ...stub, list, add, set, starts, up };
   }
-  const tap = (list: ReturnType<typeof fakeList>, el: Element) => { const { x, y } = list.middle(el); let hit!: Element; act(() => { hit = list.tap(x, y); }); return { x, y, hit }; };
 
   // Invariant: with two apps starting, the group that unfolds above leaves the touched row where it is, and a tap at once
   // where something new has come presses nothing.
@@ -241,7 +268,7 @@ describe('in the app', () => {
     const top = list.top(target);
     routes['GET api/apps'] = () => json({ error: 'down' }, 502);
     await tabReturn();
-    await screen.findByText(/^Can't reach code-hub/);
+    await screen.findByText(/^Not updated since/);
     expect(list.top(target)).toBe(top);
     expect(searchTop(list)).toBe(0);
   });
@@ -314,6 +341,32 @@ describe('in the app', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  // Invariant: ways to share that appear on a page, each of which shares at once, take no tap that was meant for what stood
+  // there before, anywhere on the screen, and take one after the hold.
+  it.each<[string, Partial<AppT>, Partial<AppT>]>([
+    ['the app has come up', { status: 'starting', startingForMs: 0 }, { status: 'running' }],
+    ['its share has ended', { status: 'running', tunnel: shared('https://s.example') }, { tunnel: null }],
+    ['its auto-share has failed', { status: 'running', autoShareStatus: 'pending' }, { autoShareStatus: 'failed', autoShareError: 'boom' }],
+  ])('the ways to share, when %s', async (_, before, after) => {
+    history.replaceState(null, '', '/?app=web');
+    let now = app({ id: 'web', ...before });
+    const { calls } = stubFetch({ 'GET api/apps': () => json(listing([now])), 'POST api/apps/web/share': () => new Promise<Response>(() => {}), 'GET api/apps/web/settled': () => new Promise<Response>(() => {}), 'GET api/apps/web/settled?until=started': () => new Promise<Response>(() => {}) });
+    const list = fakeList({ viewport: 1000 });
+    stopClock();
+    render(<App />);
+    await screen.findByRole('article', { name: 'web' });
+    passHold();
+    now = { ...now, ...after };
+    await tabReturn();
+    const ways = within(await screen.findByRole('group', { name: 'Share with' })).getAllByRole('button');
+    const writes = () => calls.filter((c) => c.method !== 'GET').map((c) => c.url);
+    for (const way of ways) tap(list, way);
+    expect(writes()).toStrictEqual([]);
+    passHold();
+    tap(list, button(/new address each time/));
+    expect(writes()).toStrictEqual(['api/apps/web/share']);
+  });
+
   // Invariant: Reorder and Done leave the Pinned heading where it is.
   it('into Reorder and out again', async () => {
     const pins = ['a', 'b'];
@@ -339,7 +392,7 @@ describe('the focus', () => {
     const stub = stubFetch({ 'GET api/apps': reply() });
     stopClock();
     render(<App />);
-    await screen.findByRole('button', { name: search ? 'Settings' : says(/^web, /) });
+    await screen.findByRole('button', { name: search ? 'Edit settings' : says(/^web, /) });
     passHold();
     return { ...stub, reply };
   }
@@ -413,6 +466,7 @@ describe('the focus', () => {
     button('Stop').focus();
     act(() => { (document.activeElement as HTMLElement).click(); });
     const confirm = await screen.findByRole('button', { name: 'Stop and end share' });
+    passHold();
     confirm.focus();
     act(() => { confirm.click(); });
     await waitFor(() => expect(screen.queryByRole('button', { name: /^Stop/, hidden: true })).toBeNull());
@@ -428,5 +482,143 @@ describe('the focus', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: /^Stop/ })).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 })));
     expect(document.querySelector('[data-main]')).toBeNull();
+  });
+});
+
+describe('the part of an app\'s page in use', () => {
+  const URL = 'https://s.example';
+  const live = shared(URL, { kind: 'lan' });
+  const many = links('web', 3);
+  async function mount(over: Partial<AppT>, extra: Record<string, unknown> = {}, viewport = 400, search = '?app=web') {
+    history.replaceState(null, '', `/${search}`);
+    let now = app({ id: 'web', status: 'running', routes: many, ...over });
+    const stub = stubFetch({ 'GET api/apps': () => json(listing([now, app({ id: 'api' })], { tailscaleAvailable: true })), ...extra });
+    const list = fakeList({ viewport });
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) {
+      const { top, bottom } = this.getBoundingClientRect();
+      if (top < 0) window.scrollBy(0, top);
+      else if (bottom > viewport) window.scrollBy(0, bottom - viewport);
+    });
+    vi.spyOn(window, 'scrollBy').mockImplementation(((_: number, y: number) => window.scrollTo(0, window.scrollY + y)) as typeof window.scrollBy);
+    stopClock();
+    render(<App />);
+    if (search) await screen.findByRole('article', { name: 'web' });
+    else await screen.findByRole('button', { name: /^Start api/ });
+    passHold();
+    return { ...stub, list, set: (more: Partial<AppT>) => { now = { ...now, ...more }; } };
+  }
+  const heading = (name: string) => screen.getByRole('heading', { name });
+  const scrollTo = (list: ReturnType<typeof fakeList>, el: Element, top: number) => window.scrollTo(0, window.scrollY + list.top(el) - top);
+  const byKey = async (el: HTMLElement) => {
+    act(() => el.focus());
+    await userEvent.setup().keyboard('{Enter}');
+  };
+  const onScreen = (list: ReturnType<typeof fakeList>, el: Element) => list.top(el) >= 0 && list.top(el) < 400;
+
+  // Invariant: after Stop sharing the section stays where it was on screen, and with its start scrolled away it shows from
+  // there, so that the ways to share are in view.
+  it.each([['in view', 60], ['scrolled away', -150]])('Stop sharing, its heading %s', async (_, top) => {
+    const page: Awaited<ReturnType<typeof mount>> = await mount({ tunnel: live }, { 'DELETE api/apps/web/share': () => { page.set({ tunnel: null }); return json({ id: 'web' }); } });
+    const { list } = page;
+    scrollTo(list, heading('On other devices'), top);
+    expect(list.top(heading('On other devices'))).toBe(top);
+    tap(list, button('Stop sharing'));
+    const ways = within(await screen.findByRole('group', { name: 'Share with' })).getAllByRole('button');
+    await waitFor(() => expect(list.top(heading('On other devices'))).toBe(Math.max(0, top)));
+    for (const way of ways) expect(onScreen(list, way)).toBe(true);
+  });
+
+  // Invariant: with the page's title on screen nothing scrolls when a notice comes in under it, above the section in use: the
+  // notice is seen, and the section moves down.
+  it('the page at its start stays', async () => {
+    const { list } = await mount({ tunnel: live }, { 'DELETE api/apps/web/share': () => json({ error: 'refused' }, 500) }, 850);
+    window.scrollTo(0, 30);
+    const title = screen.getByRole('heading', { level: 1 });
+    expect([window.scrollY, list.top(title) >= 0]).toStrictEqual([30, true]);
+    const stop = button('Stop sharing');
+    const was = list.top(stop);
+    tap(list, stop);
+    const notice = (await screen.findByText('refused')).closest('[role=alert]')!;
+    expect(list.top(notice)).toBeGreaterThan(list.top(title));
+    expect(list.top(stop)).toBeGreaterThan(was);
+    expect(window.scrollY).toBe(30);
+  });
+
+  // Invariant: the focus stays in the section: after Edit on the form's first field, after Cancel and Save on Edit, and after
+  // what replaces its controls on its heading; each of them on screen.
+  it('the focus: Edit, Cancel, Edit, Save, Stop sharing, a Funnel port', async () => {
+    const page: Awaited<ReturnType<typeof mount>> = await mount({ tunnel: live }, {
+      'PATCH api/apps/web/share/credentials': () => json({ ...live, username: 'alice' }),
+      'DELETE api/apps/web/share': () => { page.set({ tunnel: null }); return json({ id: 'web' }); },
+      'POST api/apps/web/share': () => new Promise<Response>(() => {}),
+    });
+    const at = async (el: () => Element) => {
+      await waitFor(() => expect(document.activeElement).toBe(el()));
+      expect(onScreen(page.list, el())).toBe(true);
+    };
+    await byKey(button('Edit'));
+    await at(() => screen.getByRole('checkbox', { name: 'Authentication' }));
+    await byKey(button('Cancel'));
+    await at(() => button('Edit'));
+    await byKey(button('Edit'));
+    act(() => button('Save').focus());
+    fireEvent.submit(screen.getByRole('form', { name: 'Edit share login' })); // as every click's default ends here
+    await at(() => button('Edit'));
+    await byKey(button('Stop sharing'));
+    await screen.findByRole('group', { name: 'Share with' });
+    await at(() => heading('On other devices'));
+    await byKey(button(/same address each time/));
+    await byKey(button(':8443'));
+    await at(() => heading('On other devices'));
+  });
+
+  // Invariant: Retry on the stale notice keeps the focus for as long as the notice is there; then it stays at the foot of the
+  // screen, and so does the page.
+  it('Retry on the stale notice', async () => {
+    const { list, routes } = await mount({ tunnel: live });
+    const good = routes['GET api/apps'];
+    routes['GET api/apps'] = () => json({ error: 'down' }, 502);
+    await tabReturn();
+    window.scrollTo(0, 100_000);
+    const { scrollY } = window;
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    await byKey(retry);
+    await act(async () => {});
+    await waitFor(() => expect(retry.getAttribute('aria-disabled')).toBeNull());
+    expect(document.activeElement).toBe(retry);
+    routes['GET api/apps'] = good;
+    await byKey(retry);
+    await waitFor(() => expect(retry.isConnected).toBe(false));
+    expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Notices' }));
+    expect(window.scrollY).toBeGreaterThanOrEqual(scrollY - 50); // the notice's own line
+  });
+
+  // Invariant: Enter pressed again after a Retry that worked sends nothing and changes nothing, whatever stands above the notice:
+  // a way to share, Stop, or in the list an app's Start or a section's heading.
+  it.each<[string, string, string | RegExp]>([
+    ['a way to share', '?app=web', /same address each time/],
+    ['a way that shares at once', '?app=web', /Devices on this network/],
+    ['Stop', '?app=web', 'Stop'],
+    ['an app\'s Start', '', /^Start api/],
+    ['a section\'s heading', '', /^Other apps/],
+  ])('Enter again after Retry, under %s', async (_, search, name) => {
+    const { list, routes, calls } = await mount({}, {}, 300, search);
+    const good = routes['GET api/apps'];
+    routes['GET api/apps'] = () => json({ error: 'down' }, 502);
+    await tabReturn();
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    scrollTo(list, button(name), 250); // the last line that is whole on screen
+    const whole = [...document.querySelectorAll('main :is(a, button)')].filter((el) => { const top = list.top(el); return el !== retry && top >= 0 && top <= 250 && list.middle(el).y > 0; });
+    expect(whole).toContain(button(name));
+    expect(list.top(button(name))).toBe(Math.max(...whole.map(list.top)));
+    routes['GET api/apps'] = good;
+    await byKey(retry);
+    await waitFor(() => expect(retry.isConnected).toBe(false));
+    passHold();
+    const before = [calls.length, document.querySelector('main')!.innerHTML];
+    await userEvent.setup().keyboard('{Enter}');
+    await act(async () => {});
+    expect([calls.length, document.querySelector('main')!.innerHTML]).toStrictEqual(before);
+    expect(followed).toStrictEqual([]);
   });
 });

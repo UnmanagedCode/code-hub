@@ -73,7 +73,7 @@ export async function run({ id, gen, settled, isCurrent, readConfig, share }) {
     await share(cfg);
     finish(id, gen, null);
   } catch (e) {
-    // Cancelled by a deliberate Unshare (the share error says so): not a
+    // Cancelled by a deliberate Stop sharing (the share error says so): not a
     // failure, nothing to report.
     if (e.unshared) return finish(id, gen, null);
     // Shared by someone else while this one failed (a manual share landing as

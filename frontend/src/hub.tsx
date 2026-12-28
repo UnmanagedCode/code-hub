@@ -6,12 +6,12 @@ import { isMoot, isUp } from '@/lib/appView';
 import { applyCredSave, planCredSave, stepRequest, type SaveStep } from '@/lib/shareSave';
 import { credDraftFor, pruneDrafts } from '@/lib/shareState';
 import type { HubSettingsPatch } from '@/lib/hubSettingsForm';
-import type { SettingsPatch } from '@/lib/settingsForm';
+import { settingsDraftFor, settingsPatch, type SettingsDraft } from '@/lib/settingsForm';
 import { dropMove, visiblePins, withMove, type PinPlace } from '@/lib/pins';
 import { reachesBridge, useBridgeChecked } from '@/lib/bridgeCheck';
 import { onTap, type Question } from '@/lib/shareQuestion';
 import { useApps, type AppsFeed } from '@/lib/useApps';
-import type { CredDraft, ShareKind, ShareState, Tunnel } from '@/lib/types';
+import type { App, AppLog, CredDraft, LogState, ShareKind, ShareState, Tunnel } from '@/lib/types';
 
 /** The control an app's in-flight action belongs to (its button shows the spinner; the pin controls only dim). */
 export type BusyAction = 'start' | 'stop' | 'restart' | 'share' | 'unshare' | 'save' | 'pin';
@@ -25,9 +25,27 @@ export interface ActionError {
 /** A pinned app being moved: by pointer, by keyboard, or dropped and not yet in a listing. */
 export type OpenPinMove = PinPlace & { phase: 'drag' | 'keys' | 'saving' };
 
+/** An app's settings being edited: what is typed, the stored ones that it started from, whether it is being saved, and why the last save was refused. */
+export interface SettingsEdit {
+  from: App['settings'];
+  draft: SettingsDraft;
+  saving: boolean;
+  error: string | null;
+}
+
 export interface Hub extends AppsFeed {
   share: Record<string, ShareState>;
   credEdit: Record<string, CredDraft>;
+  /** The route whose link and QR code an app's share shows, by its key (`PanelLink`). */
+  shareRoute: Record<string, string>;
+  chooseShareRoute: (id: string, key: string) => void;
+  /** The apps whose page shows the direct links of its several links. */
+  directLinks: Record<string, true>;
+  toggleDirectLinks: (id: string) => void;
+  /** The logs asked for on the apps' pages. */
+  logs: Record<string, LogState>;
+  /** Loads the end of an app's log, once: nothing follows it. */
+  loadLog: (id: string) => Promise<void>;
   /** Changes when the list's order is to be worked out anew. */
   orderKey: number;
   /** Loads the listing and then, if one arrived, has the list's order worked out anew. */
@@ -43,7 +61,7 @@ export interface Hub extends AppsFeed {
   closeQuestion: () => void;
   /** Shares the app this way, starting it first when it is down; the project remembers it. `ends`: the URL of the app's link that the question said this ends. */
   choose: (id: string, mode: ShareKind, ends: string | null) => Promise<void>;
-  /** Sets how the project's other devices open it; null: ask. Throws to its caller, like `saveSettings`. */
+  /** Sets how the project's other devices open it; null: ask. Throws to its caller, which shows the error in place. */
   setOpenVia: (id: string, mode: ShareKind | null) => Promise<void>;
   stop: (id: string) => Promise<void>;
   restart: (id: string) => Promise<void>;
@@ -58,10 +76,8 @@ export interface Hub extends AppsFeed {
   cancelPin: () => void;
   /** Drops a pinned app at a place and closes the move once the new listing is in; false when the server refused it. */
   movePin: (id: string, to: number) => Promise<boolean>;
-  chooseShare: (id: string) => void;
-  /** Opens the picker's Funnel port row (tailscale picked, port not yet). */
-  chooseFunnelPort: (id: string) => void;
-  cancelShare: (id: string) => void;
+  /** Unfolds the Funnel ports to share on, or folds them. */
+  toggleFunnelPorts: (id: string) => void;
   /** `funnelPort` is sent for a tailscale share; without it the server shares on its default port. */
   doShare: (id: string, mode: ShareKind, funnelPort?: number) => Promise<void>;
   unshare: (id: string) => Promise<void>;
@@ -69,9 +85,15 @@ export interface Hub extends AppsFeed {
   updateDraft: (id: string, patch: Partial<CredDraft>) => void;
   cancelEdit: (id: string) => void;
   saveEdit: (id: string, shared: Tunnel, kind: ShareKind) => Promise<void>;
-  /** PUTs the app's settings, then reloads the listing. Throws to its caller, which shows the error in place. */
-  saveSettings: (id: string, body: SettingsPatch) => Promise<void>;
-  /** PUTs the hub-wide settings, then reloads the listing. Throws to its caller, like `saveSettings`. */
+  /** The open settings forms. */
+  settingsEdit: Record<string, SettingsEdit>;
+  /** Opens an app's settings form, seeded with what is stored now. */
+  editSettings: (id: string) => void;
+  updateSettings: (id: string, patch: Partial<SettingsDraft>) => void;
+  cancelSettings: (id: string) => void;
+  /** PUTs what the draft changed, reloads the listing and closes the form; a refused save keeps it open. */
+  saveSettings: (id: string) => Promise<void>;
+  /** PUTs the hub-wide settings, then reloads the listing. Throws to its caller, like `setOpenVia`. */
   saveHubSettings: (body: HubSettingsPatch) => Promise<void>;
   dismissError: (id: string) => void;
 }
@@ -105,6 +127,10 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
   const [question, setQuestion] = useState<Question | null>(null);
   const [share, setShare] = useState<Record<string, ShareState>>({});
   const [credEdit, setCredEdit] = useState<Record<string, CredDraft>>({});
+  const [shareRoute, setShareRoute] = useState<Record<string, string>>({});
+  const [settingsEdit, setSettingsEdit] = useState<Record<string, SettingsEdit>>({});
+  const [directLinks, setDirectLinks] = useState<Record<string, true>>({});
+  const [logs, setLogs] = useState<Record<string, LogState>>({});
   const [orderKey, setOrderKey] = useState(0);
   // Set by a pin action: the first load after this many sorts the list, whichever brings a listing.
   const [sortAfter, setSortAfter] = useState<number | null>(null);
@@ -131,14 +157,21 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
   shareRef.current = share;
   const credEditRef = useRef(credEdit);
   credEditRef.current = credEdit;
+  const settingsEditRef = useRef(settingsEdit);
+  settingsEditRef.current = settingsEdit;
 
   useEffect(() => {
     if (!data) return;
-    setCredEdit((drafts) => {
+    const pruned = <T,>(drafts: Record<string, T>) => {
       const next = { ...drafts };
       pruneDrafts(next, data.apps);
       return Object.keys(next).length === Object.keys(drafts).length ? drafts : next;
-    });
+    };
+    setCredEdit(pruned);
+    setShareRoute(pruned);
+    setDirectLinks(pruned);
+    setLogs(pruned);
+    setSettingsEdit(pruned);
   }, [data]);
 
   // A share response stands in for the listing only until the listing has the
@@ -266,9 +299,12 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
       setPinMove((m) => (m?.id === id && m.phase === 'saving' ? null : m));
       return made;
     },
-    chooseShare: (id: string) => setShareFor(id, { choosing: true }),
-    chooseFunnelPort: (id: string) => setShareFor(id, { choosing: true, funnel: true }),
-    cancelShare: (id: string) => setShareFor(id, undefined),
+    toggleFunnelPorts: (id: string) => {
+      const s = shareRef.current[id];
+      setShareFor(id, typeof s === 'object' && 'funnel' in s ? undefined : { funnel: true });
+    },
+    chooseShareRoute: (id: string, key: string) => setShareRoute((m) => ({ ...m, [id]: key })),
+    toggleDirectLinks: (id: string) => setDirectLinks((m) => (m[id] ? omit(m, id) : { ...m, [id]: true })),
     doShare: async (id: string, mode: ShareKind, funnelPort?: number) => {
       setShareFor(id, 'loading');
       try {
@@ -298,9 +334,41 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
       if (result.error) throw result.error;
       setCredEdit((m) => omit(m, id));
     }),
-    saveSettings: async (id: string, body: SettingsPatch) => {
-      await api(appPath(id, 'settings'), json('PUT', body));
-      await refresh();
+    loadLog: async (id: string) => {
+      setLogs((m) => ({ ...m, [id]: { loading: true, log: m[id]?.log ?? null, error: null } }));
+      // An app that left the listing meanwhile stays forgotten.
+      const done = (over: Partial<LogState>) => setLogs((m) => (m[id] ? { ...m, [id]: { ...m[id], loading: false, ...over } } : m));
+      try {
+        done({ log: await api<AppLog>(appPath(id, 'log'), { cache: 'no-store' }) });
+      } catch (e) {
+        done({ error: message(e) });
+      }
+    },
+    editSettings: (id: string) => {
+      const app = dataRef.current?.apps.find((a) => a.id === id);
+      if (app) setSettingsEdit((m) => ({ ...m, [id]: { draft: settingsDraftFor(app), from: app.settings, saving: false, error: null } }));
+    },
+    updateSettings: (id: string, patch: Partial<SettingsDraft>) =>
+      setSettingsEdit((m) => (m[id] ? { ...m, [id]: { ...m[id], draft: { ...m[id].draft, ...patch } } } : m)),
+    cancelSettings: (id: string) => setSettingsEdit((m) => omit(m, id)),
+    saveSettings: async (id: string) => {
+      const app = dataRef.current?.apps.find((a) => a.id === id);
+      const edit = settingsEditRef.current[id];
+      if (!app || !edit || edit.saving) return;
+      const now = (over: Partial<SettingsEdit>) => setSettingsEdit((m) => (m[id] ? { ...m, [id]: { ...m[id], ...over } } : m));
+      // Against what the form was filled with: a field that another device has changed since, and that nobody touched here, is not sent back. Whether there is a password to forget is as it is now.
+      const body = settingsPatch(edit.draft, { ...app, settings: { ...edit.from, hasPassword: app.settings.hasPassword } });
+      if (body) {
+        now({ saving: true, error: null });
+        try {
+          await api(appPath(id, 'settings'), json('PUT', body));
+        } catch (e) {
+          now({ saving: false, error: message(e) });
+          return;
+        }
+        await refresh();
+      }
+      setSettingsEdit((m) => omit(m, id));
     },
     saveHubSettings: async (body: HubSettingsPatch) => {
       await api('api/hub-settings', json('PUT', body));
@@ -310,6 +378,6 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
   }), [action, clearShare, press, reach, refresh, setShareFor, start]);
 
   const pinOrder = pinMove ? withMove(storedPins, pinMove) : storedPins;
-  const hub: Hub = { ...feed, data, question, share, credEdit, orderKey, reload, busy, actionError, pinMove, pinOrder, ...actions };
+  const hub: Hub = { ...feed, data, question, share, credEdit, shareRoute, directLinks, logs, settingsEdit, orderKey, reload, busy, actionError, pinMove, pinOrder, ...actions };
   return <HubContext.Provider value={hub}>{children}</HubContext.Provider>;
 }

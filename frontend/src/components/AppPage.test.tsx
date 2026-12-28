@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FEEDBACK_MS } from './CopyButton';
@@ -6,7 +6,7 @@ import { App } from '@/App';
 import { parseDirectLink } from '@/lib/directLink';
 import { PASSWORD_MASK, pausedNotice } from '@/lib/shareState';
 import type { App as AppT, HubEnvironment, RelayInfo, Tunnel } from '@/lib/types';
-import { app, isOff, json, link, listing, passHold, says, stubFetch } from '@/test/fixtures';
+import { app, here, isOff, json, link, listing, passHold, says, shared, stubFetch } from '@/test/fixtures';
 
 const EVIL_HTML = '<img src=x onerror="alert(1)">';
 const EVIL_SCRIPT = '<script>alert(1)</script>';
@@ -55,8 +55,8 @@ describe('content renders as text', () => {
       tunnel: { kind: 'lan', url: js, urls: [js, data], auth: false, links: [link(js, { urls: [js, data], openUrl: data })] },
     }));
     expect(otherLinks(container)).toHaveLength(0);
-    expect(screen.getAllByText(js).length).toBeGreaterThanOrEqual(2);
-    expect(screen.getAllByText(data).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText(js)).toHaveLength(1);
+    expect(screen.getAllByText(data)).toHaveLength(1);
     expect(screen.queryByRole('link', { name: /open/i })).toBeNull();
   });
 
@@ -68,7 +68,7 @@ describe('content renders as text', () => {
       tunnel: { kind: 'lan', url: 'http://192.0.2.1:6000/', auth: false, links: [link('http://192.0.2.1:6000/', { urls: ['http://192.0.2.1:6000/', 'http://198.51.100.1:6000/'] })] },
     }));
     const links = [...container.querySelectorAll('a')];
-    expect(links.length).toBeGreaterThanOrEqual(5);
+    expect(links.length).toBeGreaterThanOrEqual(4);
     for (const a of links) {
       expect(a.getAttribute('target')).toBe('_blank');
       expect(a.getAttribute('rel')).toBe('noopener noreferrer');
@@ -77,14 +77,41 @@ describe('content renders as text', () => {
 });
 
 describe('route URLs', () => {
-  // Invariant: the backend decides the primary URL — here the bridge address — and the page opens it as given,
-  // listing only the other addresses beside it.
-  it('Open goes to the listing\'s first URL, and the rest show as secondary links', async () => {
-    await renderPage(app({ id: 'web', status: 'ready', routes: [{ name: 'Main', path: '/', urls: ['http://172.17.0.2:5000/', 'http://10.0.0.5:5000/'] }] }));
-    const routes = screen.getByRole('list', { name: 'Links' });
-    expect(screen.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe('http://172.17.0.2:5000/');
-    const hrefs = otherLinks(routes).filter((a) => a.dataset.main === undefined).map((a) => a.getAttribute('href'));
-    expect(hrefs).toEqual(['http://172.17.0.2:5000/', 'http://10.0.0.5:5000/']);
+  const routes = [{ name: 'Main', path: '/', urls: ['http://172.17.0.2:5000/', 'http://10.0.0.5:5000/'] }];
+  // Invariant: the page shows one address, the one that its Open leads to, and what several links have in common only once; the machine's others, which nobody has tried, it leaves out.
+  it('the address that opens here, and no other', async () => {
+    await renderPage(app({ id: 'web', status: 'ready', routes }));
+    const opens = screen.getByRole('link', { name: 'Open' }).getAttribute('href');
+    expect(opens).toBe('http://172.17.0.2:5000/');
+    const addresses = (el: HTMLElement) => el.textContent!.match(/http:\/\/[\d.:]+/g);
+    expect(addresses(pageOf('web'))).toStrictEqual(['http://172.17.0.2:5000']);
+    cleanup();
+    await renderPage(app({ id: 'web', status: 'ready', routes: [...routes, { name: 'Editor', path: '/edit', urls: ['http://172.17.0.2:5000/edit', 'http://10.0.0.5:5000/edit'] }] }));
+    expect(addresses(pageOf('web'))).toStrictEqual(['http://172.17.0.2:5000']);
+  });
+  // Invariant: a device that doesn't reach the app itself, or may not, is given none of its addresses.
+  it.each(['no', 'unknown', 'check'] as const)('none where the app is reached directly: %s', async (direct) => {
+    const { container } = await renderPage(app({ id: 'web', status: 'ready', routes, tunnel: shared('https://s.example'), here: here({ direct, link: 'yes' }) }));
+    expect(container.textContent).not.toMatch(/172\.17\.0\.2|10\.0\.0\.5/);
+  });
+  // Invariant: while the app is shared each route hands out its own link of the share, by a button that names the route; without a share, or with a link that is refused, there is none.
+  it('Copy share link per route', async () => {
+    const user = userEvent.setup();
+    const two = [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }, { name: 'Editor', path: '/edit', urls: ['http://127.0.0.1:5000/edit'] }];
+    const tunnel = shared('https://s.example', {}, '/', '/edit');
+    const { unmount } = await renderPage(app({ id: 'web', status: 'running', routes: two, tunnel }));
+    for (const [i, name] of ['Main', 'Editor'].entries()) {
+      await user.click(screen.getByRole('button', { name: `Copy share link to ${name}` }));
+      expect(await navigator.clipboard.readText()).toBe(tunnel.links[i].openUrl);
+    }
+    unmount();
+    const none = async (over: Partial<AppT>) => {
+      const page = await renderPage(app({ id: 'web', status: 'running', routes: two, ...over }));
+      expect(screen.queryByRole('button', { name: /^Copy share link to/ })).toBeNull();
+      page.unmount();
+    };
+    await none({});
+    await none({ tunnel: { ...tunnel, links: tunnel.links.map((l) => ({ ...l, openUrl: 'javascript:alert(1)' })) } });
   });
 });
 
@@ -94,11 +121,16 @@ it('gives no address of an app that is down, which would lead nowhere', async ()
 });
 
 describe('direct links', () => {
-  // Invariant: each route has its own direct link, in a new tab, and a Copy for the same address.
+  // Invariant: each route has its own direct link, in a new tab, and a Copy for the same address. Those of several routes are
+  // folded away until they are asked for, and stay unfolded through a visit to the list.
   it('one per route, with a Copy', async () => {
     const user = userEvent.setup();
     const routes = [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }, { name: 'Editor', path: '/edit?a=1&b=x y', urls: ['http://127.0.0.1:5000/edit?a=1&b=x%20y'] }];
     await renderPage(app({ id: 'web:feat', name: 'web', isWorktree: true, branch: 'feat', status: 'running', routes }));
+    expect(screen.queryByRole('link', { name: /^Direct link/ })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Direct links' }));
+    await user.click(screen.getByRole('button', { name: 'Back to list' }));
+    await user.click(await screen.findByRole('button', { name: says(/^feat, /) }));
     for (const r of routes) {
       const a = screen.getByRole('link', { name: `Direct link to ${r.name}` }) as HTMLAnchorElement;
       expect(parseDirectLink(new URL(a.href).search)).toStrictEqual({ app: 'web:feat', route: r.path });
@@ -121,7 +153,7 @@ describe('direct links', () => {
 });
 
 describe('share panel', () => {
-  const shared = (over: Partial<AppT> = {}) => app({
+  const web = (over: Partial<AppT> = {}) => app({
     id: 'web', status: 'running',
     tunnel: { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'real-pass', passwordIsDefault: true, links: [link('https://x.trycloudflare.com', { openUrl: 'https://x.trycloudflare.com/?__hubauth=T', qrSvg: QR })] },
     ...over,
@@ -129,7 +161,7 @@ describe('share panel', () => {
 
   // Invariant: the QR is an <img> of a data: SVG, so the server's markup never enters the DOM (no live svg[onload]).
   it('the QR is a data: image, and no svg[onload] reaches the DOM', async () => {
-    const { container } = await renderPage(shared());
+    const { container } = await renderPage(web());
     const img = screen.getByRole('button', { name: 'Enlarge QR code' }).querySelector('img')!;
     expect(img.getAttribute('src')).toMatch(/^data:image\/svg\+xml;charset=utf-8,/);
     expect(document.querySelector('svg[onload]')).toBeNull();
@@ -140,12 +172,12 @@ describe('share panel', () => {
   // and focus returns to the thumbnail.
   it('keyboard: Tab to the QR, Enter opens "Scan to open", Escape closes and focus returns', async () => {
     const user = userEvent.setup();
-    await renderPage(shared());
+    await renderPage(web());
     const thumb = screen.getByRole('button', { name: 'Enlarge QR code' });
     for (let i = 0; i < 40 && document.activeElement !== thumb; i++) await user.tab();
     expect(document.activeElement).toBe(thumb);
     await user.keyboard('{Enter}');
-    const dialog = await screen.findByRole('dialog', { name: 'Scan to open' });
+    const dialog = await screen.findByRole('dialog', { name: /^Scan to open / });
     expect(within(dialog).getByRole('img', { name: 'QR code for https://x.trycloudflare.com' })).toBeTruthy();
     expect(within(dialog).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('https://x.trycloudflare.com/?__hubauth=T');
     await user.keyboard('{Escape}');
@@ -157,7 +189,7 @@ describe('share panel', () => {
   it('Copy writes the real password, shows Copied, then reverts', async () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-    await renderPage(shared());
+    await renderPage(web());
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     expect(screen.getByText(PASSWORD_MASK)).toBeTruthy();
     expect(screen.queryByText('real-pass')).toBeNull();
@@ -172,8 +204,8 @@ describe('share panel', () => {
   // Invariant: a refused clipboard write says so instead of claiming success.
   it('a failed copy says Copy failed', async () => {
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn(async () => { throw new Error('denied'); }) } });
-    await renderPage(shared());
-    const copy = screen.getByRole('button', { name: 'Copy link' });
+    await renderPage(web());
+    const copy = screen.getByRole('button', { name: 'Copy share link' });
     await act(async () => { fireEvent.click(copy); });
     expect(copy.textContent).toBe('Copy failed');
   });
@@ -189,12 +221,10 @@ function expectOnlyRealButtons(scope: Element) {
 }
 
 describe('refused URLs', () => {
-  // Invariant: a refused URL is listed as plain text once, with nothing to open: the main button is off.
-  it('a refused route URL shows as text with no link', async () => {
+  // Invariant: a refused URL leaves nothing to open: no link, and the main button is off.
+  it('a refused route URL gives no link', async () => {
     await renderPage(app({ id: 'x', status: 'running', routes: [{ name: 'Main', path: '/', urls: ['javascript:alert(1)'] }] }));
     const c = pageOf('x');
-    const routes = within(c).getByRole('list', { name: 'Links' });
-    expect(within(routes).getAllByText('javascript:alert(1)')).toHaveLength(1);
     expect(isOff(within(c).getByRole('button', { name: 'Open' }))).toBe(true);
     expect(otherLinks(c)).toHaveLength(0);
     expectOnlyRealButtons(c);
@@ -211,7 +241,7 @@ describe('refused URLs', () => {
     expect(within(share).queryByText('javascript:alert(1)')).toBeNull();
     expectOnlyRealButtons(share);
     await user.click(within(share).getByRole('button', { name: 'Enlarge QR code' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Scan to open' });
+    const dialog = await screen.findByRole('dialog', { name: /^Scan to open / });
     expect(within(dialog).queryByText(/^Open/)).toBeNull();
     expect(within(dialog).queryByRole('button', { name: /open/i })).toBeNull();
     expect(within(dialog).queryByRole('link', { name: /open/i })).toBeNull();
@@ -232,7 +262,7 @@ describe('share links per route', () => {
   it('one route: no picker', async () => {
     await renderPage(app({ id: 'web', status: 'running', tunnel: { kind: 'tunnel', url: 'https://h.example', auth: true, links: [routeLink('https://h.example', 'Main', '/app/')] } }));
     const share = screen.getByRole('region', { name: 'Share' });
-    expect(within(share).queryByRole('combobox', { name: 'route' })).toBeNull();
+    expect(within(share).queryByRole('radio')).toBeNull();
     expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('https://h.example/app/?__hubauth=T');
   });
 
@@ -250,12 +280,11 @@ describe('share links per route', () => {
     const links = [routeLink(base, 'Main', '/app/', extra), routeLink(base, 'Editor', '/edit', extra)];
     await renderPage(app({ id: 'web', status: 'running', tunnel: { url: base, links, ...tunnel } }));
     const share = screen.getByRole('region', { name: 'Share' });
-    const picker = within(share).getByRole('combobox', { name: 'route' }) as HTMLSelectElement;
-    expect(within(picker).getAllByRole('option').map((o) => o.textContent)).toEqual(['Main', 'Editor']);
-    expect(picker.selectedOptions[0].textContent).toBe('Main');
+    const radios = within(share).getAllByRole('radio') as HTMLInputElement[];
+    expect(radios.map((r) => [r.labels![0].textContent, r.checked])).toStrictEqual([['Main /app/', true], ['Editor /edit', false]]);
     expect(within(share).getByText(`${base}/app/`)).toBeTruthy();
 
-    await user.selectOptions(picker, 'Editor');
+    await user.click(radios[1]);
     expect(within(share).getByText(`${base}/edit`)).toBeTruthy();
     expect(within(share).queryByText(`${base}/app/`)).toBeNull();
     if (extra) {
@@ -263,16 +292,32 @@ describe('share links per route', () => {
       expect(within(share).queryByRole('link', { name: `${extra}/app/` })).toBeNull();
     }
     expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe(`${base}/edit?__hubauth=T`);
-    await user.click(within(share).getByRole('button', { name: 'Copy link' }));
+    await user.click(within(share).getByRole('button', { name: 'Copy share link' }));
     expect(writeText).toHaveBeenCalledWith(`${base}/edit?__hubauth=T`);
     const thumb = within(share).getByRole('button', { name: 'Enlarge QR code' });
     expect(qrIn(thumb)).toContain('Editor');
     await user.click(thumb);
-    const dialog = await screen.findByRole('dialog', { name: 'Scan to open' });
+    // Which app and which route, for whoever holds the phone.
+    const dialog = await screen.findByRole('dialog', { name: 'Scan to open web' });
+    expect(within(dialog).getByText('Editor')).toBeTruthy();
     expect(qrIn(dialog)).toContain('Editor');
     expect(within(dialog).getByRole('img', { name: `QR code for ${base}/edit` })).toBeTruthy();
     expect(within(dialog).getByRole('link', { name: /open/i }).getAttribute('href')).toBe(`${base}/edit?__hubauth=T`);
   });
+});
+
+// Invariant: the page of a live share says who can open it and whether its address lasts, for each way to share.
+it.each<[string, Partial<Tunnel>, Partial<AppT>, RegExp, RegExp]>([
+  ['Tailscale', { kind: 'tailscale' }, {}, /^Anyone with the link$/, /^Same address each time/],
+  ['Cloudflare', { kind: 'tunnel' }, {}, /^Anyone with the link$/, /^New address each time/],
+  ['the network', { kind: 'lan', proxyPort: 40000 }, {}, /^Devices on this network$/, /^New address each time/],
+  ['the network, on the app\'s own port', { kind: 'lan', proxyPort: 4100 }, { manifestPort: 4100 }, /^Devices on this network$/, /^Same address each time/],
+  ['the network, without a login', { kind: 'lan', proxyPort: 40000, auth: false }, {}, /without a login$/, /^New address each time/],
+])('a live share by %s: who can open it, and how long its address lasts', async (_, tunnel, over, who, address) => {
+  await renderPage(app({ id: 'web', status: 'running', tunnel: shared('https://s.example', tunnel), ...over }));
+  const share = within(screen.getByRole('region', { name: 'Share' }));
+  expect(share.getByText(who)).toBeTruthy();
+  expect(share.getByText(address)).toBeTruthy();
 });
 
 describe('share links of an unconfirmed app', () => {
@@ -281,25 +326,37 @@ describe('share links of an unconfirmed app', () => {
     const links = ['/app/', '/edit'].map((path) => link(`https://h.example${path}`, { name: path, path, openUrl: `https://h.example${path}?__hubauth=T` }));
     await renderPage(app({ id: 'web', status: 'unconfirmed', error: 'no answer from /up after 30s', tunnel: { kind: 'tunnel', url: 'https://h.example', auth: true, links } }));
     const share = screen.getByRole('region', { name: 'Share' });
-    expect(within(share).getByRole('combobox', { name: 'route' })).toBeTruthy();
+    expect(within(share).getAllByRole('radio')).toHaveLength(2);
     expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('https://h.example/app/?__hubauth=T');
-    expect(within(share).getByRole('button', { name: 'Copy link' })).toBeTruthy();
+    expect(within(share).getByRole('button', { name: 'Copy share link' })).toBeTruthy();
   });
+});
+
+// Invariant: an app that is down can't be shared, and says what to do first where that can be done; one on its way says to wait.
+it.each<[string, Partial<AppT>, RegExp | null]>([
+  ['stopped', { status: 'stopped' }, /^Start it to share it/],
+  ['crashed', { status: 'crashed', error: 'boom' }, /^Start it to share it/],
+  ['starting', { status: 'starting' }, /once it is up/],
+  ['stopped, source removed', { status: 'stopped', sourceMissing: true }, null],
+])('%s: no way to share', async (_, over, says) => {
+  await renderPage(app({ id: 'web', ...over }));
+  expect(screen.queryByRole('group', { name: 'Share with' })).toBeNull();
+  expect(screen.queryAllByText(/^Start it to share it|once it is up/).map((el) => says!.test(el.textContent!))).toStrictEqual(says ? [true] : []);
 });
 
 describe('a paused share', () => {
   const url = 'https://h.example';
   const tunnel: Tunnel = { kind: 'tunnel', url, paused: true, auth: true, links: [link(url)] };
 
-  // Invariant: a crashed app's share is visible on its page, offers no link to open, and Unshare ends it.
-  it('shows on a crashed app\'s page, where Unshare ends it', async () => {
+  // Invariant: a crashed app's share is visible on its page, offers no link to open, and Stop sharing ends it.
+  it('shows on a crashed app\'s page, where Stop sharing ends it', async () => {
     const crashed = app({ id: 'web', status: 'crashed', error: 'boom', tunnel });
     await renderPage(crashed);
     const { calls } = stubFetch({ 'GET api/apps': listing([crashed]), 'DELETE api/apps/web/share': { id: 'web', tunnel: null } });
     const share = screen.getByRole('region', { name: 'Share' });
     expect(share.textContent).toContain(url);
     expect(within(share).queryByRole('link')).toBeNull();
-    await userEvent.setup().click(within(share).getByRole('button', { name: 'Unshare' }));
+    await userEvent.setup().click(within(share).getByRole('button', { name: 'Stop sharing' }));
     await waitFor(() => expect(calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.url}`)).toStrictEqual(['DELETE api/apps/web/share']));
   });
 
@@ -309,7 +366,7 @@ describe('a paused share', () => {
     const share = screen.getByRole('region', { name: 'Share' });
     expect(/\bStart\b/.test(share.textContent ?? '')).toBe(promised);
     expect(!!screen.queryByRole('button', { name: 'Start' })).toBe(promised);
-    expect(within(share).getByRole('button', { name: 'Unshare' })).toBeTruthy();
+    expect(within(share).getByRole('button', { name: 'Stop sharing' })).toBeTruthy();
   });
 
   // Invariant: a LAN share on the app's fixed port may be what stops it, so no promise about Start, which stays enabled.
@@ -324,7 +381,7 @@ describe('a paused share', () => {
     await renderPage(app({ id: 'web', status: 'starting', tunnel }));
     const share = screen.getByRole('region', { name: 'Share' });
     expect(within(share).getByText(pausedNotice({ status: 'starting' }, tunnel)!)).toBeTruthy();
-    expect(within(share).getByRole('button', { name: 'Copy link' })).toBeTruthy();
+    expect(within(share).getByRole('button', { name: 'Copy share link' })).toBeTruthy();
   });
 });
 
@@ -369,11 +426,11 @@ describe('control states', () => {
     expect(isOff(btn('Stop'))).toBe(false);
   });
 
-  // Invariant: a shared app has no Share to press.
-  it('no Share while shared', async () => {
+  // Invariant: a shared app offers no way to share it.
+  it('no way to share while shared', async () => {
     await renderPage(app({ id: 'a', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:5001', auth: false, links: [link('http://192.0.2.1:5001')] } }));
-    expect(screen.queryByRole('button', { name: 'Share' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Unshare' })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Share with' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Stop sharing' })).toBeTruthy();
   });
 });
 
@@ -546,7 +603,7 @@ describe('controls of the page', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     routes['GET api/apps'] = () => json({ error: 'down' }, 502);
     await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
-    await screen.findByText(/^Can't reach code-hub/);
+    await screen.findByText(/^Not updated since/);
     expect(screen.getByRole('article', { name: 'web' })).toBeTruthy();
   });
 
@@ -562,6 +619,17 @@ describe('controls of the page', () => {
   });
 });
 
+// Invariant: a page's parts come in one order, whatever the app's state; those that don't apply are left out.
+it.each<[string, Partial<AppT>, string[]]>([
+  ['running', { status: 'running' }, ['Link', 'On other devices', 'Versions', 'Process', 'Log', 'Settings']],
+  ['stopped', {}, ['Link', 'On other devices', 'Versions', 'Log', 'Settings']],
+  ['crashed, with its log', { status: 'crashed', error: 'exited\nline 1' }, ['Link', 'On other devices', 'Versions', 'Settings']],
+  ['always on', { status: 'running', alwaysOn: true }, ['Link', 'On other devices', 'Versions', 'Settings']],
+])('the order of the sections: %s', async (_, over, titles) => {
+  await renderPage(app({ id: 'web', routes: [{ name: 'Main', path: '/', urls: [] }], ...over }), [app({ id: 'web:k', name: 'web', isWorktree: true, branch: 'k' })]);
+  expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toStrictEqual(titles);
+});
+
 describe('versions', () => {
   // Invariant: a project with worktrees lists its main checkout and them, told apart, the current one marked; each leads
   // to its own page, and the list is still one step back.
@@ -571,7 +639,7 @@ describe('versions', () => {
     stubFetch({ 'GET api/apps': listing([app({ id: 'web' }), ...wts, app({ id: 'api' })]) });
     render(<App />);
     await user.click(await screen.findByRole('button', { name: says(/^web, /) }));
-    const versions = () => within(screen.getByRole('heading', { name: 'Versions' }).parentElement!).getAllByRole('button');
+    const versions = () => within(screen.getByRole('heading', { name: 'Versions' }).closest('section')!).getAllByRole('button');
     expect(versions().map((b) => b.textContent)).toStrictEqual(['Main checkout, Not running', 'beta, Not running', 'a, Not running']);
     const current = () => versions().findIndex((b) => b.getAttribute('aria-current') === 'page');
     expect(current()).toBe(0);
@@ -644,19 +712,11 @@ describe('going back', () => {
     vi.restoreAllMocks();
   });
 
-  // Invariant: Escape in a select closes its list in a browser, and does not leave the page.
-  it('Escape in the route picker stays', async () => {
-    await renderPage(app({ id: 'web', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:5001', auth: false, links: [link('http://192.0.2.1:5001'), link('http://192.0.2.1:5001/b', { name: 'B', path: '/b' })] } }));
-    screen.getByRole('combobox').focus();
-    await userEvent.setup().keyboard('{Escape}');
-    expect(screen.getByRole('article', { name: 'web' })).toBeTruthy();
-  });
-
   // Invariant: Escape that closes a dialog, or is pressed in a field, does not leave the page.
   it('Escape in a dialog or a field stays', async () => {
     const user = userEvent.setup();
     await renderPage(app({ id: 'web', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:5001', auth: true, username: 'hub', password: 'pw', links: [link('http://192.0.2.1:5001')] } }));
-    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(screen.getByRole('button', { name: 'Change how other devices open it' }));
     await screen.findByRole('dialog');
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

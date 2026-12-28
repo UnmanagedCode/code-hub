@@ -34,12 +34,17 @@ export function openTarget(route: Route, pageHost: string): string | null {
   return candidates.find(reaches) ?? null;
 }
 
+/** The link that a share has for a route, already signed in; null when there is none to hand out. */
+export function shareLinkOf(tunnel: Tunnel | null, route: Route): string | null {
+  const link = tunnel?.links.find((l) => l.path === route.path && l.name === route.name) ?? tunnel?.links.find((l) => l.path === route.path);
+  return link && safeHref(link.openUrl) ? link.openUrl : null;
+}
+
 /** The link of an app's share for a route, at the page's own host for a network share: its `openUrl` is built on its first address only. */
 export function sharedTarget(tunnel: Tunnel | null, route: Route, pageHost: string): string | null {
-  const link = tunnel?.links.find((l) => l.path === route.path && l.name === route.name) ?? tunnel?.links.find((l) => l.path === route.path);
-  if (!link || !safeHref(link.openUrl)) return null;
-  if (tunnel!.kind !== 'lan') return link.openUrl;
-  const url = new URL(link.openUrl);
+  const link = shareLinkOf(tunnel, route);
+  if (!link || tunnel!.kind !== 'lan') return link;
+  const url = new URL(link);
   url.hostname = pageHost;
   return url.href;
 }

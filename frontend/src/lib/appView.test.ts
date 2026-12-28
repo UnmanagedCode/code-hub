@@ -6,40 +6,20 @@ describe('controlsFor', () => {
   // Invariant: a stopped (or crashed) app has nothing beside the main button.
   it('stopped or crashed: none', () => {
     for (const status of ['stopped', 'crashed'] as const) {
-      expect(controlsFor(app({ status }), false)).toStrictEqual({ stop: null, restart: null, share: null });
+      expect(controlsFor(app({ status }), false)).toStrictEqual({ stop: null, restart: null });
     }
   });
-  // Invariant: Share waits out a start and an auto-share in flight (one share per app at a time), while Stop and
-  // Restart stay available.
-  it('starting or auto-share pending: Share disabled, Stop and Restart enabled', () => {
-    for (const over of [{ status: 'starting' as const }, { status: 'running' as const, autoShareStatus: 'pending' as const }]) {
-      expect(controlsFor(app(over), false)).toStrictEqual({
-        stop: { disabled: false }, restart: { disabled: false }, share: { disabled: true },
-      });
-    }
-    expect(controlsFor(app({ status: 'running', autoShareStatus: 'failed' }), false).share).toStrictEqual({ disabled: false });
-  });
-  // Invariant: a running app offers Stop, Restart and Share; Restart is off with the source gone; busy disables all.
-  it('running: Stop, Restart, Share', () => {
-    for (const status of ['ready', 'running', 'unconfirmed'] as const) {
-      expect(controlsFor(app({ status }), false)).toStrictEqual({
-        stop: { disabled: false }, restart: { disabled: false }, share: { disabled: false },
-      });
+  // Invariant: an app that is starting or up offers Stop and Restart; Restart is off with the source gone; busy disables both.
+  it('starting or up: Stop and Restart', () => {
+    for (const status of ['starting', 'ready', 'running', 'unconfirmed'] as const) {
+      expect(controlsFor(app({ status }), false)).toStrictEqual({ stop: { disabled: false }, restart: { disabled: false } });
     }
     expect(controlsFor(app({ status: 'running', sourceMissing: true }), false).restart).toStrictEqual({ disabled: true });
-    expect(controlsFor(app({ status: 'running' }), true)).toStrictEqual({
-      stop: { disabled: true }, restart: { disabled: true }, share: { disabled: true },
-    });
+    expect(controlsFor(app({ status: 'running' }), true)).toStrictEqual({ stop: { disabled: true }, restart: { disabled: true } });
   });
-  // Invariant: an always-on app (the host conductor) can't be stopped or restarted from here, only shared.
-  it('alwaysOn: Share only', () => {
-    expect(controlsFor(app({ status: 'running', alwaysOn: true }), false)).toStrictEqual({
-      stop: null, restart: null, share: { disabled: false },
-    });
-  });
-  // Invariant: a shared app has no Share to press.
-  it('shared: no Share control', () => {
-    expect(controlsFor(app({ status: 'running', tunnel: { url: 'https://x', links: [] } }), false).share).toBe(null);
+  // Invariant: an always-on app (the host conductor) can't be stopped or restarted from here.
+  it('alwaysOn: none', () => {
+    expect(controlsFor(app({ status: 'running', alwaysOn: true }), false)).toStrictEqual({ stop: null, restart: null });
   });
 });
 

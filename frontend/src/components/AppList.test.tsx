@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { CLOSED_SECTIONS_KEY } from '@/lib/useClosedSections';
 import type { App as AppT } from '@/lib/types';
-import { app, json, listing, passHold, rows, says, stubFetch } from '@/test/fixtures';
+import { app, isOff, json, listing, passHold, rows, says, stubFetch } from '@/test/fixtures';
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); Reflect.deleteProperty(document, 'visibilityState'); });
 
@@ -78,11 +78,34 @@ describe('list states', () => {
     const before = gets(calls);
     await user.click(screen.getByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect(gets(calls)).toBe(before + 1));
-    expect((await screen.findByRole('alert')).textContent).toMatch(/^Can't reach code-hub — showing data from /);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/^Not updated since /);
     expect(screen.getByRole('button', { name: says(/^web, /) })).toBeTruthy();
     routes['GET api/apps'] = listing([app({ id: 'web' })]);
     await user.click(screen.getByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
+  // Invariant: Retry on the stale notice loads again, once however often it is pressed meanwhile, and the notice goes
+  // with the listing that arrives.
+  it('Retry on the stale notice', async () => {
+    const user = userEvent.setup();
+    const { routes, calls } = stubFetch({ 'GET api/apps': listing([app({ id: 'web' })]) });
+    render(<App />);
+    await screen.findByRole('button', { name: says(/^web, /) });
+    routes['GET api/apps'] = () => json({ error: 'down' }, 502);
+    await tabReturn();
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    let answer = () => {};
+    routes['GET api/apps'] = () => new Promise<Response>((r) => { answer = () => r(json(listing([app({ id: 'web' })]))); });
+    const before = gets(calls);
+    passHold();
+    await user.click(retry);
+    expect(isOff(retry)).toBe(true);
+    await user.click(retry);
+    expect(gets(calls)).toBe(before + 1);
+    await act(async () => answer());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull());
+    expect(gets(calls)).toBe(before + 1);
   });
 
   // Invariant: nothing on the page reloads the listing on a timer.
@@ -254,7 +277,7 @@ describe('the order on screen', () => {
     await tabReturn();
     await screen.findByRole('button', { name: says(/^c, Running/) });
     await refresh(() => json({ error: 'down' }, 502));
-    await screen.findByText(/^Can't reach code-hub/);
+    await screen.findByText(/^Not updated since/);
     expect(rows()).toStrictEqual(['a', 'b', 'c']);
     await refresh(listing(three({ c: { status: 'running' } })));
     expect(rows()).toStrictEqual(['c', 'a', 'b']);
@@ -305,7 +328,7 @@ describe('the order on screen', () => {
     await user.click(screen.getByRole('button', { name: says(/^c, /) }));
     routes['GET api/apps'] = () => json({ error: 'down' }, 502);
     await user.click(await screen.findByRole('button', { name }));
-    await screen.findByText(/^Can't reach code-hub/);
+    await screen.findByText(/^Not updated since/);
     await user.click(screen.getByRole('button', { name: 'Back to list' }));
     await screen.findByRole('searchbox');
     await refresh();
@@ -389,7 +412,7 @@ describe('refusals', () => {
     await act(async () => refuse());
     await act(async () => next());
     if (!comes) {
-      await screen.findByText(/^Can't reach code-hub/);
+      await screen.findByText(/^Not updated since/);
       routes['GET api/apps'] = all({});
       await tabReturn();
     }

@@ -219,7 +219,6 @@ export function tlsChanging(editing: CredDraft, shared: Partial<Tunnel>): boolea
 
 export interface ShareMode {
   mode: ShareKind;
-  label: string;
   /** Why the mode can't be picked now, or null when it can. */
   disabledReason: string | null;
 }
@@ -227,9 +226,9 @@ export interface ShareMode {
 // The share picker's modes in order. LAN needs nothing installed.
 export function shareModes(cloudflaredAvailable: boolean, tailscaleAvailable: boolean): ShareMode[] {
   return [
-    { mode: 'lan', label: 'LAN', disabledReason: null },
-    { mode: 'tunnel', label: 'cloudflared', disabledReason: cloudflaredAvailable ? null : 'cloudflared not installed' },
-    { mode: 'tailscale', label: 'tailscale', disabledReason: tailscaleAvailable ? null : 'tailscale not available' },
+    { mode: 'tailscale', disabledReason: tailscaleAvailable ? null : 'tailscale not available' },
+    { mode: 'tunnel', disabledReason: cloudflaredAvailable ? null : 'cloudflared not installed' },
+    { mode: 'lan', disabledReason: null },
   ];
 }
 
@@ -246,6 +245,7 @@ export function shareChooserModes(cloudflaredAvailable: boolean, tailscaleAvaila
 export interface PanelLink {
   key: string;
   name: string;
+  path: string;
   /** The route's primary address, without the sign-in token. */
   url: string;
   /** Its further addresses (the other LAN ones). */
@@ -271,10 +271,8 @@ export function pausedNotice(app: Pick<App, 'status'>, shared: Pick<Tunnel, 'pau
 }
 
 export type SharePanelView =
-  /** The share of an app that is down: its link is kept, and only Unshare is offered. `startResumes`: whether to say that Start brings it back. */
+  /** The share of an app that is down: its link is kept, and only Stop sharing is offered. `startResumes`: whether to say that Start brings it back. */
   | { view: 'paused'; url: string; startResumes: boolean }
-  /** The mode picker; `funnel` when its Funnel port row is open. */
-  | { view: 'choosing'; funnel: boolean }
   | { view: 'loading' }
   | { view: 'error'; error: string }
   /** An auto-share is running for this app's latest start. */
@@ -304,12 +302,11 @@ const shareOnFixedPort = (app: Pick<App, 'port' | 'settings' | 'manifestPort'>, 
   tunnel.kind === 'lan' && tunnel.proxyPort != null && [app.settings.port ?? app.manifestPort, app.port].includes(tunnel.proxyPort);
 
 // What the share panel shows, in precedence order: the paused share of an app
-// that is down, the mode picker, a share in flight, a failed share (over a live app.tunnel too, so the failure is seen),
+// that is down, a share in flight, a failed share (over a live app.tunnel too, so the failure is seen),
 // the live share, an auto-share in flight, a failed auto-share, or nothing.
 // `editing` is whether the app's Edit form is open.
 export function sharePanelView(s: ShareState | undefined, app: Pick<App, 'status' | 'manifestError' | 'sourceMissing' | 'tunnel' | 'port' | 'settings' | 'manifestPort' | 'autoShareStatus' | 'autoShareError'>, editing: boolean, environment: HubEnvironment): SharePanelView {
   if (app.tunnel && app.status !== 'starting' && !isUp(app.status)) return { view: 'paused', url: app.tunnel.url, startResumes: canStart(app) && !shareOnFixedPort(app, app.tunnel) };
-  if (s && typeof s === 'object' && 'choosing' in s) return { view: 'choosing', funnel: !!s.funnel };
   if (s === 'loading') return { view: 'loading' };
   const shared = app.tunnel || (s && typeof s === 'object' && 'url' in s && s.url ? s : null);
   if (s && typeof s === 'object' && 'error' in s && s.error) return { view: 'error', error: s.error };
@@ -327,6 +324,7 @@ export function sharePanelView(s: ShareState | undefined, app: Pick<App, 'status
     links: shared.links.map((l) => ({
       key: JSON.stringify([l.name, l.path]),
       name: l.name,
+      path: l.path,
       url: l.urls[0],
       extraUrls: l.urls.slice(1),
       openUrl: l.openUrl,

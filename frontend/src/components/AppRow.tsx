@@ -9,6 +9,8 @@ import { cn } from '@/lib/utils';
 import type { App } from '@/lib/types';
 
 const MAIN = 'h-11 rounded-lg';
+/** The main button at the right of the name, or under it where there is little room. */
+const WITH_BUTTON = 'grid-cols-[minmax(0,1fr)] gap-y-1 @min-[14rem]:grid-cols-[minmax(0,1fr)_auto]';
 
 /**
  * An app in the list: a button that leads to its page, with its main button beside it. An app with several links
@@ -25,7 +27,7 @@ export function AppRow({ app, find, allLinks, onToggleLinks, onOpen }: {
   const { before, after } = rowNotes(app, { error: hub.actionError[app.id], busy, now: Date.now() }, find, unfolded);
   const button = !unfolded && hasButton(app);
   const row = (
-    <div className={cn('grid min-h-[58px] items-center gap-x-2 py-1.5', button ? 'grid-cols-[minmax(0,1fr)_auto] pr-2' : 'grid-cols-[minmax(0,1fr)]')}>
+    <div className={cn('grid min-h-[58px] items-center gap-x-2 py-1.5', button ? `${WITH_BUTTON} pr-2` : 'grid-cols-[minmax(0,1fr)]')}>
       <button
         type="button"
         data-row={app.id}
@@ -37,9 +39,9 @@ export function AppRow({ app, find, allLinks, onToggleLinks, onOpen }: {
       >
         <StatusDot app={app} />
         <span className="relative truncate font-semibold underline decoration-muted-foreground/55 decoration-1 underline-offset-4 group-hover:decoration-current">{rowTitle(app)}<span className="sr-only">, </span></span>
-        <span className="col-start-2 truncate text-[13px] text-muted-foreground tabular-nums"><AppStatus app={app} before={before} after={after} /></span>
+        <span className="col-start-2 truncate text-[0.8125rem] text-muted-foreground tabular-nums"><AppStatus app={app} before={before} after={after} /></span>
       </button>
-      {button && <MainButton app={app} action={action} name={label} quiet className={MAIN} />}
+      {button && <MainButton app={app} action={action} name={label} quiet className={`${MAIN} ml-[calc(1.5rem+10px)] @min-[14rem]:ml-0`} />}
     </div>
   );
   const shell = 'border-t first:border-t-0';
@@ -50,8 +52,8 @@ export function AppRow({ app, find, allLinks, onToggleLinks, onOpen }: {
       {row}
       <div className="-mt-1 ml-[18px] border-l-2 pb-1.5">
         {links.map((route) => (
-          <div key={`${route.name}\u0000${route.path}`} className="grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 py-0.5 pr-2 pl-3">
-            <span className="line-clamp-2 text-sm leading-tight wrap-anywhere">{route.name}</span>
+          <div key={`${route.name}\u0000${route.path}`} className={`grid min-h-12 items-center gap-x-2 py-0.5 pr-2 pl-3 ${WITH_BUTTON}`}>
+            <span className="text-sm leading-tight wrap-anywhere">{route.name}</span>
             <MainButton app={app} action={mainAction(app, busy, route, location)} name={`${route.name}, ${label}`} quiet className={MAIN} />
           </div>
         ))}

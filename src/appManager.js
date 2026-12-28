@@ -434,7 +434,7 @@ const shareBases = (t) => (t.urls?.length ? t.urls : [t.url]);
 // leaves loopback for the app.
 const ownShareOnPort = (rec, fixedPort) => rec?.tunnel?.kind === 'lan' && rec.tunnel.proxyPort === fixedPort;
 // Only a possibility: an EADDRINUSE in the output can be about another port.
-const ownShareNote = (port) => `If the app could not bind port ${port}, its own LAN share may be what holds it: Unshare frees it`;
+const ownShareNote = (port) => `If the app could not bind port ${port}, its own LAN share may be what holds it: Stop sharing frees it`;
 const hitBusyPort = (rt) => rt?.status === 'crashed' && /EADDRINUSE/.test(rt.output);
 
 // What a dead app's run left to show: its `reason`, and `error`, the reason with
@@ -712,7 +712,7 @@ async function withLifecycle(id, verb, reach = null) {
     if (left?.tunnel && !state.pidAlive(left.pid)) {
       // No promise about Start while the share may be what keeps the app from starting.
       const mayBlock = e.code === 'PORT_IN_USE' && ownShareOnPort(left, e.details.port);
-      e.message += `. Its share is paused: ${mayBlock ? '' : 'starting the app resumes the same link, '}Unshare or Stop ends it`;
+      e.message += `. Its share is paused: ${mayBlock ? '' : 'starting the app resumes the same link, '}Stop sharing or Stop ends it`;
     }
     throw e;
   }
@@ -1076,10 +1076,10 @@ const sharing = new Map();
 
 function abandoned(id, op) {
   const e = new Error(op.cancelled
-    ? `the share of '${id}' was cancelled by an unshare while it was starting`
+    ? `the share of '${id}' was cancelled by Stop sharing while it was starting`
     : `'${id}' was stopped or replaced while its share was starting — share it again`);
   e.statusCode = 409;
-  // A deliberate Unshare is not a failure: autoRun records nothing for it.
+  // A deliberate Stop sharing is not a failure: autoRun records nothing for it.
   if (op.cancelled) e.unshared = true;
   return e;
 }
@@ -1287,7 +1287,7 @@ async function shareRecord(id, op, { mode, auth, tls, funnelPort, pickPort }) {
       // are true, so it is reported in preference to the 409.
       if (!(await tailscale.available())) throw tailscaleUnavailable();
       // Always another app's: shares of one app run one at a time (share()).
-      const e = new Error(`'${blocker}' already has a tailscale share on Funnel port ${funnelPort} — unshare it, or share on another port`);
+      const e = new Error(`'${blocker}' already has a tailscale share on Funnel port ${funnelPort} — stop sharing that app, or share on another port`);
       e.statusCode = 409; throw e;
     }
     // Claim the port's slot SYNCHRONOUSLY — no await between the check above
@@ -1600,6 +1600,12 @@ export async function unregisterApp(id) {
   delete registry[id];
   await writeRegistry(registry);
   return { id, registered: false };
+}
+
+// The end of an app's log, for its page. An app with a broken manifest, or whose source is gone while it runs, has one too.
+export async function readLog(id) {
+  await projectOf(id); // 404 for an id that is no app's
+  return appLog.readEnd(id, runner.OUTPUT_CAP);
 }
 
 // What the MCP list_apps adds for an app: where its output goes, and (from this

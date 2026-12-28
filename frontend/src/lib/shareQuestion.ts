@@ -1,7 +1,7 @@
 // Opening an app on a device that can't reach it: what a tap on the main button does, and the question it may ask.
 
 import { isUp } from './appView';
-import type { App, FunnelPort, ShareKind, Way } from './types';
+import type { App, FunnelPort, ShareKind, Tunnel, Way } from './types';
 
 /** `start`: a plain start. `reach`: the server makes it openable here, by the remembered way. `ask`: how to share it. */
 export type Tap = 'start' | 'reach' | 'ask';
@@ -48,16 +48,62 @@ export interface Choice {
   problem: string | null;
 }
 
-export function choices(ways: Way[], about: Question['about'], funnelPorts: FunnelPort[], id: string): Choice[] {
-  const free = funnelPorts.filter((p) => p.holder === null || p.holder === id).length;
-  const says: Record<ShareKind, [title: string, text: string]> = {
-    tailscale: ['Anyone with the link, same address each time', `Tailscale. ${free} of ${funnelPorts.length} addresses free. It keeps its own while that is free.`],
-    tunnel: ['Anyone with the link, new address each time', 'Cloudflare. You need to send the link again after each stop.'],
-    lan: ['Devices on this network', 'The browser warns about the certificate the first time.'],
+interface WayWords {
+  /** Who can open such a share. */
+  who: string;
+  /** Whether the next one has the same address, in the words of a title, and what that hangs on. */
+  address: string;
+  as?: string;
+}
+/** `ownPort`: a network share on the app's own fixed port. `login`: whether the share asks for one. */
+function wayWords(mode: ShareKind, { ownPort = false, login = true } = {}): WayWords {
+  switch (mode) {
+    case 'tailscale':
+      return { who: 'Anyone with the link', address: 'same address each time', as: 'on this Funnel port' };
+    case 'tunnel':
+      return { who: 'Anyone with the link', address: 'new address each time' };
+    case 'lan':
+      return {
+        who: login ? 'Devices on this network' : 'Anyone on this network, without a login',
+        ...(ownPort ? { address: 'same address each time', as: 'while this computer keeps its network address' } : { address: 'new address each time' }),
+      };
+  }
+}
+
+/** What a live share means for the people it is for: who can open it, whether its address lasts, and whether its link does. */
+export function shareFacts(app: Pick<App, 'isWorktree' | 'settings' | 'manifestPort'>, shared: Pick<Tunnel, 'kind' | 'auth' | 'proxyPort' | 'relay'>): { who: string; address: string; link: string | null } {
+  const login = shared.auth !== false;
+  const fixed = app.isWorktree ? null : app.settings.port ?? app.manifestPort;
+  const ownPort = fixed !== null && shared.proxyPort === fixed && !shared.relay?.portFallback;
+  const { who, address, as } = wayWords(shared.kind ?? 'tunnel', { ownPort, login });
+  return {
+    who,
+    address: `${address[0].toUpperCase()}${address.slice(1)}${as ? ` ${as}` : ''}.`,
+    link: login ? 'The link signs people in until the share ends. After that they need the new link.' : null,
   };
-  return ways.map(({ mode, problem, forOthers }) => ({
-    mode, title: says[mode][0], text: says[mode][1], problem: about === 'project' && forOthers ? null : problem,
-  }));
+}
+
+/** What to know about a way before choosing it: its title and one line. */
+export function wayText(mode: ShareKind, funnelPorts: FunnelPort[], id: string): { title: string; text: string } {
+  const { who, address } = wayWords(mode);
+  const free = funnelPorts.filter((p) => p.holder === null || p.holder === id).length;
+  return {
+    title: mode === 'lan' ? who : `${who}, ${address}`,
+    text: {
+      tailscale: `Tailscale. ${free} of ${funnelPorts.length} addresses free.`,
+      tunnel: 'Cloudflare. You need to send the link again after each stop.',
+      lan: 'The browser warns about the certificate the first time.',
+    }[mode],
+  };
+}
+
+export function choices(ways: Way[], about: Question['about'], funnelPorts: FunnelPort[], id: string): Choice[] {
+  return ways.map(({ mode, problem, forOthers }) => {
+    const { title, text } = wayText(mode, funnelPorts, id);
+    return {
+      mode, title, text: mode === 'tailscale' ? `${text} It keeps its own while that is free.` : text, problem: about === 'project' && forOthers ? null : problem,
+    };
+  });
 }
 
 /** Why the server asks, unless the rest says it; what a choice for now changes for others; and why the remembered way doesn't do. */

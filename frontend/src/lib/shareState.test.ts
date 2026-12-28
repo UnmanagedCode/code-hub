@@ -190,7 +190,7 @@ const appWith = (tunnel: Tunnel | null, port?: number, auto: Pick<App, 'autoShar
 // starting or up keeps the normal panel, and a down app without a share has no paused view.
 test('sharePanelView: paused comes first, for a down app with a share only', () => {
   const at = (status: AppStatus, tunnel: Tunnel | null = LIVE) => appWith(tunnel, undefined, undefined, status);
-  const states: (ShareState | undefined)[] = [undefined, { choosing: true }, 'loading', { error: 'boom' }, LIVE];
+  const states: (ShareState | undefined)[] = [undefined, { funnel: true }, 'loading', { error: 'boom' }, LIVE];
   for (const status of ['stopped', 'crashed'] as const) {
     for (const s of states) expect(sharePanelView(s, at(status), false, 'host')).toStrictEqual({ view: 'paused', url: LIVE.url, startResumes: true });
     expect(sharePanelView(undefined, at(status, null), false, 'host').view).toBe('none');
@@ -229,14 +229,14 @@ test('pausedNotice: set exactly while the share is paused', () => {
   expect(pausedNotice({ status: 'running' }, {})).toBe(null);
 });
 
-// Invariant: the picker beats everything, then a share in flight, then a failed share — even over a
-// live app.tunnel, so the failure is seen — then nothing, and only then the live share.
-test('sharePanelView: choosing > loading > error (over a live tunnel) > none > active', () => {
-  expect(sharePanelView({ choosing: true }, appWith(LIVE), false, 'container')).toStrictEqual({ view: 'choosing', funnel: false });
+// Invariant: a share in flight beats everything, then a failed share — even over a
+// live app.tunnel, so the failure is seen — then the live share. Unfolded Funnel ports change none of it.
+test('sharePanelView: loading > error (over a live tunnel) > none > active', () => {
   expect(sharePanelView('loading', appWith(LIVE), false, 'container')).toStrictEqual({ view: 'loading' });
   expect(sharePanelView({ error: 'boom' }, appWith(LIVE), false, 'container')).toStrictEqual({ view: 'error', error: 'boom' });
   expect(sharePanelView(undefined, appWith(null), false, 'container')).toStrictEqual({ view: 'none' });
   expect(sharePanelView(undefined, appWith(LIVE), false, 'container').view).toBe('active');
+  for (const tunnel of [null, LIVE]) expect(sharePanelView({ funnel: true }, appWith(tunnel), false, 'container')).toStrictEqual(sharePanelView(undefined, appWith(tunnel), false, 'container'));
 });
 
 // Invariant: the panel shows an auto-share in flight or its failure only while nothing better applies — a live
@@ -249,7 +249,6 @@ test('sharePanelView: autoPending and autoFailed precedence', () => {
   expect(sharePanelView(undefined, appWith(LIVE, undefined, failed), false, 'container').view).toBe('active');
   expect(sharePanelView({ error: 'boom' }, appWith(null, undefined, pending), false, 'container')).toStrictEqual({ view: 'error', error: 'boom' });
   expect(sharePanelView('loading', appWith(null, undefined, failed), false, 'container')).toStrictEqual({ view: 'loading' });
-  expect(sharePanelView({ choosing: true }, appWith(null, undefined, pending), false, 'container')).toStrictEqual({ view: 'choosing', funnel: false });
 });
 
 // Invariant: the share response supplies the links until the listing has the share; from then on the listing's win.
@@ -312,10 +311,10 @@ test('sharePanelView: extraUrls and the fixed-port notice', () => {
 
 // Invariant: LAN is always pickable; cloudflared and tailscale say why when they aren't.
 test('shareModes: order, and a reason exactly when a mode is unavailable', () => {
-  expect(shareModes(true, true).map((m) => [m.mode, m.label, m.disabledReason])).toStrictEqual([
-    ['lan', 'LAN', null], ['tunnel', 'cloudflared', null], ['tailscale', 'tailscale', null],
+  expect(shareModes(true, true).map((m) => [m.mode, m.disabledReason])).toStrictEqual([
+    ['tailscale', null], ['tunnel', null], ['lan', null],
   ]);
-  expect(shareModes(false, false).map((m) => m.disabledReason)).toStrictEqual([null, 'cloudflared not installed', 'tailscale not available']);
+  expect(shareModes(false, false).map((m) => m.disabledReason)).toStrictEqual(['tailscale not available', 'cloudflared not installed', null]);
 });
 
 // Invariant: only a LAN draft whose TLS differs from the live share's (absent = on) is a TLS change.
@@ -437,10 +436,4 @@ test('shareChooserModes: tailscale is disabled only when every Funnel port is he
   expect(tailscale(held(['a', null, 'c']))).toBe(null);
   expect(tailscale(held(['a', 'b', 'c']), false)).toBe('tailscale not available');
   expect(shareChooserModes(true, true, held(['a', 'b', 'c']), 'me').filter((m) => m.mode !== 'tailscale')).toStrictEqual(shareModes(true, true).filter((m) => m.mode !== 'tailscale'));
-});
-
-// Invariant: the picker state carries whether its Funnel port row is open.
-test('sharePanelView: choosing reports whether the Funnel port row is open', () => {
-  expect(sharePanelView({ choosing: true, funnel: true }, appWith(null), false, 'container')).toStrictEqual({ view: 'choosing', funnel: true });
-  expect(sharePanelView({ choosing: true }, appWith(null), false, 'container')).toStrictEqual({ view: 'choosing', funnel: false });
 });

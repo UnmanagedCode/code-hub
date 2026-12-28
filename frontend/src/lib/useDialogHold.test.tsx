@@ -28,12 +28,11 @@ const listen = (el: Element) => {
 // Invariant: once a dialog is gone, whichever and however it was closed, the page behind it takes no pointer's press or click for
 // the hold. After the hold it does, and a keyboard's click counts at once.
 it.each<[string, string, string | RegExp, string, string | RegExp]>([
-  ['Stop, cancelled', '?app=web', 'Stop', 'Cancel', 'Unshare'],
-  ['Stop, by its X', '?app=web', 'Stop', 'Close', 'Unshare'],
-  ['Stop, by the backdrop', '?app=web', 'Stop', 'backdrop', 'Unshare'],
-  ['Stop, confirmed', '?app=web', 'Stop', 'Stop and end share', 'Settings'],
-  ['settings', '?app=web', 'Settings', 'Close', 'Unshare'],
-  ['QR code', '?app=web', /QR/, 'Close', 'Unshare'],
+  ['Stop, cancelled', '?app=web', 'Stop', 'Cancel', 'Stop sharing'],
+  ['Stop, by its X', '?app=web', 'Stop', 'Close', 'Stop sharing'],
+  ['Stop, by the backdrop', '?app=web', 'Stop', 'backdrop', 'Stop sharing'],
+  ['Stop, confirmed', '?app=web', 'Stop', 'Stop and end share', 'Edit settings'],
+  ['QR code', '?app=web', /QR/, 'Close', 'Stop sharing'],
   ['hub settings', '', 'Hub settings', 'Close', 'Refresh'],
   ['Stop on a direct link\'s page', '?open=web', 'Stop', 'Cancel', 'All apps'],
 ])('%s', async (_, search, opener, closer, behind) => {
@@ -67,20 +66,22 @@ it('after the hold, and in the next dialog', async () => {
   const { calls } = stubFetch({ 'GET api/apps': listing([shared]), 'DELETE api/apps/web/share': {} });
   stopClock();
   render(<App />);
-  await screen.findByRole('button', { name: 'Unshare' });
+  await screen.findByRole('button', { name: 'Stop sharing' });
   passHold();
   const writes = () => calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.url}`);
   await user.click(button('Stop'));
+  passHold();
   await user.click(button('Cancel'));
   await waitFor(() => expect(document.activeElement).toBe(button('Stop')));
+  act(() => button(/QR/).focus());
   await user.keyboard('{Enter}');
   await screen.findByRole('dialog');
-  await user.click(button('Cancel'));
+  await user.click(button('Close'));
   expect(screen.queryByRole('dialog')).toBeNull();
-  await user.click(button('Unshare'));
+  await user.click(button('Stop sharing'));
   expect(writes()).toStrictEqual([]);
   passHold();
-  await user.click(button('Unshare'));
+  await user.click(button('Stop sharing'));
   await waitFor(() => expect(writes()).toStrictEqual(['DELETE api/apps/web/share']));
 });
 
@@ -95,8 +96,8 @@ it('a dialog that is fading out', async () => {
     get: (s, k) => (k === 'animationName' && el.matches('[data-slot=dialog-content]') ? (el as HTMLElement).dataset.state : Reflect.get(s, k, s)),
   }));
   render(<App />);
-  const behind = await screen.findByRole('button', { name: 'Unshare' });
-  await user.click(button('Settings'));
+  const behind = await screen.findByRole('button', { name: 'Stop sharing' });
+  await user.click(button(/QR/));
   passHold();
   await user.click(button('Close'));
   expect(document.querySelector('[data-slot=dialog-overlay]')).toBeNull();

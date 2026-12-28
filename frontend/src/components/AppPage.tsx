@@ -1,14 +1,15 @@
-import type { ReactNode } from 'react';
 import { ArrowLeftIcon, GitBranchIcon, PinIcon, XIcon } from 'lucide-react';
 import { NoListing, ROWS } from '@/components/AppList';
+import { AppLog } from '@/components/AppLog';
+import { AppSettings } from '@/components/AppSettings';
 import { AppStatus, StatusDot } from '@/components/AppStatus';
 import { FootNotices } from '@/components/FootNotices';
 import { LinkNote } from '@/components/LinkNote';
 import { LogView } from '@/components/LogView';
+import { BUTTON, Section, Trouble } from '@/components/PageSection';
 import { RestartButton } from '@/components/RestartButton';
-import { RouteList } from '@/components/RouteList';
-import { SettingsDialog } from '@/components/SettingsDialog';
-import { SharePanel } from '@/components/SharePanel';
+import { ChainLegend, RouteList } from '@/components/RouteList';
+import { ShareSection } from '@/components/ShareSection';
 import { StopButton } from '@/components/StopButton';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -16,13 +17,8 @@ import { Button } from '@/components/ui/button';
 import { useHub } from '@/hub';
 import { rowTitle } from '@/lib/appList';
 import { appLabel, controlsFor, failure, isUp, metaItems, readinessNotice, type MetaItem } from '@/lib/appView';
-import { mainAction } from '@/lib/mainAction';
 import { canPin } from '@/lib/pins';
-import { WAY_NAME } from '@/lib/shareQuestion';
-import { sharePanelView } from '@/lib/shareState';
 import type { App } from '@/lib/types';
-
-const BUTTON = 'h-11 px-4';
 
 function Meta({ item }: { item: MetaItem }) {
   switch (item.kind) {
@@ -39,17 +35,6 @@ function Meta({ item }: { item: MetaItem }) {
       return <span title={item.title}>{item.text}</span>;
   }
 }
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-2">
-      <h2 className="text-sm font-semibold">{title}</h2>
-      {children}
-    </section>
-  );
-}
-
-const Trouble = ({ children }: { children: ReactNode }) => <Alert variant="destructive"><AlertDescription>{children}</AlertDescription></Alert>;
 
 /** What is wrong with the app, or worth knowing about it, and what can be done there and then. */
 function Notices({ app }: { app: App }) {
@@ -104,40 +89,10 @@ function Versions({ app, onOpen }: { app: App; onOpen: (id: string) => void }) {
           >
             <StatusDot app={v} />
             <span className="font-semibold">{v.isWorktree ? rowTitle(v) : 'Main checkout'}<span className="sr-only">, </span></span>
-            <span className="col-start-2 text-[13px] text-muted-foreground tabular-nums"><AppStatus app={v} /></span>
+            <span className="col-start-2 text-[0.8125rem] text-muted-foreground tabular-nums"><AppStatus app={v} /></span>
           </button>
         ))}
       </div>
-    </Section>
-  );
-}
-
-/** The share, and how devices that can't reach the app open it. */
-function Share({ app }: { app: App }) {
-  const hub = useHub();
-  const c = controlsFor(app, !!hub.busy[app.id]).share;
-  const view = sharePanelView(hub.share[app.id], app, !!hub.credEdit[app.id], hub.data!.environment);
-  const { direct, linkError, openVia } = app.here;
-  const failed = isUp(app.status) && direct === 'no' && linkError;
-  // The main button is a Share of its own then.
-  const main = mainAction(app, hub.busy[app.id], app.routes[0], location);
-  if (app.alwaysOn && !c && view.view === 'none') return null;
-  return (
-    <Section title="Share">
-      {c && <Button variant="outline" className={`${BUTTON} w-fit`} disabled={c.disabled} onClick={() => hub.chooseShare(app.id)}>{main.kind === 'share' ? 'Share options' : 'Share'}</Button>}
-      <SharePanel app={app} view={view} />
-      {failed && (
-        <>
-          {view.view !== 'autoFailed' && <Trouble>No link: {linkError}</Trouble>}
-          <Button variant="outline" className={`${BUTTON} w-fit`} onClick={() => hub.ask(app.id, 'now')}>Share another way</Button>
-        </>
-      )}
-      {!app.alwaysOn && (
-        <div className="flex flex-wrap items-center justify-between gap-x-3 text-sm">
-          <p className="min-w-0 flex-[1_1_12rem] text-muted-foreground">Devices that can't reach it: {openVia ? WAY_NAME[openVia.mode] : 'asks the first time'}, for the whole project</p>
-          <Button variant="outline" className={BUTTON} aria-label="Change how other devices open it" onClick={() => hub.ask(app.id, 'project')}>Change</Button>
-        </div>
-      )}
     </Section>
   );
 }
@@ -148,14 +103,20 @@ function Details({ app, onOpen }: { app: App; onOpen: (id: string) => void }) {
   return (
     <>
       <Notices app={app} />
-      <Section title={app.routes.length > 1 ? 'Links' : 'Link'}><LinkNote app={app} /><RouteList app={app} /></Section>
-      <Share app={app} />
+      <Section title={app.routes.length > 1 ? 'Links' : 'Link'} aside={<ChainLegend app={app} />}><LinkNote app={app} /><RouteList app={app} /></Section>
+      <ShareSection app={app} />
       <Versions app={app} onOpen={onOpen} />
-      <div className="flex flex-wrap items-center gap-2">
-        {c.restart && <RestartButton app={app} disabled={c.restart.disabled} className={BUTTON} />}
-        {c.stop && <StopButton app={app} disabled={c.stop.disabled} className={BUTTON} />}
-        <SettingsDialog app={app} />
-      </div>
+      {(c.restart || c.stop) && (
+        <Section title="Process" aside={app.port && <span className="font-mono text-xs text-muted-foreground">:{app.port}</span>}>
+          <div className="flex flex-wrap items-center gap-2">
+            {c.restart && <RestartButton app={app} disabled={c.restart.disabled} className={BUTTON} />}
+            {c.stop && <StopButton app={app} disabled={c.stop.disabled} className={BUTTON} />}
+          </div>
+          {app.tunnel && <p className="text-[0.8125rem] text-muted-foreground">Restart keeps the link. Stop ends it.</p>}
+        </Section>
+      )}
+      <AppLog app={app} />
+      <AppSettings app={app} />
     </>
   );
 }
@@ -183,10 +144,10 @@ export function AppPage({ id, onOpen, onBack }: { id: string; onOpen: (id: strin
   const hub = useHub();
   const app = hub.data?.apps.find((a) => a.id === id);
   return (
-    // The scroll margin keeps the bar off a control that the focus scrolls to.
-    <article data-still={`app:${id}`} aria-label={app && appLabel(app)} className="flex flex-col gap-4 wrap-anywhere [&_:is(a,button,input,select,pre)]:scroll-mt-16">
-      <div className="sticky top-0 z-20 -mx-1 flex items-center justify-between gap-2 border-b bg-background py-1">
-        <Button variant="ghost" className="h-11 px-2" onClick={onBack}>
+    // The scroll margin keeps the bar off a control that the focus scrolls to, also where the bar takes two lines.
+    <article data-still={`app:${id}`} aria-label={app && appLabel(app)} className="flex flex-col gap-4 wrap-anywhere [&_:is(a,button,input,pre,h1,h2)]:scroll-mt-16 @max-[14rem]:[&_:is(a,button,input,pre,h1,h2)]:scroll-mt-28">
+      <div className="sticky top-0 z-20 -mx-1 flex flex-wrap items-center justify-between gap-x-2 border-b bg-background py-1">
+        <Button variant="ghost" className={`${BUTTON} px-2`} onClick={onBack}>
           <ArrowLeftIcon aria-hidden />
           Back to list
         </Button>
@@ -202,7 +163,6 @@ export function AppPage({ id, onOpen, onBack }: { id: string; onOpen: (id: strin
             <div className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground tabular-nums">
               <StatusDot app={app} />
               <span><AppStatus app={app} brief /></span>
-              {app.port ? <span className="font-mono text-xs">:{app.port}</span> : null}
             </div>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
               {metaItems(app, Date.now()).map((item) => <Meta key={item.kind} item={item} />)}

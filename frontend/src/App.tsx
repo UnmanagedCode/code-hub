@@ -41,7 +41,7 @@ export function App({ goTo = replacePage }: { goTo?: (url: string) => void }) {
     <HubProvider watched={link}>
       <main ref={page} className="mx-auto min-h-full max-w-[var(--cc-session-width,42rem)] p-3 [overflow-anchor:none] sm:p-4">
         {/* A session width of `none` would pull a row's name and button apart. */}
-        <div className="mx-auto max-w-[45rem]">
+        <div className="@container mx-auto max-w-[45rem]">
           <Shown places={places} goTo={goTo} />
         </div>
         <ShareQuestion linked={link} onCancel={toList} />
