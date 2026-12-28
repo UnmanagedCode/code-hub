@@ -147,11 +147,11 @@ describe('rowStatus', () => {
     ['asked again after a crash', { status: 'crashed', error: 'x' }, 'starting', 'Starting', { busy: 'start' }],
     ['starting', { status: 'starting', startingForMs: 4000 }, 'starting', 'Starting'],
     ['ready', { status: 'ready' }, 'running', 'Running'],
-    ['running, shared', { status: 'running', tunnel }, 'running', 'Running, shared'],
+    ['running, shared', { status: 'running', tunnel }, 'running', 'Shared, running'],
     ['outdated', { status: 'running', outOfDate: true }, 'running', 'Running an older commit'],
-    ['outdated, shared', { status: 'running', outOfDate: true, tunnel }, 'running', 'Running an older commit, shared'],
-    ['auto-share pending', { status: 'running', autoShareStatus: 'pending' }, 'running', 'Running, making the link'],
-    ['auto-share failed', { status: 'running', autoShareStatus: 'failed', autoShareError: 'no answer' }, 'running', '[No link]: no answer'],
+    ['outdated, shared', { status: 'running', outOfDate: true, tunnel }, 'running', 'Shared, running an older commit'],
+    ['auto-share pending', { status: 'running', autoShareStatus: 'pending' }, 'running', 'Making link'],
+    ['auto-share failed', { status: 'running', autoShareStatus: 'failed', autoShareError: 'no answer' }, 'running', '[No link]'],
     ['slow', { status: 'unconfirmed', error: 'no answer from /up after 30s' }, 'slow', '[Slow]: no answer from /up after 30s'],
     ['crashed', { status: 'crashed', error: 'exited with code 1\nthe log' }, 'failed', '[Failed]: exited with code 1'],
     ['crashed, no reason', { status: 'crashed' }, 'failed', '[Failed]'],
@@ -166,23 +166,23 @@ describe('rowStatus', () => {
     const s = rowStatus(app(over), { error, busy, now: NOW });
     expect([s.state, [s.mark && `[${s.mark}]`, s.text].filter(Boolean).join(': ')]).toStrictEqual([state, text]);
   });
-  // Invariant: on a device that needs a link, a running app's row says whether there is one that opens here, and why not.
+  // Invariant: on a device that needs a link, a running app's row says whether there is one that opens here, the word that matters first.
   it.each<[string, Partial<App['here']>, Partial<App>, string, { error?: ActionError; busy?: BusyAction }?]>([
-    ['being made', { link: 'wait' }, {}, 'Running, making the link'],
-    ['just asked for', {}, {}, 'Running, making the link', { busy: 'share' }],
-    ['failed', { linkError: 'no cloudflared\nlog' }, {}, '[No link]: no cloudflared'],
-    ['refused', {}, {}, '[No link]: refused', { error: { action: 'share', text: 'refused' } }],
-    ['none', {}, {}, 'Running, not shared'],
-    ['of no use here', {}, { tunnel: { ...tunnel, kind: 'lan' } }, 'Running, shared on its network only'],
-    ['ending', {}, { tunnel }, 'Running, not shared'],
-    ['works', { link: 'yes' }, { tunnel }, 'Running, shared'],
+    ['being made', { link: 'wait' }, {}, 'Making link'],
+    ['just asked for', {}, {}, 'Making link', { busy: 'share' }],
+    ['failed', { linkError: 'no cloudflared\nlog' }, {}, '[No link]'],
+    ['refused', {}, {}, '[No link]', { error: { action: 'share', text: 'refused' } }],
+    ['none', {}, {}, 'Not shared, running'],
+    ['of no use here', {}, { tunnel: { ...tunnel, kind: 'lan' } }, 'Network only, running'],
+    ['ending', {}, { tunnel }, 'Not shared, running'],
+    ['works', { link: 'yes' }, { tunnel }, 'Shared, running'],
   ])('link %s', (_, h, over, text, { error, busy } = {}) => {
     const s = rowStatus(app({ status: 'running', here: far(h), ...over }), { error, busy, now: NOW });
     expect([s.mark && `[${s.mark}]`, s.text].filter(Boolean).join(': ')).toBe(text);
   });
 });
 
-// Invariant: a worktree's line names its app, before the status, or after a failure's reason; a stopped app says how many
+// Invariant: a worktree's line names its app, before the status, or after a failure's reason and what is said of a link; a stopped app says how many
 // links it has, unless it has one, is shared or a search matched some, which then come first; unfolded links are not told.
 it.each<[string, Partial<App>, string, boolean, string, string]>([
   ['one link', {}, '', false, '', ''],
@@ -191,6 +191,7 @@ it.each<[string, Partial<App>, string, boolean, string, string]>([
   ['several links, starting', { routes: several, status: 'starting' }, '', false, '', ''],
   ['a worktree', { id: 'web:k', name: 'Web', isWorktree: true, routes: several }, '', false, 'Web', '3 links'],
   ['a failed worktree', { id: 'web:k', name: 'Web', isWorktree: true, status: 'crashed', error: 'exited' }, '', false, '', 'Web'],
+  ['a shared worktree', { id: 'web:k', name: 'Web', isWorktree: true, status: 'running', tunnel }, '', false, '', 'Web'],
   ['a matched link', { routes: several }, several[1].name, false, several[1].name, ''],
   ['a matched link of a worktree', { id: 'web:k', name: 'Web', isWorktree: true, routes: several }, several[1].name, false, `${several[1].name} · Web`, ''],
   ['a matched link with a row of its own', { routes: several, status: 'running' }, several[1].name, true, '', ''],

@@ -63,8 +63,16 @@ describe('choices', () => {
 
 describe('questionNotices', () => {
   const said = (h: Partial<Here>, over: Partial<App> = {}, reason?: string) => questionNotices(app({ name: 'web', here: far(h), ...over }), 'Web', reason);
-  // Invariant: nothing is said where a choice changes nothing for anyone.
-  it('nothing shared, nothing remembered: none', () => expect(said({}, {}, 'reason')).toStrictEqual([]));
+  // Invariant: nothing is said where a choice changes nothing for anyone and the server gave no reason.
+  it('nothing shared, nothing remembered: none', () => expect(said({})).toStrictEqual([]));
+  // Invariant: a link that opens here by now is told as that: a choice isn't needed any more.
+  it('a link that works by now: says so', () => {
+    const tunnel = shared('https://s.example');
+    const [notice, ...more] = said({ link: 'yes' }, { tunnel });
+    expect(more).toStrictEqual([]);
+    expect(notice).toContain('https://s.example');
+    expect(notice).not.toBe(said({}, { tunnel })[0]);
+  });
   // Invariant: a choice that ends a link names it, and one that replaces the project's answer says why that doesn't do.
   it('names the link that ends, and the answer that is replaced with its reason', () => {
     const tunnel = shared('https://192.0.2.1:5001', { kind: 'lan' });
@@ -73,5 +81,7 @@ describe('questionNotices', () => {
     expect(said({ ...via('lan'), ...without('lan') }, { tunnel })).toHaveLength(2);
   });
   // Invariant: the server's own reason shows where the listing had none.
-  it('gives the reason of the server', () => expect(said(via('tailscale'), {}, 'No free port.')).toStrictEqual(['No free port.']));
+  it('gives the reason of the server', () => {
+    for (const h of [{}, via('tailscale')]) expect(said(h, {}, 'No free port.')).toStrictEqual(['No free port.']);
+  });
 });

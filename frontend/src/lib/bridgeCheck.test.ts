@@ -24,6 +24,13 @@ it('asks once, and answers every listing', async () => {
   expect(fetch.mock.calls.map(([url]) => url)).toStrictEqual([URL_B]);
 });
 
+// Invariant: the request may go to another origin without that one's consent, and no cached answer stands in for it.
+it('asks across origins, and past the cache', async () => {
+  const fetch = stub(async () => new Response());
+  await reachesBridge(URL_B);
+  expect(fetch.mock.calls[0][1]).toMatchObject({ mode: 'no-cors', cache: 'no-store' });
+});
+
 // Invariant: a refused request means that this browser doesn't reach the app.
 it('refused: no', async () => {
   stub(async () => { throw new TypeError('blocked'); });

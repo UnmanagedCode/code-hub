@@ -6,7 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { existsSync, promises as fs } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { createServer } from '../server.js';
+import { createServer, start as startServer } from '../server.js';
+import * as hostRelay from '../src/hostRelay.js';
 import * as appManager from '../src/appManager.js';
 import * as appSettings from '../src/appSettings.js';
 import * as bridgeCheck from '../src/bridgeCheck.js';
@@ -473,4 +474,18 @@ test('C2: no bridge address, no check', async (t) => {
   if (!booted) return;
   await bridgeCheck.init();
   assert.equal(bridgeCheck.url(), null);
+});
+
+// Invariant: code-hub's own boot brings the check up before it serves a page, and every answer's CSP lets the page ask it.
+test('C3: start() listens for the check, and the CSP it sends names that origin', async (t) => {
+  if (!(await boot(t))) return;
+  const server = await startServer({ port: 0 });
+  t.after(() => { bridgeCheck.stop(); hostRelay.stop(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const { bridgeCheckUrl } = await listing(base);
+  assert.equal((await fetch(bridgeCheckUrl)).status, 204);
+  for (const p of ['/', '/api/health']) {
+    const connect = (await fetch(base + p)).headers.get('content-security-policy').split('; ').find((d) => d.startsWith('connect-src '));
+    assert.deepEqual(connect.split(' '), ['connect-src', "'self'", bridgeCheckUrl], p);
+  }
 });

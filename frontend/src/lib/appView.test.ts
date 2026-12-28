@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { controlsFor, failure, isMoot, isUp, listView, metaItems, readinessNotice, relativeTime, shortSha, stopWarning } from './appView';
-import { app } from '@/test/fixtures';
+import { app, far, here } from '@/test/fixtures';
 
 describe('controlsFor', () => {
   // Invariant: a stopped (or crashed) app has nothing beside the main button.
@@ -117,6 +117,13 @@ it('isMoot: a start\'s refusal, once the app is not down', () => {
     expect(isMoot(app({ status }), start)).toBe(true);
     expect(isMoot(app({ status }), pin)).toBe(false);
   }
+});
+
+// Invariant: a refused share stops mattering once this device can open the app, or a link is on its way; until then it stays.
+it('isMoot: a share\'s refusal, once the app opens here or is about to', () => {
+  const share = { action: 'share', text: 'refused' } as const;
+  for (const h of [here(), far({ link: 'yes' }), far({ link: 'wait' })]) expect(isMoot(app({ status: 'running', here: h }), share)).toBe(true);
+  for (const h of [far(), far({ link: 'unanswered' }), far({ link: 'paused' })]) expect(isMoot(app({ status: 'running', here: h }), share)).toBe(false);
 });
 
 // Invariant: only a shared app's Stop carries a warning, and it names the link.

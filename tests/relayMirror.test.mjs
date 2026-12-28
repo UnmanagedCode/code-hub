@@ -18,6 +18,7 @@ import {
 import * as loopbackMirror from '../src/loopbackMirror.js';
 import { storeRoot } from '../src/projects.js';
 import { spawn } from 'node:child_process';
+import { startFakeRelay } from './fixtures/fake-relay.mjs';
 import net from 'node:net';
 
 // Loopback mirrors (S10): every running app's port, mirrored onto the host's
@@ -315,3 +316,65 @@ test('M10: a LAN-shared app keeps its mirror as the Start URL; without the relay
   await relay.stop('SIGKILL');
   await waitFor(async () => (await listedApp(base)).urls[0] === `http://localhost:${port}`, { timeout: 3000 });
 });
+
+// Invariant: to a page on localhost a mirrored app opens directly; without the relay, in a
+// container with bridge addresses only, it doesn't, and no LAN share reaches another device.
+test('M11: what a localhost page is told with a relay and without', async (t) => {
+  if (!requirePython(t)) return;
+  t.mock.method(os, 'networkInterfaces', () => ({ eth0: [{ family: 'IPv4', address: '172.17.0.5', internal: false }] }));
+  const { base: atAddress, relay } = await boot(t);
+  const base = atAddress.replace('127.0.0.1', 'localhost'); // the relay advertises 127.0.0.1 as a LAN address
+  await startApp();
+  await mirrorPort(base);
+  const lan = (app) => app.here.ways.find((w) => w.mode === 'lan');
+  const mirrored = await listedApp(base);
+  assert.equal(mirrored.here.direct, 'yes');
+  assert.equal(lan(mirrored).forOthers, true); // the host's network is there, this page isn't on it
+  await relay.stop();
+  await waitFor(() => hostRelay.status().state !== 'up', { timeout: 4000 });
+  const bare = await listedApp(base);
+  assert.equal(bare.here.direct, 'no');
+  assert.ok(lan(bare).problem);
+  assert.equal(lan(bare).forOthers, false);
+});
+
+// Invariant: a listing that waits for a mirror while its app restarts leaves
+// the new process listed, shared and stoppable.
+for (const shared of [true, false]) {
+  test(`M12: a restart during a listing's wait for the mirror keeps the ${shared ? 'shared' : 'unshared'} app`, async (t) => {
+    process.env.CODEHUB_CLOUDFLARED_BIN = fakeCloudflaredBin;
+    process.env.CODEHUB_TAILSCALE_BIN = fakeTailscaleBin;
+    _setEnvironmentProbe(() => 'container');
+    _setBridgeProbe(() => null);
+    hostRelay._setLoopbackDialHost('127.0.0.1');
+    relayStore._setHostPollMs(50);
+    const root = await mkRoot();
+    await mkProject(root, 'app', { start: fakeAppCmd() });
+    await appManager.init();
+    await hostRelay.init();
+    const relay = await startFakeRelay({ root, autoStatus: false }); // never reports on a mirror
+    t.after(async () => {
+      await appManager.stop('app').catch(() => {});
+      hostRelay.stop();
+      _setEnvironmentProbe(null);
+      _setBridgeProbe(null);
+      hostRelay._setLoopbackDialHost(null);
+      await relay.close();
+      await rmRoot(root);
+    });
+    await waitFor(() => hostRelay.status().state === 'up', { timeout: 4000 });
+    await startApp();
+    const link = shared ? (await appManager.share('app', { mode: 'tunnel' })).url : null;
+    let over = false;
+    const listing = appManager.list({ pageHost: 'localhost' }).finally(() => { over = true; });
+    await appManager.restart('app');
+    assert.equal(over, false, 'the listing was still waiting');
+    await listing;
+    const { pid } = appManager._record('app');
+    const app = (await appManager.list()).apps.find((a) => a.id === 'app');
+    assert.notEqual(app.status, 'stopped');
+    assert.equal(app.tunnel?.url ?? null, link);
+    await appManager.stop('app');
+    await waitFor(() => { try { process.kill(pid, 0); return false; } catch { return true; } });
+  });
+}

@@ -1,9 +1,11 @@
-import { useId, useRef, useState } from 'react';
+import { Component, createRef, useId, useRef, useState, type ReactNode } from 'react';
+import { CheckIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { useHub } from '@/hub';
 import { canStart, isUp } from '@/lib/appView';
+import { hold, holding } from '@/lib/heldStyle';
 import { useHold } from '@/lib/hold';
 import { choices, questionNotices, type Question } from '@/lib/shareQuestion';
 import type { App, ShareKind } from '@/lib/types';
@@ -11,11 +13,37 @@ import { cn } from '@/lib/utils';
 
 const SHEET = 'max-sm:top-auto max-sm:bottom-0 max-sm:max-w-full max-sm:translate-y-0 max-sm:rounded-b-none max-sm:p-4';
 
+const shift = (px: number) => ({ marginTop: [`${px}px`, `${px}px`] });
+
+/** The options, kept where they are on screen when a listing changes what stands above them. */
+// A class for `getSnapshotBeforeUpdate`, as HoldStill.
+class Options extends Component<{ children: ReactNode }> {
+  private box = createRef<HTMLDivElement>();
+  private shifted = 0;
+  private margin: Animation | null = null;
+
+  private top = () => this.box.current!.getBoundingClientRect().top;
+  getSnapshotBeforeUpdate(): number { return this.top(); }
+
+  componentDidUpdate(_: unknown, __: unknown, was: number) {
+    if (Math.abs(this.top() - was) < 1) return;
+    const dialog = this.box.current!.closest('[role=dialog]')!;
+    dialog.scrollTop += this.top() - was;
+    const rest = this.top() - was;
+    if (Math.abs(rest) < 1) return;
+    // Not past the top of the screen.
+    this.shifted -= Math.min(rest, Math.max(0, dialog.getBoundingClientRect().top));
+    this.margin ??= holding(dialog as HTMLElement, shift(0));
+    hold(this.margin, shift(this.shifted));
+  }
+
+  render() { return <div ref={this.box} className="flex flex-col gap-2">{this.props.children}</div>; }
+}
+
 function Asked({ app, question: { about, reason }, linked, onCancel }: { app: App; question: Question; linked: boolean; onCancel: () => void }) {
   const hub = useHub();
   const ids = useId();
   const title = useRef<HTMLHeadingElement>(null);
-  const tooSoon = useHold(`${app.id} ${about}`);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const { apps, funnelPorts } = hub.data!;
@@ -23,6 +51,8 @@ function Asked({ app, question: { about, reason }, linked, onCancel }: { app: Ap
   const up = isUp(app.status);
   const project = apps.find((a) => a.project === app.project && !a.isWorktree)?.name ?? app.project;
   const notices = now ? questionNotices(app, project, reason) : [];
+  // Held anew when a listing changes what it says: a tap on its way was meant for what stood there before.
+  const tooSoon = useHold(JSON.stringify([app.id, about, up, notices]));
 
   const remember = async (mode: ShareKind | null) => {
     setSaving(true);
@@ -37,7 +67,7 @@ function Asked({ app, question: { about, reason }, linked, onCancel }: { app: Ap
   const pick = (mode: ShareKind) => {
     if (!now) return void remember(mode);
     hub.closeQuestion();
-    void hub.choose(app.id, mode);
+    void hub.choose(app.id, mode, app.tunnel?.url ?? null);
   };
   return (
     <DialogContent
@@ -56,28 +86,30 @@ function Asked({ app, question: { about, reason }, linked, onCancel }: { app: Ap
       </DialogDescription>
       {notices.map((n) => <Alert key={n} variant="warning"><AlertDescription>{n}</AlertDescription></Alert>)}
       {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-      <div className="flex flex-col gap-2">
+      <Options>
         {choices(app.here.ways, about, funnelPorts, app.id).map(({ mode, title: name, text, problem }) => {
           const off = saving || !!problem;
+          const set = !now && app.here.openVia?.mode === mode;
           return (
             <Button
               key={mode}
               variant="outline"
-              className="h-auto min-h-11 w-full shrink flex-col items-start gap-0.5 px-3.5 py-2.5 text-left whitespace-normal aria-disabled:cursor-default aria-disabled:opacity-60"
+              className="h-auto min-h-11 w-full shrink flex-col items-start gap-0.5 px-3.5 py-2.5 text-left whitespace-normal aria-disabled:cursor-default aria-disabled:opacity-60 aria-pressed:border-2 aria-pressed:border-foreground"
               aria-disabled={off || undefined}
               aria-labelledby={`${ids}-${mode}`}
               aria-describedby={`${ids}-${mode}-about`}
-              aria-pressed={now ? undefined : app.here.openVia?.mode === mode}
+              aria-pressed={now ? undefined : set}
               onClick={(e) => { if (!off && !tooSoon(e)) pick(mode); }}
             >
+              {set && <span aria-hidden className="flex items-center gap-1 text-[13px] font-semibold"><CheckIcon />Set now</span>}
               <span id={`${ids}-${mode}`} className="font-semibold">{name}</span>
               <span id={`${ids}-${mode}-about`} className={cn('text-[13px] font-normal text-muted-foreground', problem && 'text-foreground')}>{problem ?? text}</span>
             </Button>
           );
         })}
-      </div>
+      </Options>
       <p className="text-[13px] text-muted-foreground">
-        Open signs you in. Anyone else needs the shared link or the login, both under Share on the app's page. It stays shared until you stop it or stop sharing. Its worktrees use the same choice.
+        Open signs you in. Anyone else needs the shared link or the login, both under Share on the app's page. It stays shared until you stop it, stop sharing or code-hub restarts. Its worktrees use the same choice.
       </p>
       <div className="flex flex-wrap justify-end gap-2">
         {now && !up && canStart(app) && !linked && (

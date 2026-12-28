@@ -1,5 +1,6 @@
 // What changed between two listings, in words for a screen reader.
 
+import { MAKING, NETWORK_ONLY, NOT_SHARED } from './appList';
 import { appLabel, failure, isUp } from './appView';
 import type { App } from './types';
 
@@ -9,9 +10,9 @@ function words(app: App): string | null {
   if (app.status === 'unconfirmed') return `${name} is slow: ${app.error}`;
   if (isUp(app.status)) {
     const { direct, link, linkError } = app.here;
-    if (direct === 'no' && link === 'wait') return `${name} is running, making the link`;
+    if (direct === 'no' && link === 'wait') return `${name} is running: ${MAKING.toLowerCase()}`;
     if (direct === 'no' && linkError) return `${name} has no link: ${linkError.split('\n')[0]}`;
-    if (direct === 'no' && link === 'no') return `${name} is running, not shared`;
+    if (direct === 'no' && link === 'no') return `${name} is running: ${(app.tunnel?.kind === 'lan' ? NETWORK_ONLY : NOT_SHARED).toLowerCase()}`;
     return `${name} is running`;
   }
   const failed = failure(app);

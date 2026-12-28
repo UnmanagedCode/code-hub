@@ -42,20 +42,34 @@ function requestAt(address, name, signal) {
 export async function linkAnswers(url, { signal, servers = zoneServers, ask = askServers, request = requestAt, pauseMs = PAUSE_MS, limitMs = LIMIT_MS } = {}) {
   const name = new URL(url).hostname;
   const zone = name.slice(name.indexOf('.') + 1);
-  const until = AbortSignal.any([signal ?? new AbortController().signal, AbortSignal.timeout(limitMs)]);
+  const end = new AbortController();
+  const stop = () => end.abort();
+  const timer = setTimeout(stop, limitMs);
+  timer.unref();
+  signal?.addEventListener('abort', stop);
+  if (signal?.aborted) stop();
+  const ended = new Promise((_, reject) => { end.signal.addEventListener('abort', () => reject(end.signal.reason)); });
+  ended.catch(() => {});
+  // A lookup can't be cancelled, so the end doesn't wait for one.
+  const orEnd = (step) => Promise.race([step, ended]);
   let zoneAt = [];
-  while (!until.aborted) {
-    try {
-      if (!zoneAt.length) zoneAt = await servers(zone);
-      if (zoneAt.length) {
-        const [address] = await ask(zoneAt, name);
-        const { status, authenticate } = await request(address, name, until);
-        if (status === 401 && authenticate === `Basic realm="${REALM}"`) return true;
-      }
-    } catch { /* not yet */ }
-    await sleep(pauseMs, null, { signal: until }).catch(() => {});
+  try {
+    while (!end.signal.aborted) {
+      try {
+        if (!zoneAt.length) zoneAt = await orEnd(servers(zone));
+        if (zoneAt.length) {
+          const [address] = await orEnd(ask(zoneAt, name));
+          const { status, authenticate } = await orEnd(request(address, name, end.signal));
+          if (status === 401 && authenticate === `Basic realm="${REALM}"`) return true;
+        }
+      } catch { /* not yet */ }
+      await sleep(pauseMs, null, { signal: end.signal }).catch(() => {});
+    }
+    return false;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
   }
-  return false;
 }
 
 let check = linkAnswers;

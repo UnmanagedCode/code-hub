@@ -57,21 +57,22 @@ export function linkAccess({ tunnel, pageHost, making, serving, checked }) {
   return checked === 'wait' ? 'wait' : 'unanswered';
 }
 
-export const NOT_THIS_NETWORK = "This page wasn't opened over this network, so code-hub can't tell whether this device is on it.";
+export const NOT_THIS_NETWORK = "code-hub can't tell whether this device is on its network: this page wasn't opened over it.";
 const NEVER = {
-  container: "Can't work here: code-hub runs in a container without the host relay.",
-  wsl: "Can't work here: code-hub runs in WSL 2 without the host relay.",
+  container: "code-hub runs in a container without the host relay, so no other device can reach it this way.",
+  wsl: "code-hub runs in WSL 2 without the host relay, so no other device can reach it this way.",
 };
 
 // The ways to share an app with this device, the steadiest first. `problem`: why
-// one can't be used now, or null. `forOthers`: the problem is this page's alone,
-// so the way can still be chosen for the project's other devices.
+// one can't be used now, or null. Each reads on after a "but", so it starts with
+// a name. `forOthers`: the problem is this page's alone, so the way can still be
+// chosen for the project's other devices.
 //   freePorts  the Funnel ports this app could take
 //   lanIps     the addresses a LAN share would get now
 export function shareWays({ pageHost, tailscale, cloudflared, freePorts, lanIps, lanInternal, env }) {
   const lan = lanIps.includes(pageHost) ? null : lanInternal ? NEVER[env] : NOT_THIS_NETWORK;
   return [
-    { mode: 'tailscale', problem: !tailscale ? "Tailscale isn't running or not logged in on code-hub's machine." : freePorts.length ? null : 'All its addresses are in use by other apps.' },
+    { mode: 'tailscale', problem: !tailscale ? "Tailscale isn't running or not logged in on code-hub's machine." : freePorts.length ? null : 'Tailscale has no free address: other apps use all of them.' },
     { mode: 'tunnel', problem: cloudflared ? null : "cloudflared isn't installed on code-hub's machine." },
     { mode: 'lan', problem: lan },
   ].map((way) => ({ ...way, forOthers: way.problem === NOT_THIS_NETWORK }));

@@ -3,9 +3,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import dns from 'node:dns';
+import { EventEmitter } from 'node:events';
+import http from 'node:http';
+import https from 'node:https';
 import * as linkCheck from '../src/linkCheck.js';
 import { linkAnswers } from '../src/linkCheck.js';
-import { REALM } from '../src/authproxy.js';
+import { REALM, startAuthProxy } from '../src/authproxy.js';
 import { _setLinkCheck } from '../src/linkCheck.js';
 
 const URL_ = 'https://new-name.trycloudflare.com';
@@ -69,6 +72,46 @@ test('failing lookups are tried again until the limit', async () => {
   let tries = 0;
   assert.equal(await linkAnswers(URL_, fakes({ limitMs: 5000, ask: async () => { if (++tries < 3) throw new Error('ENOTFOUND'); return ['192.0.2.80']; } })), true);
   assert.equal(await linkAnswers(URL_, fakes({ limitMs: 20, servers: async () => [] })), false);
+});
+
+// Invariant: the request goes to the address the zone's servers gave, so nothing looks the name up, and names the link for TLS
+// and HTTP; what the share proxy itself answers is what counts.
+test('the real request: to the address, in the link\'s name, for our proxy\'s own answer', async (t) => {
+  const proxy = await startAuthProxy(() => 1);
+  t.after(() => proxy.close());
+  const answer = await new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port: proxy.port, agent: false }, (res) => { res.resume(); resolve({ statusCode: res.statusCode, headers: res.headers }); }).on('error', reject);
+  });
+  assert.equal(answer.statusCode, 401);
+  const sent = [];
+  let reply = answer;
+  t.mock.method(https, 'get', (options, onResponse) => {
+    sent.push(options);
+    queueMicrotask(() => onResponse({ ...reply, resume() {} }));
+    return new EventEmitter();
+  });
+  const { request, ...injected } = fakes();
+  assert.equal(await linkAnswers(URL_, injected), true);
+  assert.equal(sent.length, 1);
+  const { host, hostname, servername, headers, lookup, port = 443 } = sent[0];
+  assert.deepEqual({ host, hostname, servername, header: headers.host, lookup, port },
+    { host: '192.0.2.80', hostname: undefined, servername: 'new-name.trycloudflare.com', header: 'new-name.trycloudflare.com', lookup: undefined, port: 443 });
+  reply = { statusCode: 401, headers: {} };
+  assert.equal(await linkAnswers(URL_, { ...injected, limitMs: 20 }), false);
+});
+
+// Invariant: the limit, and the end of the link, hold for every step: one that never answers doesn't outlast them.
+test('a step that hangs ends with the check', async (t) => {
+  const alive = setInterval(() => {}, 1000); // the check's own timer keeps no process alive
+  t.after(() => clearInterval(alive));
+  const never = () => new Promise(() => {});
+  for (const step of ['servers', 'ask', 'request']) {
+    assert.equal(await linkAnswers(URL_, fakes({ limitMs: 20, [step]: never })), false, step);
+    const gone = new AbortController();
+    const check = linkAnswers(URL_, fakes({ limitMs: 600_000, signal: gone.signal, [step]: never }));
+    gone.abort();
+    assert.equal(await check, false, step);
+  }
 });
 
 // Invariant: a check belongs to its link: a forgotten one ends at once and leaves no state, and one begun anew starts over.

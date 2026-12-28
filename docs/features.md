@@ -1,6 +1,6 @@
 # Features (user-facing)
 
-code-hub is a phone-first UI for opening the apps of your projects. It has a **list** of every servable app, with one button per app that starts and then opens it, and a **page per app** with everything else: links, sharing, versions, Stop, Restart and settings.
+code-hub is a phone-first UI for opening the apps of your projects. It has a **list** of every servable app, with one button per app that starts and then opens it (on a device that can't reach the app, [through a share](#from-another-device)), and a **page per app** with everything else: links, sharing, versions, Stop, Restart and settings.
 
 Embedded in code-conductor it uses code-conductor's palette and fonts and follows its light/dark theme live (the sidebar toggle, or the OS while code-conductor's theme is "system"); standalone it follows the OS light/dark setting, live. It has no theme toggle of its own. Embedded, the page width follows code-conductor's session-column width up to 45rem; standalone it is a 42rem column.
 
@@ -10,17 +10,17 @@ Top to bottom: the search with **Refresh** beside it, the sections, and one quie
 
 ### Rows
 
-A row shows a dot, the app's **name** and one **status line**, each cut with "…" where it doesn't fit; the app's page shows them whole. Tapping the row opens the app's page. The **main button** at its right starts or opens the app (see [Main button](#main-button)).
+A row shows a dot, the app's **name** and one **status line**, each cut with "…" where it doesn't fit; the app's page shows them whole. What a running app's line says of its link starts with the word that matters, and a worktree's project comes after it, so it can be read on a narrow screen. Tapping the row opens the app's page. The **main button** at its right starts or opens the app (see [Main button](#main-button)).
 
 | State | Status line | Button |
 |---|---|---|
 | Stopped | `Edited 9h ago` (`Not running` without a commit date), with ` · 3 links` when there are several | Start |
 | Stopped, its share kept | `Not running, shared` | Start |
 | Starting or restarting | `Starting, 4 s`, counting | spinner |
-| Up | `Running`, or `Running an older commit` (git HEAD moved since the start); with `, shared` | Open |
-| Up, auto-share on its way / failed | `Running, making the link` / `No link: <reason>` | Open |
-| Up, and this device [can't reach it](#from-another-device) | `Running, making the link` / `No link: <reason>` / `Running, not shared` / `Running, shared on its network only` | spinner / Share / Share / Share |
-| The same, with a link that opens here | `Running, shared` | Open |
+| Up | `Running`, or `Running an older commit` (git HEAD moved since the start); shared: `Shared, running`, or `Shared, running an older commit` | Open |
+| Up, auto-share on its way / failed | `Making link` / `No link` | Open |
+| Up, and this device [can't reach it](#from-another-device) | `Making link` / `No link` / `Not shared, running` / `Network only, running` | spinner / Share / Share / Share |
+| The same, with a link that opens here | `Shared, running` | Open |
 | Up, not confirmed ready | `Slow: <reason>` | Open |
 | Crashed, start refused, or boot auto-start failed | `Failed: <reason>` | Start |
 | Broken manifest, down | `Failed: <what is wrong with it>` | none |
@@ -28,7 +28,8 @@ A row shows a dot, the app's **name** and one **status line**, each cut with "�
 | Source directory gone, down | `Failed: its source was removed` | none |
 
 - **Dot:** a hollow grey ring for stopped, green for running, amber for starting or slow, a red square for failed. The words say the same.
-- **Worktrees** go by their branch, without code-conductor's fixed `code-conductor/` prefix (by their key when detached), with the project's name before the status.
+- **No link:** the app's page says why.
+- **Worktrees** go by their branch, without code-conductor's fixed `code-conductor/` prefix (by their key when detached), with the project's name before the status, or after it where that is about a failure or a link.
 - **Several links:** a stopped app is one row. Once it can be opened it unfolds into a tinted group with a row and an **Open** per link. When there are many, the first few show, with **Show N more links** / **Show fewer** (`linksShown`, `frontend/src/lib/appList.ts`).
 - A start, its outcome (running, slow or crashed, with the reason), how the link this device needs goes, a refused start and a later crash are announced to screen readers, without the seconds.
 
@@ -51,15 +52,15 @@ A row shows a dot, the app's **name** and one **status line**, each cut with "�
 ### What moves, and when
 
 - **Rows keep their places** while apps start, stop, crash or are pinned elsewhere: only their text and buttons change. The order is worked out anew on a page load, on a **Refresh** that brings a listing, when the search changes, and when you pin, unpin or reorder. An app that newly belongs in a section joins at its end.
-- **The row in use stays where it is on screen** when something above it grows or shrinks: the one just tapped, under the pointer or with the focus. A swipe that scrolled leaves none in use. With none in use the search and Refresh stay where they are while any part of them shows; once they are scrolled away, the first row or heading on screen does.
+- **The row in use stays where it is on screen** when something above it grows or shrinks: the one just tapped, under the pointer or with the focus. A tap in the question how to share an app counts for that app's row, not for what lies behind the question. A swipe that scrolled leaves none in use. With none in use the search and Refresh stay where they are while any part of them shows; once they are scrolled away, the first row or heading on screen does.
 - **A tap on a control that has only just arrived in its spot does nothing** for a moment (`HOLD_MS`, `frontend/src/lib/hold.ts`), so a double tap never presses what the first tap brought up. The same goes for the whole page behind a dialog that has just closed; a keyboard counts at once.
 - A listing that arrives while a finger or a mouse button is down shows once it is lifted.
 
 ### Refreshing
 
 - There is **no periodic refresh**. The list reloads on first load, after every action (Start, Stop, Restart, Share, Unshare, Save, a Settings save, a pin, unpin or move), on **Refresh**, whose icon spins meanwhile, and when you **return to the tab** (the page becoming visible again).
-- While an app is `starting`, or an auto-share is in flight, the page waits for code-hub to say that it is over (`GET /api/apps/:id/settled`) and then reloads. A start ends when the app is ready, slow or failed; its auto-share doesn't hold it up. If the wait fails, the page tries again at growing intervals until the app has settled.
-- Anything else that changes behind the page — an app crashing later, a funnel dying, a new commit, project or worktree, a start made from another tab or by MCP — shows on the next Refresh or tab return.
+- While an app is `starting`, or an auto-share is in flight, or a link this device needs is being made or checked, the page waits for code-hub to say that it is over (`GET /api/apps/:id/settled`) and then reloads. A start ends when the app is ready, slow or failed; its auto-share doesn't hold it up. If the wait fails, the page tries again at growing intervals until the app has settled.
+- Anything else that changes behind the page — an app crashing later, a cloudflared or funnel dying, a new commit, project or worktree, a start made from another tab or by MCP — shows on the next Refresh or tab return.
 
 ### List states
 
@@ -97,7 +98,7 @@ A phone that opened code-hub through a public address, or a computer that isn't 
 
 | Page opened at | Opens an app |
 |---|---|
-| `localhost` | directly. In a container or WSL 2 without the host relay the page first tries whether it reaches the bridge address (`docs/host-relay.md`); a spinner shows for up to `LIMIT_MS` (`frontend/src/lib/bridgeCheck.ts`) |
+| `localhost` | directly. In a container or WSL 2 without the host relay where apps are offered at the bridge address (`docs/host-relay.md`), the page first tries whether it reaches that; a spinner shows for up to `LIMIT_MS` (`frontend/src/lib/bridgeCheck.ts`). When it doesn't, or code-hub can't offer the check, and in a container that has only bridge addresses and doesn't offer apps there: through a share |
 | one of the machine's own IPv4 addresses | directly when the app listens there too, else through a share |
 | any other address, a machine name included | through a share |
 
@@ -113,10 +114,12 @@ The first **Start** or **Share** on such a device asks **"This device can't reac
 
 - A way that can't work now is off and says why.
 - **The project remembers the choice**, for all its worktrees and every device, and doesn't ask again. **Start without sharing** (an app that is down) is not remembered. **Cancel** changes nothing.
-- It asks again, with the reason, when the remembered way can't work or when the app already has a link that is of no use on this device. It names that link: choosing ends it. A remembered way never ends a link by itself, and code-hub never switches to another way by itself.
+- It asks again, with the reason, when the remembered way can't work or when the app already has a link that is of no use on this device. It names that link: choosing ends it. **A choice ends only the link that the question named:** when another tab or device has shared the app meanwhile, code-hub asks again and names the new link. A listing that arrives while the question is open updates it; the ways stay where they are on screen, and take no tap for a moment. A remembered way never ends a link by itself, and code-hub never switches to another way by itself.
+- A choice made while the app is being started or its link made for someone else isn't used or remembered: the question returns and says so.
 - Only a tap on a device that needs it uses the choice. A start on the computer itself, by MCP or at boot shares nothing because of it. An auto-share that gives this device a link is used as it is.
 - At one of the machine's own addresses only a running app can tell whether it is reachable, so a first Start there is a plain one; Open or Share follows. With a remembered way the app is shared only if it turns out unreachable.
-- **A new cloudflared address** takes a while to answer. Until it does the button is a spinner. When it doesn't in time the row says `No link: the new address doesn't answer yet`; the share stays, and **Share** checks the same address again.
+- **A new cloudflared address** takes a while to answer. Until it does the button is a spinner. When it doesn't in time the row says `No link` and the app's page "No link: the new address doesn't answer yet"; the share stays, and **Share** checks the same address again.
+- A link whose `cloudflared` or funnel process has died is gone at the next listing, and the button makes a new one.
 - A double tap neither chooses a way nor closes the question.
 
 **Limits:** a port forwarded by SSH looks like `localhost`, a firewall may block one port, and another process may hold the app's port on the machine's address. In these cases Open can lead nowhere.
@@ -153,7 +156,7 @@ The primary URL is chosen as follows, first match wins: while code-hub runs in a
 
 ### Share
 
-- **Devices that can't reach it** says how the project opens on [another device](#from-another-device): the remembered way, or that it asks the first time. **Change** picks another way, for the project and all its worktrees, or **Ask the next time**. It starts and shares nothing. The network can be picked here even where this page itself isn't on it. The always-on code-conductor has no such line.
+- **Devices that can't reach it** says how the project opens on [another device](#from-another-device): the remembered way, or that it asks the first time. **Change** picks another way, for the project and all its worktrees, or **Ask the next time**; the way set now is marked "Set now". It starts and shares nothing. The network can be picked here even where this page itself isn't on it. The always-on code-conductor has no such line.
 - **A link that this device needs and that failed** shows its reason and **Share another way**, which asks as above.
 - While the main button is **Share**, the button below reads **Share options**.
 - **Share** — disabled while the app is still starting or an auto-share of it is running (see Settings → Auto-share). code-hub runs one share operation per app at a time: a second share of the running app while one is coming up (from another tab, say) is refused with an error, a Share between a restart's two processes is refused, and a Restart abandons a share that is still coming up (a share it was to replace is kept). An **Unshare** while a share is still coming up cancels it (an auto-share cancelled this way is not reported as failed). Tapping **Share** opens a small mode picker: **LAN**, **cloudflared** (disabled when `cloudflared` is absent, with "cloudflared not installed" shown under the buttons), **tailscale** (disabled when `tailscaled` isn't running or the node has no MagicDNS name, with "tailscale not available" shown under the buttons, or when every Funnel port is held by another app, with "all Funnel ports in use"), or **Cancel**. **tailscale** doesn't share yet: it opens a second row asking for the **Funnel port** — `:443`, `:8443`, `:10000` (the ports the listing reports) — where a port another app holds is disabled with ":<port> used by <app>" under the row; a port this app already holds stays enabled (sharing on it re-shares). Picking a port shares on it. **Cancel** closes the whole picker. While the share starts, the panel shows "Sharing…"; a failed share shows its error in place of the panel. Once shared, the share takes the button's place. All three modes start authenticated: code-hub puts a local auth proxy in front of the app; the shared link carries a token that is exchanged for a cookie when opened — no credentials appear in the URL or QR, so the shared app's own relative `fetch()` calls keep working. A username + password are also shown as a fallback for curl/API clients (logging in with them in a browser keeps you logged in): the app's **default share login** where set (see below), else username `hub` + a strong password generated per share.

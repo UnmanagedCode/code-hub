@@ -56,7 +56,7 @@ function finish(id, gen, error) {
 // begin() (or forget()) has superseded `gen`.
 //   settled    — the runner's promise of the status the child settled to
 //   isCurrent  — false once the started record is gone or replaced, or the
-//                app already has a share
+//                app has a share that this one may not take the place of
 //   readConfig — the stored auto-share config, or null if it was cleared
 //   share      — shares the app with that config
 export async function run({ id, gen, settled, isCurrent, readConfig, share }) {

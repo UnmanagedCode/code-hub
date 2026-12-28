@@ -2,7 +2,7 @@ import { useEffect, type RefObject } from 'react';
 import { HOLD_MS } from './hold';
 
 // Not a popover's: that covers nothing, and the tap that closes it is meant for the page.
-const DIALOG = '[data-slot=dialog-content]';
+export const DIALOG = '[data-slot=dialog-content]';
 
 /**
  * The tap guard's rule for dialogs: while one is there, and for the hold after it is gone, by whatever closed it, `page`

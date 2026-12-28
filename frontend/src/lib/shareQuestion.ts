@@ -63,15 +63,17 @@ export function choices(ways: Way[], about: Question['about'], funnelPorts: Funn
 
 /** What a choice for now changes for others, and why the remembered way doesn't do. */
 export function questionNotices(app: App, project: string, reason?: string): string[] {
-  const { openVia } = app.here;
+  const { openVia, link } = app.here;
   const problem = openVia && problemOf(app, openVia.mode);
   const said = [];
-  if (app.tunnel) said.push(`${app.name} already has a link: ${app.tunnel.url}. Choosing here ends it for everyone who uses it.`);
-  if (openVia && problem) {
-    said.push(`${project} is set to "${WAY_NAME[openVia.mode]}", which doesn't work here: ${problem} Your choice replaces that for the project and all its worktrees, on every device.`);
-  } else if (openVia && app.tunnel) {
-    said.push(`${project} is set to "${WAY_NAME[openVia.mode]}". Your choice replaces that for the project and all its worktrees, on every device.`);
+  if (app.tunnel) {
+    said.push(link === 'yes'
+      ? `${app.name} has a link by now that opens here: ${app.tunnel.url}. Cancel to use it. Choosing here ends it for everyone who uses it.`
+      : `${app.name} already has a link: ${app.tunnel.url}. Choosing here ends it for everyone who uses it.`);
   }
-  if (reason && !said.length && openVia) said.push(reason);
+  if (openVia && (problem || app.tunnel)) {
+    said.push(`${project} is set to ${WAY_NAME[openVia.mode]}${problem ? `, but ${problem}` : '.'} Your choice replaces that for the project and all its worktrees, on every device.`);
+  }
+  if (reason && !said.length) said.push(reason);
   return said;
 }

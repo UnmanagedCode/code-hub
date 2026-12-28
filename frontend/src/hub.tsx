@@ -41,8 +41,8 @@ export interface Hub extends AppsFeed {
   question: Question | null;
   ask: (id: string, about: Question['about']) => void;
   closeQuestion: () => void;
-  /** Shares the app this way, starting it first when it is down; the project remembers it. */
-  choose: (id: string, mode: ShareKind) => Promise<void>;
+  /** Shares the app this way, starting it first when it is down; the project remembers it. `ends`: the URL of the app's link that the question said this ends. */
+  choose: (id: string, mode: ShareKind, ends: string | null) => Promise<void>;
   /** Sets how the project's other devices open it; null: ask. Throws to its caller, like `saveSettings`. */
   setOpenVia: (id: string, mode: ShareKind | null) => Promise<void>;
   stop: (id: string) => Promise<void>;
@@ -189,17 +189,20 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
     await api(appPath(id, 'start'), json('POST'));
   }), [action]);
   // One request, so that a phone that goes to sleep leaves nothing half done.
-  const reach = useCallback((id: string, mode?: ShareKind) => {
+  const reach = useCallback(async (id: string, choice?: { mode: ShareKind; ends: string | null }) => {
     const app = dataRef.current?.apps.find((a) => a.id === id);
-    return action(id, app && isUp(app.status) ? 'share' : 'start', async () => {
+    let asks: Question | null = null;
+    await action(id, app && isUp(app.status) ? 'share' : 'start', async () => {
       try {
-        await api(appPath(id, 'reach'), json('POST', { mode }));
+        await api(appPath(id, 'reach'), json('POST', choice ?? {}));
         setShareFor(id, undefined);
       } catch (e) {
         if (!(e instanceof ApiError && e.code === 'ASK')) throw e;
-        setQuestion({ id, about: 'now', reason: e.message });
+        asks = { id, about: 'now', reason: e.message };
       }
     });
+    // By the listing that came since, which may show what stood in the way.
+    if (asks) setQuestion(asks);
   }, [action, setShareFor]);
   const press = useCallback(async (id: string) => {
     const find = () => dataRef.current?.apps.find((a) => a.id === id);
@@ -223,7 +226,7 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
     press,
     ask: (id: string, about: Question['about']) => setQuestion({ id, about }),
     closeQuestion: () => setQuestion(null),
-    choose: (id: string, mode: ShareKind) => reach(id, mode),
+    choose: (id: string, mode: ShareKind, ends: string | null) => reach(id, { mode, ends }),
     setOpenVia: async (id: string, mode: ShareKind | null) => {
       await api(appPath(id, 'open-via'), json('PUT', { mode }));
       await refresh();

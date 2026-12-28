@@ -1,10 +1,10 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { createPortal } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { HoldStill } from './HoldStill';
 import type { App as AppT } from '@/lib/types';
-import { app, fakeList, json, link, listing, passHold, rows, says, stopClock, stubFetch } from '@/test/fixtures';
+import { app, fakeList, far, json, link, listing, passHold, rows, says, shared, stopClock, stubFetch } from '@/test/fixtures';
 
 // The clicks that reached a link. It ends them all: happy-dom would load the app.
 let followed: string[] = [];
@@ -162,6 +162,28 @@ describe('in the app', () => {
     act(() => { list.tap(x, y - 50); });
     expect(followed).toStrictEqual(['Open Link 4, a']);
     expect(starts()).toStrictEqual(['api/apps/a/start', 'api/apps/b/start']);
+  });
+
+  // Invariant: a tap in the question is none on the list behind it: the row it was about stays where it was when its links
+  // unfold, whichever row lies under the choice, until the page itself is pressed again.
+  it.each<[string, Partial<AppT>, string[]]>([
+    ['stopped and pinned', { here: far() }, ['web']],
+    ['running with a link of no use here', { status: 'running', here: far(), tunnel: { ...shared('https://192.0.2.1:5001', { kind: 'lan' }) } }, []],
+  ])('a choice for an app %s: its row stays', async (_, over, pins) => {
+    const { list, routes, set } = await mount([app({ id: 'web', routes: links('web', 4), ...over }), ...many(12)], pins);
+    routes['POST api/apps/web/reach'] = () => { set('web', { status: 'running', here: far({ link: 'yes' }), tunnel: shared('https://s.example', {}, '/1', '/2', '/3', '/4') }); return json({ id: 'web' }); };
+    const top = list.top(row('web'));
+    tap(list, button(/^(Start|Share) web/));
+    const dialog = await screen.findByRole('dialog');
+    passHold();
+    const choice = within(dialog).getByRole('button', { name: /new address each time/ });
+    const below = { clientX: 100, clientY: 325 }; // over a row further down
+    expect(list.at(below.clientX, below.clientY)).toBe(row(rows().find((id) => list.at(100, 325) === row(id!))!));
+    act(() => { for (const type of ['pointermove', 'pointerdown', 'pointerup']) choice.dispatchEvent(new PointerEvent(type, { ...below, bubbles: true })); });
+    act(() => { choice.dispatchEvent(new MouseEvent('click', { ...below, bubbles: true, cancelable: true, detail: 1 })); });
+    await screen.findByRole('group', { name: 'web, 4 links' });
+    await waitFor(() => expect(list.top(row('web'))).toBe(top));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   // Invariant: folding a section, the last one too, leaves its heading under the finger, though the page gets shorter.

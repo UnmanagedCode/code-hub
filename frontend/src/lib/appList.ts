@@ -139,13 +139,21 @@ export interface RowStatus {
   state: RowState;
   mark: 'Failed' | 'Slow' | 'No link' | null;
   text: string;
+  /** It is about the app's link, which must stay readable where the line is cut. */
+  link?: boolean;
 }
+
+/** What a running app's link is to this device, in the words of its row. */
+export const MAKING = 'Making link';
+export const NOT_SHARED = 'Not shared';
+export const NETWORK_ONLY = 'Network only';
 
 /** The seconds of a start are the caller's to add. */
 export function rowStatus(app: App, { error, busy, now }: { error?: ActionError; busy?: BusyAction; now: number }): RowStatus {
   if (app.status === 'starting' || busy === 'start' || busy === 'restart') return { state: 'starting', mark: null, text: 'Starting' };
   const state = rowState(app, error);
   const say = (text: string, mark: RowStatus['mark'] = null): RowStatus => ({ state, mark, text });
+  const link = (text: string, mark: RowStatus['mark'] = null): RowStatus => ({ ...say(text, mark), link: true });
   if (state === 'failed') return say(whyDown(app, error) ?? '', 'Failed');
   if (state === 'slow') return say(firstLine(app.error ?? 'no ready signal'), 'Slow');
   if (state === 'stopped') {
@@ -153,30 +161,31 @@ export function rowStatus(app: App, { error, busy, now }: { error?: ActionError;
     return say(app.lastCommitAt ? `Edited ${relativeTime(app.lastCommitAt, now)}` : 'Not running');
   }
   if (app.sourceMissing) return say('Running, source removed');
-  const running = `Running${app.outOfDate ? ' an older commit' : ''}`;
+  // The word that matters first: a narrow row cuts the rest. Why there is no link is told on the app's page.
+  const running = `running${app.outOfDate ? ' an older commit' : ''}`;
   if (app.here.direct === 'no') {
-    if (error?.action === 'share') return say(firstLine(error.text), 'No link');
-    if (app.here.link === 'wait' || busy === 'share') return say('Running, making the link');
-    if (app.here.linkError) return say(firstLine(app.here.linkError), 'No link');
-    if (app.here.link === 'no') return say(`${running}, ${app.tunnel?.kind === 'lan' ? 'shared on its network only' : 'not shared'}`);
+    if (error?.action === 'share') return link('', 'No link');
+    if (app.here.link === 'wait' || busy === 'share') return link(MAKING);
+    if (app.here.linkError) return link('', 'No link');
+    if (app.here.link === 'no') return link(`${app.tunnel?.kind === 'lan' ? NETWORK_ONLY : NOT_SHARED}, ${running}`);
   }
-  if (app.autoShareStatus === 'pending') return say('Running, making the link');
-  if (app.autoShareStatus === 'failed' && !app.tunnel) return say(firstLine(app.autoShareError ?? 'sharing failed'), 'No link');
-  return say(`${running}${app.tunnel ? ', shared' : ''}`);
+  if (app.autoShareStatus === 'pending') return link(MAKING);
+  if (app.autoShareStatus === 'failed' && !app.tunnel) return link('', 'No link');
+  return app.tunnel ? link(`Shared, ${running}`) : say(`R${running.slice(1)}`);
 }
 
 /**
  * What a row's line says beside the status: a worktree's app, the links a search matched, and how many links a stopped
- * app has. A failure's reason comes before the app's name. `unfolded`: the links have rows of their own.
+ * app has. A failure's reason, and what is said of a link, come before the app's name. `unfolded`: the links have rows of their own.
  */
 export function rowNotes(app: App, about: Parameters<typeof rowStatus>[1], find: string, unfolded: boolean): { before: string; after: string } {
-  const { state } = rowStatus(app, about);
+  const { state, link } = rowStatus(app, about);
   const several = app.routes.length > 1 && !unfolded;
   const hits = several ? linkHits(app, find).map((r) => r.name).join(', ') : '';
   const project = app.isWorktree ? app.name : '';
   const count = several && !hits && state === 'stopped' && !app.tunnel ? `${app.routes.length} links` : '';
   const line = (...parts: string[]) => parts.filter(Boolean).join(' · ');
-  return state === 'failed' ? { before: hits, after: project } : { before: line(hits, project), after: count };
+  return state === 'failed' || link ? { before: hits, after: project } : { before: line(hits, project), after: count };
 }
 
 /** Whether an app has a main button: not for an app that is down and can't be started. */

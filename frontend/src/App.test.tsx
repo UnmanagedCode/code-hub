@@ -831,7 +831,7 @@ describe('on a device that can\'t reach the app', () => {
     const opens = await within(page).findAllByRole('link', { name: 'Open' }); // the main button's and the share's
     expect(new Set(opens.map((a) => a.getAttribute('href')))).toStrictEqual(new Set([`${S}/?__hubauth=t`]));
     expect(within(page).queryByRole('button', { name: /^Making the link/ })).toBeNull();
-    expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/web/reach', body: { mode: 'tunnel' } }]);
+    expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/web/reach', body: { mode: 'tunnel', ends: null } }]);
   });
 
   // Invariant: the page says how the project's other devices open it, why a link failed, and offers another way.

@@ -132,8 +132,8 @@ function Share({ app }: { app: App }) {
         </>
       )}
       {!app.alwaysOn && (
-        <div className="flex flex-wrap items-center justify-between gap-x-3 text-sm text-muted-foreground">
-          <p className="min-w-0 flex-[1_1_12rem]">Devices that can't reach it: {openVia ? WAY_NAME[openVia.mode] : 'asks the first time'}, for the whole project</p>
+        <div className="flex flex-wrap items-center justify-between gap-x-3 text-sm">
+          <p className="min-w-0 flex-[1_1_12rem] text-muted-foreground">Devices that can't reach it: {openVia ? WAY_NAME[openVia.mode] : 'asks the first time'}, for the whole project</p>
           <Button variant="outline" className={BUTTON} aria-label="Change how other devices open it" onClick={() => hub.ask(app.id, 'project')}>Change</Button>
         </div>
       )}

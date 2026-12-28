@@ -9,12 +9,13 @@ import { promises as fs } from 'node:fs';
 import { createServer } from '../server.js';
 import * as appManager from '../src/appManager.js';
 import * as appSettings from '../src/appSettings.js';
+import * as runner from '../src/runner.js';
 import { _setLinkCheck } from '../src/linkCheck.js';
 import { _setLocalIPv4sProbe } from '../src/net.js';
 import { callTool } from './mcpClient.mjs';
 import {
   mkRoot, rmRoot, mkProject, mkWorktree, waitFor, pidAlive, fakeAppCmd, fakeCloudflaredBin, fakeTailscaleBin,
-  ALT_LOOPBACK, altLoopbackBindable, tailscaleEvents, funnelEvents,
+  ALT_LOOPBACK, altLoopbackBindable, nonEphemeralPort, FIXED_PORT_SKIP, tailscaleEvents, funnelEvents,
 } from './helpers.mjs';
 
 const FAR = 'phone.example';
@@ -145,6 +146,14 @@ test('a worktree uses and changes its project\'s answer', async (t) => {
   assert.equal(await h.stored('gone'), null);
 });
 
+// Invariant: a remembered way is used without naming it, also by a worktree whose main checkout isn't listed.
+test('a worktree of an unlisted project uses the remembered way', async (t) => {
+  const h = await boot(t);
+  await mkWorktree(h.root, 'gone', 'wt', { start: fakeAppCmd() });
+  await h.remember('tunnel', 'gone:wt');
+  assert.equal((await h.reached({}, 'gone:wt')).tunnel?.kind, 'tunnel');
+});
+
 // Invariant: the answer is used only for a device that needs it: no other way to start an app shares it.
 test('a plain start, an MCP start and an auto-start don\'t use the answer', async (t) => {
   const h = await boot(t);
@@ -189,7 +198,54 @@ test('a remembered answer never ends an existing link; an explicit choice does',
   assert.equal((await h.app()).here.link, 'no');
   asks(await h.reach());
   assert.equal((await h.app()).tunnel.url, lan.url);
-  assert.equal((await h.reached({ mode: 'tunnel' })).tunnel.kind, 'tunnel');
+  assert.equal((await h.reached({ mode: 'tunnel', ends: lan.url })).tunnel.kind, 'tunnel');
+});
+
+// Invariant: a choice ends only the link that its question named; any other makes the server ask, and changes nothing.
+test('a choice that would end a link it didn\'t name: ASK', async (t) => {
+  const h = await boot(t);
+  const first = (await h.reached({ mode: 'tunnel' })).tunnel.url;
+  for (const ends of [undefined, null, 'https://older.trycloudflare.com']) {
+    const refused = await h.reach({ mode: 'tailscale', ends });
+    asks(refused);
+    assert.ok(refused.body.error.includes(first));
+  }
+  assert.equal((await h.app()).tunnel.url, first);
+  assert.deepEqual(await h.stored(), { mode: 'tunnel' });
+  assert.equal((await h.reached({ mode: 'tailscale', ends: first })).tunnel.kind, 'tailscale');
+  assert.equal((await h.reach({ mode: 'tunnel', ends: 7 })).status, 400);
+});
+
+// Invariant: a choice made while the app is being started, or its link made, for someone else is refused as a question and not remembered.
+test('a choice while another start or share runs: ASK, not remembered', async (t) => {
+  const h = await boot(t);
+  await h.started();
+  let release, arrive;
+  const gap = new Promise((r) => { arrive = r; });
+  const held = new Promise((r) => { release = r; });
+  runner._setWaitGone(async (pgid) => { await waitFor(() => !runner.groupAlive(pgid)); arrive(); await held; return true; });
+  const restarting = h.send('POST', h.url('app', 'restart'));
+  try {
+    await gap;
+    asks(await h.reach({ mode: 'tailscale' }));
+    assert.equal(await h.stored(), null);
+  } finally {
+    release();
+    runner._setWaitGone(null);
+  }
+  assert.equal((await restarting).status, 200);
+  await h.settled();
+  assert.equal((await h.app()).tunnel, null);
+
+  const gate = path.join(h.root, 'gate');
+  env(t, { FAKE_CLOUDFLARED_GATE: gate });
+  await h.reach({ mode: 'tunnel' });
+  assert.equal((await h.app()).here.link, 'wait');
+  asks(await h.reach({ mode: 'tailscale' }));
+  assert.deepEqual(await h.stored(), { mode: 'tunnel' });
+  await fs.writeFile(gate, '');
+  await h.settled();
+  assert.equal((await h.app()).tunnel.kind, 'tunnel');
 });
 
 // Invariant: a stopped app's kept link is taken over by an explicit choice in the start itself.
@@ -199,8 +255,8 @@ test('a choice replaces the kept link of an app that is down', async (t) => {
   await h.send('POST', h.url('app', 'share'), { mode: 'lan', tls: false });
   process.kill(-(appManager._record('app').pgid), 'SIGKILL');
   await waitFor(async () => (await h.app()).status === 'crashed');
-  asks(await h.send('POST', h.url('app', 'reach'), {}));
-  const app = await h.reached({ mode: 'tunnel' });
+  asks(await h.reach());
+  const app = await h.reached({ mode: 'tunnel', ends: (await h.app()).tunnel.url });
   assert.deepEqual([app.status, app.tunnel.kind, app.here.link], ['ready', 'tunnel', 'yes']);
 });
 
@@ -223,6 +279,28 @@ test('Tailscale: the own port first, else a free one, ASK when there is none', a
   await share('d', 10000);
   asks(await h.reach());
   assert.equal((await h.app()).status, 'stopped');
+});
+
+// Invariant: choosing the way that is remembered already keeps the project's Funnel port.
+test('Tailscale chosen again keeps the stored port', async (t) => {
+  const h = await boot(t);
+  await h.reached({ mode: 'tailscale' });
+  const own = await h.stored();
+  assert.equal(own.funnelPort, 443);
+  await h.remember('tailscale');
+  assert.deepEqual(await h.stored(), own);
+  await h.send('POST', h.url('app', 'stop'));
+  await h.reached({ mode: 'tailscale' });
+  assert.deepEqual(await h.stored(), own);
+});
+
+// Invariant: apps shared at the same moment each get a port of their own while there are free ones.
+test('Tailscale: apps shared at once take different ports', async (t) => {
+  const h = await boot(t, { a: {}, b: {}, c: {} });
+  const ids = ['a', 'b', 'c'];
+  await Promise.all(ids.map((id) => h.started(id)));
+  const apps = await Promise.all(ids.map((id) => h.reached({ mode: 'tailscale' }, id)));
+  assert.deepEqual(apps.map((a) => a.tunnel?.funnelPort).sort((x, y) => x - y), [443, 8443, 10000]);
 });
 
 // Invariant: a worktree leaves the project's own Funnel port free while another one is, and isn't remembered for it.
@@ -290,6 +368,59 @@ test('a link that doesn\'t answer stays, and is checked again', async (t) => {
   await h.settled();
   assert.equal((await h.app()).here.link, 'yes');
   assert.equal(checks.length, 2);
+});
+
+// Invariant: a settle wait covers the check of a link, one shared by hand too; Stop ends the check, and with it the wait.
+for (const [how, share] of [['a reach', (h) => h.reach({ mode: 'tunnel' })], ['a manual share', (h) => h.send('POST', h.url('app', 'share'), { mode: 'tunnel' })]]) {
+  test(`/settled waits for the link check after ${how}, and Stop aborts it`, async (t) => {
+    const h = await boot(t);
+    let signal;
+    _setLinkCheck((_, o) => { signal = o.signal; return new Promise(() => {}); });
+    await h.started();
+    await share(h);
+    await waitFor(() => signal);
+    let over = false;
+    const wait = h.settled().then((r) => { over = true; return r; });
+    await h.app();
+    await h.app();
+    assert.deepEqual([over, signal.aborted, (await h.app()).here.link], [false, false, 'wait']);
+    await h.send('POST', h.url('app', 'stop'));
+    assert.equal(signal.aborted, true);
+    assert.equal((await wait).body.settled, true);
+  });
+}
+
+// Invariant: a link whose cloudflared died is gone from the next listing, and a tap then makes a new one; without a listing between, the tap itself notices.
+test('a cloudflared that died: no link, and a new one on demand', async (t) => {
+  const h = await boot(t);
+  let link = (await h.reached({ mode: 'tunnel' })).tunnel.url;
+  for (const listed of [true, false]) {
+    const { pid } = appManager._record('app').tunnel;
+    process.kill(-pid, 'SIGKILL');
+    await waitFor(() => !pidAlive(pid));
+    if (listed) {
+      const app = await h.app();
+      assert.deepEqual([app.status, app.tunnel, app.here.link], ['ready', null, 'no']);
+    }
+    const app = await h.reached();
+    assert.equal(app.here.link, 'yes');
+    assert.notEqual(app.tunnel.url, link);
+    link = app.tunnel.url;
+  }
+});
+
+// Invariant: at an own address where the app's own LAN share holds the app's port, the share answers and not the app: the link counts.
+test('the app\'s port held by its own LAN share is no direct address', async (t) => {
+  if (!(await altLoopbackBindable())) { t.skip(`${ALT_LOOPBACK} is not bindable here`); return; }
+  const fixed = await nonEphemeralPort(t);
+  if (!fixed) { t.skip(FIXED_PORT_SKIP); return; }
+  const h = await boot(t, { app: { port: fixed } });
+  _setLocalIPv4sProbe(() => [ALT_LOOPBACK]);
+  await h.started();
+  await h.send('POST', h.url('app', 'share'), { mode: 'lan', tls: false });
+  const app = await h.app('app', ALT_LOOPBACK);
+  assert.equal(app.tunnel.proxyPort, fixed);
+  assert.deepEqual([app.here.direct, app.here.link], ['no', 'yes']);
 });
 
 // Invariant: a share that fails is told with its reason, the app stays up, and the next tap tries again.

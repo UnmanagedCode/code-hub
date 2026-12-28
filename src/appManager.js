@@ -472,9 +472,10 @@ export async function list({ pageHost } = {}) {
   const entries = [];
   let mutated = false;
 
+  const links = new Map(); // id → linkFor(), read together with the listed `tunnel`
+
+  // `rec`: the app's record as the store has it in this very step.
   const build = async (base, rec) => {
-    // An app that has only just come up is mirrored a moment later.
-    if (pageHost && isLoopbackHost(pageHost)) await loopbackMirror.ready(base.id);
     // The always-on host conductor may live at an injected dir OUTSIDE the
     // scanned projects root, so discoverApps() never returns it (byId misses
     // it) even though its checkout is present. Don't flag it sourceMissing —
@@ -484,14 +485,11 @@ export async function list({ pageHost } = {}) {
     const manifestError = base.manifestError ?? null;
     const routeDefs = routeDefsOf(base.id, base.manifest);
 
-    // A tailscale funnel that died on its own (OOM kill, a stray kill) leaves
-    // a record advertising a public URL that answers nothing — and keeps
-    // refusing every other app's tailscale share on its Funnel port on behalf
-    // of a holder that holds nothing. Reap it on the listing that notices,
-    // before anything is built from it. (A LAN share has pid null by design
-    // and a cloudflared tunnel is untouched here — only a Funnel port slot has
-    // a machine-wide consequence worth a per-listing probe.)
-    if (rec?.tunnel?.kind === 'tailscale' && shareChildDead(rec.tunnel)) {
+    // A funnel or cloudflared that died on its own (OOM kill, a stray kill)
+    // leaves a record advertising a public URL that answers nothing, and a
+    // funnel's keeps refusing every other app's tailscale share on its Funnel
+    // port. Reap it on the listing that notices, before anything is built from it.
+    if (rec?.tunnel && shareChildDead(rec.tunnel)) {
       teardownShare(base.id, rec); mutated = true;
     }
     // Everything read off the live state is read here, before the first await:
@@ -513,6 +511,8 @@ export async function list({ pageHost } = {}) {
     const { port, startedSha } = rec && !down ? rec : {};
     const urls = port ? urlsFor(base.id, port) : undefined;
     const t = rec?.tunnel ?? null;
+    const automation = autoRun.view(base.id);
+    if (pageHost !== undefined) links.set(base.id, linkFor(base.id, pageHost));
     let tunnelInfo = null;
     if (t) {
       // username/password come from the live proxy (proxies map), never
@@ -569,7 +569,7 @@ export async function list({ pageHost } = {}) {
       routes,
       settings: appSettings.describe(settings[base.id]),
       manifestPort: base.manifest?.port ?? null,
-      ...autoRun.view(base.id),
+      ...automation,
       tunnel: tunnelInfo,
       error,
       manifestError,
@@ -578,12 +578,18 @@ export async function list({ pageHost } = {}) {
     };
   };
 
-  // hasOwn: an app id is a directory name, so `__proto__`/`constructor` must not
-  // read Object.prototype members as a running record.
-  for (const app of discovered) entries.push(await build(app, Object.hasOwn(store.apps, app.id) ? store.apps[app.id] : undefined));
+  // An app that has only just come up is mirrored a moment later. Awaited before
+  // its record is read: the app can be restarted or stopped meanwhile.
+  const mirrored = async (id) => { if (pageHost && isLoopbackHost(pageHost)) await loopbackMirror.ready(id); };
+  for (const app of discovered) {
+    await mirrored(app.id);
+    entries.push(await build(app, recordOf(app.id)));
+  }
   for (const id of Object.keys(store.apps)) {
-    const rec = store.apps[id];
-    if (byId.has(id) || !rec) continue; // already built above, or stopped since
+    if (byId.has(id)) continue; // already built above
+    await mirrored(id);
+    const rec = recordOf(id);
+    if (!rec) continue; // stopped since
     entries.push(await build({ ...rec, manifest: null, manifestError: null }, rec));
   }
   // After the build loop (which reaps its own records' dead funnels) and before
@@ -596,7 +602,7 @@ export async function list({ pageHost } = {}) {
   const [cloudflared, tailscaleUp] = await Promise.all([tunnel.available(), tailscale.available()]);
   if (pageHost !== undefined) {
     await Promise.all(entries.map(async (app) => {
-      app.here = await hereFor(app, { pageHost, cloudflared, tailscaleUp, openVia: appSettings.openViaOf(settings[app.project]) });
+      app.here = await hereFor(app, { pageHost, link: links.get(app.id), cloudflared, tailscaleUp, openVia: appSettings.openViaOf(settings[app.project]) });
     }));
   }
   return {
@@ -605,6 +611,10 @@ export async function list({ pageHost } = {}) {
     apps: entries,
   };
 }
+
+// hasOwn: an app id is a directory name, so `__proto__`/`constructor` must not
+// read Object.prototype members as a running record.
+const recordOf = (id) => (Object.hasOwn(store.apps, id) ? store.apps[id] : undefined);
 
 const CONNECT_WAIT_MS = 500;
 
@@ -638,12 +648,15 @@ function waysFor(id, { pageHost, cloudflared, tailscaleUp }) {
   });
 }
 
+// A share of `rec` is being made, or follows its start.
+const linkComing = (id, rec) => (!!rec && sharing.get(id)?.rec === rec) || autoRun.view(id).autoShareStatus === 'pending';
+
 function linkFor(id, pageHost) {
   const rec = store.apps[id];
   const t = rec?.tunnel ?? null;
   return linkAccess({
     tunnel: t, pageHost, serving: !!rec && appServing(rec),
-    making: (!!rec && sharing.get(id)?.rec === rec) || autoRun.view(id).autoShareStatus === 'pending',
+    making: linkComing(id, rec),
     checked: t && linkCheck.stateOf(t.url),
   });
 }
@@ -652,9 +665,8 @@ const LINK_UNANSWERED = "the new address doesn't answer yet";
 
 // What the listed `app` is to the device whose page was opened at `pageHost`
 // (see access.js).
-async function hereFor(app, { pageHost, cloudflared, tailscaleUp, openVia }) {
+async function hereFor(app, { pageHost, link, cloudflared, tailscaleUp, openVia }) {
   const direct = await directFor({ id: app.id, up: isUp(app.status), port: app.port, alwaysOn: app.alwaysOn }, pageHost);
-  const link = linkFor(app.id, pageHost);
   return {
     direct, link,
     linkError: link === 'unanswered' ? LINK_UNANSWERED : link === 'no' ? app.autoShareError : null,
@@ -770,6 +782,10 @@ async function launch(id, op) {
   // Before anything is stopped: a refusal here leaves a running app running.
   const { app, settings, fixedPort } = await resolveLaunch(id);
   refuseIfStopped();
+  if (op.reach) {
+    await op.reach.remember();
+    refuseIfStopped();
+  }
   const old = store.apps[id];
   if (old?.tunnel) op.hadShare = true; // a share that was coming up has landed since
   if (old && (old.tunnel || op.verb === 'restarting')) {
@@ -852,7 +868,7 @@ function trackTransition(id, rec, { settled, wantsAutoShare, readConfig, replace
       id, gen, settled,
       isCurrent: () => store.apps[id] === rec && (!rec.tunnel || rec.tunnel === replaces),
       readConfig,
-      share: async (cfg) => shared(await share(id, cfg)),
+      share: async ({ pickPort, ...cfg }) => shared(await share(id, cfg, { pickPort })),
     })
     : settled, settled);
 }
@@ -861,16 +877,15 @@ function trackTransition(id, rec, { settled, wantsAutoShare, readConfig, replace
 // it. Read once the app is up: a device that turns out to reach the app itself
 // gets no share, only the auto-share the start has anyway. `replaces`: the
 // app's link that this one is to take the place of.
-function reachShare(id, rec, { mode, project, pageHost, replaces }, otherwise) {
+function reachShare(id, rec, { mode, project, pageHost, replaces, remember }, otherwise) {
   return {
     replaces,
     readConfig: async () => {
+      await remember();
       if (await directFor({ id, up: true, port: rec.port, alwaysOn: false }, pageHost) === 'yes') return otherwise();
       if (mode !== 'tailscale') return { mode };
       const own = appSettings.openViaOf((await appSettings.readAll())[project])?.funnelPort;
-      const [funnelPort] = funnelPortOrder(funnelPortsFor(id), own, rec.isWorktree);
-      if (!funnelPort) throw new Error('all Tailscale addresses are in use by other apps');
-      return { mode, funnelPort };
+      return { mode, pickPort: () => funnelPortOrder(funnelPortsFor(id), own, rec.isWorktree)[0] };
     },
     shared: async ({ kind, funnelPort }) => {
       if (kind !== 'tailscale' || rec.isWorktree) return;
@@ -897,42 +912,57 @@ function checkMode(mode) {
 // Make app `id` openable for the device whose page was opened at `pageHost`:
 // start it if it is down, and share it unless that device reaches it anyway. By
 // `mode`, which the project then remembers, else by the way it remembers.
-// Answers once that is under way, so a device that is gone by then changes
-// nothing; the listing tells how it goes.
-export async function reach(id, { mode } = {}, { pageHost }) {
+// `ends`: the URL of the app's link that the user was told `mode` would end; it
+// ends no other. Answers once that is under way, so a device that is gone by
+// then changes nothing; the listing tells how it goes.
+export async function reach(id, { mode, ends = null } = {}, { pageHost }) {
   if (mode !== undefined) checkMode(mode);
+  if (ends !== null && typeof ends !== 'string') throw httpError(400, 'ARGS_INVALID', "'ends' must be a link's URL or null");
   const project = await projectOf(id);
   const remembered = appSettings.openViaOf((await appSettings.readAll())[project]);
   const [cloudflared, tailscaleUp] = await Promise.all([tunnel.available(), tailscale.available()]);
   const way = mode ?? remembered?.mode ?? null;
   const problem = way && waysFor(id, { pageHost, cloudflared, tailscaleUp }).find((w) => w.mode === way).problem;
 
-  const rec = store.apps[id];
+  // The last await is behind: from here to the claim of the start or the share
+  // everything is one step, so what is decided on is what is acted on.
+  const rec = recordOf(id);
+  if (rec?.tunnel && shareChildDead(rec.tunnel)) teardownShare(id, rec);
   const alwaysOn = isHostConductorId(id);
   const up = !!rec && (alwaysOn || state.pidAlive(rec.pid));
   const link = linkFor(id, pageHost);
+  const busy = lifecycles.get(id);
   if (mode === undefined) {
     if (up && link === 'unanswered') { checkLink(id, rec); return { id }; }
     if (link === 'yes' || (up && link === 'wait')) return { id };
     if (link === 'paused') { if (!up) await start(id); return { id }; }
     if (rec?.tunnel) throw ask(`'${id}' already has a link, which this device can't use: ${rec.tunnel.url}`);
-    if (!way) throw ask('not asked yet how to share it');
+    if (!way) throw ask('No way to share it has been chosen yet.');
+    if (busy) throw httpError(409, 'LIFECYCLE_BUSY', `'${id}' is already ${busy.verb} — wait for it to finish`);
+  } else if (busy || linkComing(id, rec)) {
+    throw ask(`${busy ? `It is already ${busy.verb}` : 'A link for it is already being made'}, so your choice was not used. Wait a moment, then choose again if you still need to.`);
+  } else if (rec?.tunnel && rec.tunnel.url !== ends) {
+    throw ask(`It already has a link: ${rec.tunnel.url}`);
   }
   if (problem) throw ask(problem);
-  if (up && sharing.get(id)?.rec === rec) throw httpError(409, 'SHARE_BUSY', `a link for '${id}' is already being made — wait for it to finish`);
-  if (mode !== undefined) await appSettings.setOpenVia(project, mode);
 
-  const plan = { mode: way, project, pageHost, replaces: rec?.tunnel ?? null };
+  // Stored only once the start or the share is claimed, and before the share
+  // reads what is stored.
+  let saved = null;
+  const remember = () => (saved ??= mode === undefined ? Promise.resolve() : appSettings.setOpenVia(project, mode));
+  const plan = { mode: way, project, pageHost, replaces: rec?.tunnel ?? null, remember };
   if (!up) {
     await startFor(id, plan);
-  } else if (!alwaysOn) {
-    if (store.apps[id] !== rec) throw httpError(409, 'STOPPED_MEANWHILE', `'${id}' was stopped or replaced meanwhile`);
+    return { id };
+  }
+  if (!alwaysOn) {
     const starting = runner.runtime(id)?.status === 'starting';
     trackTransition(id, rec, {
       settled: starting ? settledOf.get(rec) : Promise.resolve('ready'), wantsAutoShare: true,
       ...reachShare(id, rec, plan, async () => null),
     });
   }
+  await remember();
   return { id };
 }
 
@@ -1031,8 +1061,11 @@ export async function stop(id) {
 //
 // Any successful share, manual or automatic, clears the app's auto-share
 // outcome (a stale "auto-share failed" once the app is shared after all).
-export async function share(id, opts) {
-  const result = await shareNow(id, opts);
+//
+// `pickPort`: chooses a tailscale share's Funnel port in the step that claims it,
+// in place of `funnelPort`; undefined when none is free.
+export async function share(id, opts, { pickPort } = {}) {
+  const result = await shareNow(id, opts, pickPort);
   autoRun.clearShareOutcome(id);
   return result;
 }
@@ -1052,7 +1085,7 @@ function abandoned(id, op) {
   return e;
 }
 
-async function shareNow(id, { mode = 'tunnel', auth, tls, funnelPort } = {}) {
+async function shareNow(id, { mode = 'tunnel', auth, tls, funnelPort } = {}, pickPort) {
   ({ mode, auth, tls, funnelPort } = validateShareOptions({ mode, auth, tls, funnelPort }));
   for (;;) {
     const rec = store.apps[id];
@@ -1075,7 +1108,7 @@ async function shareNow(id, { mode = 'tunnel', auth, tls, funnelPort } = {}) {
     // a fixed-port share binds that very address. server.close() releases the
     // listening socket synchronously, so it is free by the share's first bind.
     if (op.lan) syncExposures();
-    op.done = shareRecord(id, op, { mode, auth, tls, funnelPort });
+    op.done = shareRecord(id, op, { mode, auth, tls, funnelPort, pickPort });
     try {
       return await op.done;
     } finally {
@@ -1094,7 +1127,7 @@ async function shareNow(id, { mode = 'tunnel', auth, tls, funnelPort } = {}) {
 // a share abandoned meanwhile closes what it started instead of committing.
 // The same check guards the teardown of a previous share: an abandoned re-share
 // must leave alone the share a restart is keeping.
-async function shareRecord(id, op, { mode, auth, tls, funnelPort }) {
+async function shareRecord(id, op, { mode, auth, tls, funnelPort, pickPort }) {
   const { rec } = op;
   const committable = () => store.apps[id] === rec && !op.cancelled && !op.replaced;
   const replacePrevious = () => {
@@ -1244,6 +1277,10 @@ async function shareRecord(id, op, { mode, auth, tls, funnelPort }) {
   }
 
   if (mode === 'tailscale') {
+    if (pickPort) {
+      funnelPort = pickPort();
+      if (!funnelPort) throw httpError(409, 'FUNNEL_PORTS_BUSY', 'all Tailscale addresses are in use by other apps');
+    }
     const blocker = funnelBlockedBy(id, funnelPort);
     if (blocker) {
       // No claim is made on this path, so this await races nothing — and
