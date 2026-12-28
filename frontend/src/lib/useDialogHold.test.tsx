@@ -71,11 +71,13 @@ it('after the hold, and in the next dialog', async () => {
   passHold();
   const writes = () => calls.filter((c) => c.method !== 'GET').map((c) => `${c.method} ${c.url}`);
   await user.click(button('Stop'));
+  passHold();
   await user.click(button('Cancel'));
   await waitFor(() => expect(document.activeElement).toBe(button('Stop')));
+  act(() => button(/QR/).focus());
   await user.keyboard('{Enter}');
   await screen.findByRole('dialog');
-  await user.click(button('Cancel'));
+  await user.click(button('Close'));
   expect(screen.queryByRole('dialog')).toBeNull();
   await user.click(button('Unshare'));
   expect(writes()).toStrictEqual([]);

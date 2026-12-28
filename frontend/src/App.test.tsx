@@ -1,9 +1,9 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { App as AppT, Tunnel } from '@/lib/types';
-import { says, app, far, here, isOff, json, link, listing, passHold, shared, stubFetch } from '@/test/fixtures';
+import { app, far, here, isOff, json, link, listing, passHold, says, shared, stopClock, stubFetch } from '@/test/fixtures';
 
 // The app's own page, which nearly all of these are about.
 beforeEach(() => { history.replaceState(null, '', '/?app=web'); });
@@ -156,7 +156,9 @@ describe('actions', () => {
     routes['POST api/apps/web/stop'] = { id: 'web', status: 'stopped' };
     routes['GET api/apps'] = listing([app({ id: 'web' })]);
     await user.click(within(page).getByRole('button', { name: 'Stop' }));
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Stop and end share' }));
+    const dialog = await screen.findByRole('dialog');
+    passHold();
+    await user.click(within(dialog).getByRole('button', { name: 'Stop and end share' }));
     await waitFor(() => expect(within(page).queryByText('https://x.trycloudflare.com')).toBeNull());
     expect(within(page).getByRole('button', { name: 'Start' })).toBeTruthy();
   });
@@ -317,6 +319,7 @@ describe('Stop', () => {
     const page = await screen.findByRole('article', { name: 'web' });
     await user.click(within(page).getByRole('button', { name: 'Stop' }));
     let dialog = await screen.findByRole('dialog', { name: 'Stop web?' });
+    passHold();
     expect(dialog.textContent).toContain(TUNNEL.url);
     expect(writes(calls)).toStrictEqual([]);
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
@@ -326,6 +329,7 @@ describe('Stop', () => {
 
     await user.click(within(page).getByRole('button', { name: 'Stop' }));
     dialog = await screen.findByRole('dialog', { name: 'Stop web?' });
+    passHold();
     await user.click(within(dialog).getByRole('button', { name: 'Stop and end share' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/web/stop', body: undefined }]);
@@ -333,6 +337,32 @@ describe('Stop', () => {
 });
 
 describe('Stop dialog', () => {
+  // Invariant: the second tap of a double tap on Stop ends no share and closes nothing, on whichever control of the
+  // dialog or beside it it lands; once the dialog has been there for the hold, the same tap counts.
+  it.each(['Stop and end share', 'Cancel', 'Close', 'beside'])('a second tap at once on %s does nothing', async (where) => {
+    const user = userEvent.setup();
+    const { calls } = stubFetch({ 'GET api/apps': listing([running({ tunnel: TUNNEL })]), 'POST api/apps/web/stop': { id: 'web', status: 'stopped' } });
+    render(<App />);
+    const page = await screen.findByRole('article', { name: 'web' });
+    passHold();
+    stopClock();
+    await user.click(within(page).getByRole('button', { name: 'Stop' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Stop web?' });
+    await act(async () => { await new Promise((r) => { setTimeout(r); }); }); // from here the dialog hears presses beside it
+    const tap = async () => {
+      if (where !== 'beside') return user.click(within(dialog).getByRole('button', { name: where }));
+      fireEvent.pointerDown(document.body, { pointerType: 'mouse' });
+      fireEvent.click(document.body);
+    };
+    await tap();
+    expect(screen.queryByRole('dialog')).toBe(dialog);
+    expect(writes(calls)).toStrictEqual([]);
+    passHold();
+    await tap();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(writes(calls).map((c) => c.url)).toStrictEqual(where === 'Stop and end share' ? ['api/apps/web/stop'] : []);
+  });
+
   // Invariant: the dialog asks about a share; once a listing shows that share gone, it closes and sends nothing.
   it('closes by itself when the share ends while it is open', async () => {
     const user = userEvent.setup();

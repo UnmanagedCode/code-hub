@@ -146,7 +146,7 @@ Every started app's recent output (stdout and stderr) is in its log file, `$COND
 
 ### Stop and Restart
 
-- **Stop** (red) — kills the app's process group. On a shared app it first asks, naming the share URL that will stop working (**Cancel** / **Stop and end share**); an unshared app stops in one tap.
+- **Stop** (red) — kills the app's process group. On a shared app it first asks, naming the share URL that will stop working (**Cancel** / **Stop and end share**). The second tap of a double tap neither confirms nor closes the question. An unshared app stops in one tap.
 - **Restart** (outlined) — stops, waits for the old process group to be fully gone, then starts fresh (picks up the latest commit; clears the older-commit notice). A share is kept: same link, login and visitors' sessions (see [Share](#share) → **Paused share**). A broken manifest or a bad stored port refuses the Restart and leaves the app running. If the old group is still alive after the stop wait (the SIGKILL grace plus a margin), or the fixed port was taken meanwhile, Restart answers `409` — the app is left stopped, and a share it has stays paused. A second Start or Restart while one is under way is refused. **Stop** itself returns as soon as the signal is sent.
 
 ### Links

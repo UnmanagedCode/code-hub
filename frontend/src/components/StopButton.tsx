@@ -4,8 +4,30 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useHub } from '@/hub';
 import { appLabel, stopWarning } from '@/lib/appView';
+import { useDialogContentHold } from '@/lib/hold';
 import type { App } from '@/lib/types';
 import { cn } from '@/lib/utils';
+
+/** Asks before a share ends. The second tap of the double tap on Stop neither confirms nor closes it, wherever Stop sits. */
+function Confirm({ app, warning, onClose }: { app: App; warning: string; onClose: () => void }) {
+  const hub = useHub();
+  const { watch, tooSoon } = useDialogContentHold();
+  return (
+    <DialogContent
+      onClickCapture={(e) => { if (tooSoon(e.nativeEvent)) { e.preventDefault(); e.stopPropagation(); } }}
+      onPointerDownOutside={(e) => { if (tooSoon(e.detail.originalEvent)) e.preventDefault(); }}
+    >
+      <DialogHeader>
+        <DialogTitle ref={watch} className="wrap-anywhere">Stop {appLabel(app)}?</DialogTitle>
+        <DialogDescription className="wrap-anywhere">{warning}</DialogDescription>
+      </DialogHeader>
+      <DialogFooter>
+        <Button variant="outline" onClick={onClose}>Cancel</Button>
+        <Button variant="destructive" onClick={() => { onClose(); void hub.stop(app.id); }}>Stop and end share</Button>
+      </DialogFooter>
+    </DialogContent>
+  );
+}
 
 /** Stop. An unshared app stops at once; a shared one asks first, naming the link that will stop working. Off, it is `aria-disabled`, never `disabled`, which would drop the focus. */
 export function StopButton({ app, disabled, className }: { app: App; disabled: boolean; className?: string }) {
@@ -32,18 +54,7 @@ export function StopButton({ app, disabled, className }: { app: App; disabled: b
       </Button>
       <Dialog open={asking} onOpenChange={setAsking}>
         {/* Gone at once, with no fade: a listing without Stop can come during it, and the focus would have nowhere to go back to. */}
-        {asking && (
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle className="wrap-anywhere">Stop {appLabel(app)}?</DialogTitle>
-              <DialogDescription className="wrap-anywhere">{warning}</DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setAsking(false)}>Cancel</Button>
-              <Button variant="destructive" onClick={() => { setAsking(false); void hub.stop(app.id); }}>Stop and end share</Button>
-            </DialogFooter>
-          </DialogContent>
-        )}
+        {asking && warning && <Confirm app={app} warning={warning} onClose={() => setAsking(false)} />}
       </Dialog>
     </>
   );

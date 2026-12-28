@@ -413,6 +413,7 @@ describe('the focus', () => {
     button('Stop').focus();
     act(() => { (document.activeElement as HTMLElement).click(); });
     const confirm = await screen.findByRole('button', { name: 'Stop and end share' });
+    passHold();
     confirm.focus();
     act(() => { confirm.click(); });
     await waitFor(() => expect(screen.queryByRole('button', { name: /^Stop/, hidden: true })).toBeNull());
