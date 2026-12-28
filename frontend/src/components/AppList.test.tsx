@@ -278,6 +278,26 @@ describe('the order on screen', () => {
     await user.click(screen.getByRole('button', { name: 'Back to list' }));
     await waitFor(() => expect(rows()).toStrictEqual(['c', 'a', 'b']));
   });
+
+  // Invariant: when the listing after a pin or unpin fails, the first one that arrives later sorts the list; until then
+  // nothing moves, whatever is pressed.
+  it.each<[string, string, string[], string[], string[]]>([
+    ['Pin', 'PUT', [], ['a', 'b', 'c'], ['c', 'a', 'b']],
+    ['Unpin', 'DELETE', ['c'], ['c', 'a', 'b'], ['a', 'b', 'c']],
+  ])('%s, and the listing after it fails', async (name, method, pins, was, then) => {
+    const { user, routes, refresh } = await mount({ 'GET api/apps': listing(three(), { pins }), [`${method} api/apps/c/pin`]: {} });
+    await user.click(screen.getByRole('button', { name: says(/^c, /) }));
+    routes['GET api/apps'] = () => json({ error: 'down' }, 502);
+    await user.click(await screen.findByRole('button', { name }));
+    await screen.findByText(/^Can't reach code-hub/);
+    await user.click(screen.getByRole('button', { name: 'Back to list' }));
+    await screen.findByRole('searchbox');
+    await refresh();
+    expect(rows()).toStrictEqual(was);
+    routes['GET api/apps'] = listing(three(), { pins: pins.length ? [] : ['c'] });
+    await tabReturn();
+    await waitFor(() => expect(rows()).toStrictEqual(then));
+  });
 });
 
 describe('search', () => {
@@ -357,6 +377,29 @@ describe('refusals', () => {
       routes['GET api/apps'] = all({});
       await tabReturn();
     }
+    expect(await screen.findByRole('button', { name: says('a, Failed: port 3000 is busy') })).toBeTruthy();
+  });
+
+  // Invariant: nor does a listing that was asked for before the refusal and arrives after it.
+  it('a start refused while a listing is on its way', async () => {
+    const all = (a: Partial<AppT>) => listing([app({ id: 'a', ...a }), app({ id: 'b' })]);
+    let refuse = () => {};
+    const answers: ((r: Response) => void)[] = [];
+    const { user, routes } = await mount({
+      'GET api/apps': all({}),
+      'POST api/apps/a/start': () => new Promise<Response>((r) => { refuse = () => r(json({ error: 'port 3000 is busy' }, 409)); }),
+      'GET api/apps/a/settled?until=started': () => new Promise<Response>(() => {}),
+    });
+    passHold();
+    await user.click(screen.getByRole('button', { name: 'Start a' }));
+    routes['GET api/apps'] = () => new Promise<Response>((r) => { answers.push(r); });
+    await tabReturn();
+    await act(async () => refuse());
+    expect(answers).toHaveLength(1);
+    await act(async () => answers[0](json(all({ status: 'starting' }))));
+    await screen.findByRole('button', { name: says(/^a, Starting/) });
+    await waitFor(() => expect(answers).toHaveLength(2));
+    await act(async () => answers[1](json(all({}))));
     expect(await screen.findByRole('button', { name: says('a, Failed: port 3000 is busy') })).toBeTruthy();
   });
 

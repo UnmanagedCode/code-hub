@@ -90,11 +90,17 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
   const [share, setShare] = useState<Record<string, ShareState>>({});
   const [credEdit, setCredEdit] = useState<Record<string, CredDraft>>({});
   const [orderKey, setOrderKey] = useState(0);
+  // Set by a pin action: the first load after this many sorts the list, whichever brings a listing.
+  const [sortAfter, setSortAfter] = useState<number | null>(null);
   const [busy, setBusy] = useState<Record<string, BusyAction>>({});
   // `after`: the loads sent by then, which tell nothing about it.
   const [actionError, setActionError] = useState<Record<string, ActionError & { after: number }>>({});
   const [pinMove, setPinMove] = useState<OpenPinMove | null>(null);
   const storedPins = useMemo(() => (data ? visiblePins(data.apps, data.pins) : []), [data]);
+  if (sortAfter !== null && loaded > sortAfter) {
+    setSortAfter(null);
+    setOrderKey((k) => k + 1);
+  }
   // Another tab was first, and the app came up after all.
   const moot = data?.apps.filter((a) => actionError[a.id] && loaded > actionError[a.id].after && isMoot(a, actionError[a.id])) ?? [];
   if (moot.length) setActionError(moot.reduce((m, a) => omit(m, a.id), actionError));
@@ -152,8 +158,8 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
       const error = { action: kind, text: message(e), after: loads() };
       setActionError((m) => ({ ...m, [id]: error }));
     } finally {
-      const arrived = await refresh();
-      if (kind === 'pin' && arrived) setOrderKey((k) => k + 1);
+      if (kind === 'pin') setSortAfter(loads());
+      await refresh();
       setBusy((m) => omit(m, id));
     }
   }, [loads, refresh]);
