@@ -4,7 +4,7 @@ import { parseSet, readSet, toggled, writeSet } from './storedSet';
 const KEY = 'code-hub:some';
 
 describe('parseSet', () => {
-  // Invariant: missing data is the default (nothing expanded), not a problem.
+  // Invariant: missing data is the default (nothing in it), not a problem.
   it('null is empty with no problem', () => {
     expect(parseSet(null)).toStrictEqual({ values: new Set(), problem: null });
   });

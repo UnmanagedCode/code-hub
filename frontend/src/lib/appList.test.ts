@@ -57,6 +57,12 @@ describe('planList', () => {
     expect(plan([app({ id: 'web' }), wt('web', 'k'), wt('lost', 'k', { lastCommitAt: ago(1) })])).toStrictEqual(['rest: lost:k web']);
   });
 
+  // Invariant: an app that a refused restart left down stays among the running, as a failure; a refused pin puts none there.
+  it('running: a refused restart', () => {
+    const apps = [app({ id: 'a' }), app({ id: 'b', status: 'running' }), app({ id: 'c' })];
+    expect(plan(apps, [], '', { a: refused('busy', 'restart'), c: refused('nope', 'pin') })).toStrictEqual(['running: a b', 'rest: c']);
+  });
+
   // Invariant: a broken manifest is no reason to leave Other apps.
   it('a broken manifest stays in the rest', () => {
     expect(plan([app({ id: 'bad', manifestError: 'bad json' }), app({ id: 'up', status: 'running' })])).toStrictEqual(['running: up', 'rest: bad']);
