@@ -74,6 +74,42 @@ test('failing lookups are tried again until the limit', async () => {
   assert.equal(await linkAnswers(URL_, fakes({ limitMs: 20, servers: async () => [] })), false);
 });
 
+// Invariant: a check that runs out tells once why its last finished try failed, in words that don't hold the name, though the errors do; one that passes,
+// or that ends with its link, tells nothing.
+test('why the last try failed', async (t) => {
+  const alive = setInterval(() => {}, 1000); // the check's own timer keeps no process alive
+  t.after(() => clearInterval(alive));
+  const fail = (code) => async () => { throw Object.assign(new Error(`${code} new-name.trycloudflare.com`), { code }); };
+  const never = () => new Promise(() => {});
+  const first = (answer) => { let n = 0; return () => (n++ ? never() : answer()); };
+  const told = async (over) => {
+    const said = [];
+    await linkAnswers(URL_, fakes({ limitMs: 50, onFailure: (why) => said.push(why), ...over }));
+    return said;
+  };
+  for (const [over, want] of [
+    [{ servers: fail('ESERVFAIL') }, /server.*ESERVFAIL/],
+    [{ servers: async () => [] }, /server/],
+    [{ ask: fail('ENOTFOUND') }, /name.*ENOTFOUND/],
+    [{ request: fail('ECONNREFUSED') }, /connection.*ECONNREFUSED/],
+    [{ request: async () => ({ status: 530 }) }, /530/],
+    [{ request: async () => ({ status: 401 }) }, /401/],
+    [{ request: first(async () => ({ status: 530 })) }, /530/],
+    [{ ask: never }, /name/],
+  ]) {
+    const said = await told(over);
+    assert.equal(said.length, 1, String(want));
+    assert.match(said[0], want);
+    assert.doesNotMatch(said[0], /new-name/);
+  }
+  assert.deepEqual(await told({}), []);
+  assert.deepEqual(await told({ ask: never, signal: AbortSignal.abort() }), []);
+  const gone = new AbortController();
+  const ended = told({ limitMs: 600_000, ask: never, signal: gone.signal });
+  gone.abort();
+  assert.deepEqual(await ended, []);
+});
+
 // Invariant: the request goes to the address the zone's servers gave, so nothing looks the name up, and names the link for TLS
 // and HTTP; what the share proxy itself answers is what counts.
 test('the real request: to the address, in the link\'s name, for our proxy\'s own answer', async (t) => {

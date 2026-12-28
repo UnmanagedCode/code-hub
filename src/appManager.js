@@ -661,15 +661,14 @@ function linkFor(id, pageHost) {
   });
 }
 
-const LINK_UNANSWERED = "the new address doesn't answer yet";
-
 // What the listed `app` is to the device whose page was opened at `pageHost`
 // (see access.js).
 async function hereFor(app, { pageHost, link, cloudflared, tailscaleUp, openVia }) {
   const direct = await directFor({ id: app.id, up: isUp(app.status), port: app.port, alwaysOn: app.alwaysOn }, pageHost);
   return {
     direct, link,
-    linkError: link === 'unanswered' ? LINK_UNANSWERED : link === 'no' ? app.autoShareError : null,
+    linkUnsure: link === 'yes' && linkCheck.stateOf(app.tunnel?.url) === 'failed',
+    linkError: link === 'no' ? app.autoShareError : null,
     openVia, ways: waysFor(app.id, { pageHost, cloudflared, tailscaleUp }),
   };
 }
@@ -934,7 +933,6 @@ export async function reach(id, { mode, ends = null } = {}, { pageHost }) {
   const link = linkFor(id, pageHost);
   const busy = lifecycles.get(id);
   if (mode === undefined) {
-    if (up && link === 'unanswered') { checkLink(id, rec); return { id }; }
     if (link === 'yes' || (up && link === 'wait')) return { id };
     if (link === 'paused') { if (!up) await start(id); return { id }; }
     if (rec?.tunnel) throw ask(`'${id}' already has a link, which this device can't use: ${rec.tunnel.url}`);
@@ -977,7 +975,7 @@ export async function setOpenVia(id, { mode } = {}) {
 // Check the app's cloudflared link, as part of its transition: a settle wait
 // follows it. Its start is long over.
 function checkLink(id, rec) {
-  autoRun.track(id, linkCheck.begin(rec.tunnel.url), Promise.resolve());
+  autoRun.track(id, linkCheck.begin(rec.tunnel.url, id), Promise.resolve());
 }
 
 // record → the promise of the status its start settled to.

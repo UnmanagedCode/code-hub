@@ -47,8 +47,8 @@ test('the page\'s host from the Host header', () => {
   assert.equal(pageHostOf('a b'), null);
 });
 
-// Invariant: a public link opens anywhere, a cloudflared one once it has answered, a network one only at its own
-// addresses, and none while the app is down.
+// Invariant: a public link opens anywhere, a cloudflared one once its check is over, whatever that found, a network one
+// only at its own addresses, and none while the app is down.
 test('what a link is to a device', () => {
   const link = (facts) => linkAccess({ tunnel: null, pageHost: 'far.example', making: false, serving: true, checked: null, ...facts });
   const lan = { kind: 'lan', urls: ['https://192.0.2.7:5000', 'https://192.0.2.8:5000'] };
@@ -59,7 +59,7 @@ test('what a link is to a device', () => {
     ['tailscale', { tunnel: { kind: 'tailscale' } }, 'yes'],
     ['cloudflared, being checked', { tunnel: { kind: 'tunnel' }, checked: 'wait' }, 'wait'],
     ['cloudflared, answered', { tunnel: { kind: 'tunnel' }, checked: 'works' }, 'yes'],
-    ['cloudflared, no answer', { tunnel: { kind: 'tunnel' }, checked: 'failed' }, 'unanswered'],
+    ['cloudflared, no answer', { tunnel: { kind: 'tunnel' }, checked: 'failed' }, 'yes'],
     ['network, elsewhere', { tunnel: lan }, 'no'],
     ['network, at its second address', { tunnel: lan, pageHost: '192.0.2.8' }, 'yes'],
     ['public, app down', { tunnel: { kind: 'tailscale' }, serving: false }, 'paused'],

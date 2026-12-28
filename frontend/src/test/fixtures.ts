@@ -35,6 +35,7 @@ export const app = (over: Partial<App> = {}): App => ({
 export const here = (over: Partial<Here> = {}): Here => ({
   direct: 'yes',
   link: 'no',
+  linkUnsure: false,
   linkError: null,
   openVia: null,
   ways: (['tailscale', 'tunnel', 'lan'] as const).map((mode) => ({ mode, problem: null, forOthers: false })),

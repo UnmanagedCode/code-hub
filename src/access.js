@@ -46,15 +46,14 @@ export const opensHere = (tunnel, pageHost) =>
 //   'yes'         it opens the app
 //   'wait'        it is being made or checked
 //   'paused'      it will, once the app is up
-//   'unanswered'  it was made, and its address doesn't answer
 //   'no'          there is none, or none that opens here
-// `checked` is linkCheck's state of a cloudflared link.
+// `checked` is linkCheck's state of a cloudflared link. A check only delays a
+// link: one that found no answer proves nothing about other devices' networks.
 export function linkAccess({ tunnel, pageHost, making, serving, checked }) {
   if (making) return 'wait';
   if (!tunnel || !opensHere(tunnel, pageHost)) return 'no';
   if (!serving) return 'paused';
-  if (tunnel.kind !== 'tunnel' || checked === 'works') return 'yes';
-  return checked === 'wait' ? 'wait' : 'unanswered';
+  return tunnel.kind === 'tunnel' && checked === 'wait' ? 'wait' : 'yes';
 }
 
 export const NOT_THIS_NETWORK = "code-hub can't tell whether this device is on its network: this page wasn't opened over it.";

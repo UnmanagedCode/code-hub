@@ -43,8 +43,7 @@ test('nextPause doubles up to a bound', () => {
 
 // Invariant: an app whose link is being checked is followed until the check settles, after its share has.
 test('appsToFollow: a link being checked', () => {
-  const at = (link: 'wait' | 'yes' | 'unanswered') => waits([app({ id: 'a', status: 'running', here: far({ link }) })], false, null);
+  const at = (link: 'wait' | 'yes') => waits([app({ id: 'a', status: 'running', here: far({ link }) })], false, null);
   expect(at('wait')).toStrictEqual({ a: 'settled' });
   expect(at('yes')).toStrictEqual({});
-  expect(at('unanswered')).toStrictEqual({});
 });

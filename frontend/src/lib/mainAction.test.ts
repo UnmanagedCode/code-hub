@@ -72,9 +72,9 @@ describe('mainAction', () => {
 describe('mainAction on a device that can\'t reach the app', () => {
   const S = 'https://s.example';
   const up = (over: Partial<App>) => app({ status: 'running', routes, tunnel: shared(S, {}, '/Main'), ...over });
-  // Invariant: Open leads to the share's link for the route, signed in, once that link works.
-  it('link works: opens it', () => {
-    expect(mainAction(up({ here: far({ link: 'yes' }) }), undefined)).toStrictEqual({ kind: 'open', url: `${S}/Main?__hubauth=t` });
+  // Invariant: Open leads to the share's link for the route, signed in, once its check is over, whether or not it was seen to answer.
+  it.each([false, true])('link there, unsure %s: opens it', (linkUnsure) => {
+    expect(mainAction(up({ here: far({ link: 'yes', linkUnsure }) }), undefined)).toStrictEqual({ kind: 'open', url: `${S}/Main?__hubauth=t` });
   });
   // Invariant: a link that is being made or checked, or a share just asked for, has nothing to press.
   it('link on its way: wait', () => {
@@ -83,7 +83,7 @@ describe('mainAction on a device that can\'t reach the app', () => {
   });
   // Invariant: with no link that opens here the button is Share, never an Open that would lead nowhere.
   it('no usable link: share', () => {
-    for (const link of ['no', 'unanswered'] as const) expect(mainAction(up({ here: far({ link }) }), undefined), link).toStrictEqual({ kind: 'share' });
+    expect(mainAction(up({ here: far() }), undefined)).toStrictEqual({ kind: 'share' });
   });
   // Invariant: a link that waits for a slow app leaves nothing to press.
   it('link paused: none', () => {
@@ -94,6 +94,6 @@ describe('mainAction on a device that can\'t reach the app', () => {
     const ready = (a: App) => linksReady(a, mainAction(a, undefined));
     expect(ready(up({ here: here() }))).toBe(true);
     expect(ready(up({ here: far({ link: 'yes' }) }))).toBe(true);
-    for (const link of ['no', 'wait', 'paused', 'unanswered'] as const) expect(ready(up({ here: far({ link }) })), link).toBe(false);
+    for (const link of ['no', 'wait', 'paused'] as const) expect(ready(up({ here: far({ link }) })), link).toBe(false);
   });
 });

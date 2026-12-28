@@ -3,6 +3,7 @@ import { ArrowLeftIcon, GitBranchIcon, PinIcon, XIcon } from 'lucide-react';
 import { NoListing, ROWS } from '@/components/AppList';
 import { AppStatus, StatusDot } from '@/components/AppStatus';
 import { FootNotices } from '@/components/FootNotices';
+import { LinkNote } from '@/components/LinkNote';
 import { LogView } from '@/components/LogView';
 import { RestartButton } from '@/components/RestartButton';
 import { RouteList } from '@/components/RouteList';
@@ -116,7 +117,7 @@ function Share({ app }: { app: App }) {
   const hub = useHub();
   const c = controlsFor(app, !!hub.busy[app.id]).share;
   const view = sharePanelView(hub.share[app.id], app, !!hub.credEdit[app.id], hub.data!.environment);
-  const { direct, link, linkError, openVia } = app.here;
+  const { direct, linkError, openVia } = app.here;
   const failed = isUp(app.status) && direct === 'no' && linkError;
   // The main button is a Share of its own then.
   const main = mainAction(app, hub.busy[app.id], app.routes[0], location);
@@ -127,7 +128,7 @@ function Share({ app }: { app: App }) {
       <SharePanel app={app} view={view} />
       {failed && (
         <>
-          {(link === 'unanswered' || view.view !== 'autoFailed') && <Trouble>No link: {linkError}</Trouble>}
+          {view.view !== 'autoFailed' && <Trouble>No link: {linkError}</Trouble>}
           <Button variant="outline" className={`${BUTTON} w-fit`} onClick={() => hub.ask(app.id, 'now')}>Share another way</Button>
         </>
       )}
@@ -147,7 +148,7 @@ function Details({ app, onOpen }: { app: App; onOpen: (id: string) => void }) {
   return (
     <>
       <Notices app={app} />
-      <Section title={app.routes.length > 1 ? 'Links' : 'Link'}><RouteList app={app} /></Section>
+      <Section title={app.routes.length > 1 ? 'Links' : 'Link'}><LinkNote app={app} /><RouteList app={app} /></Section>
       <Share app={app} />
       <Versions app={app} onOpen={onOpen} />
       <div className="flex flex-wrap items-center gap-2">

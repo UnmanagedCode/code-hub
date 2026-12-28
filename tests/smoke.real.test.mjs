@@ -219,7 +219,10 @@ test('the link check passes for a real quick tunnel, and not after it ended', { 
   const proxy = await startAuthProxy(() => 1); // the check never gets past the sign-in
   const { url, pid } = await tunnel.startTunnel(proxy.port);
   try {
-    assert.equal(await linkAnswers(url), true);
+    let why;
+    // Within the runner's own limit for a file, so that a failure still says why.
+    const answers = await linkAnswers(url, { limitMs: 45_000, onFailure: (reason) => { why = reason; } });
+    assert.equal(answers, true, why);
   } finally {
     tunnel.stopTunnel(pid);
     proxy.close();
