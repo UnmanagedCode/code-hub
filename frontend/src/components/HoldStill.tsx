@@ -1,6 +1,7 @@
 import { Component, createRef, type MouseEvent, type ReactNode } from 'react';
 import { hold, holding } from '@/lib/heldStyle';
 import { HOLD_MS } from '@/lib/hold';
+import { scrollerOf } from '@/lib/scroller';
 import { DIALOG } from '@/lib/useDialogHold';
 
 type Boxes = Map<Element, DOMRect>;
@@ -95,7 +96,7 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
 
   getSnapshotBeforeUpdate(): Before {
     const focused = this.root.current!.contains(document.activeElement) ? document.activeElement : null;
-    return { scroll: window.scrollY, part: this.part(), anchor: this.anchor(focused), controls: this.controls(), focused, app: keyOf(focused), foot: !!focused?.closest(FOOT) };
+    return { scroll: this.scroller().scrollTop, part: this.part(), anchor: this.anchor(focused), controls: this.controls(), focused, app: keyOf(focused), foot: !!focused?.closest(FOOT) };
   }
 
   componentDidUpdate({ place: was }: { place: string }, _: unknown, before: Before) {
@@ -114,6 +115,10 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
     const now = performance.now();
     this.kept = this.kept.filter((k) => now - k.at < HOLD_MS);
     if (!same(before.controls, this.controls())) this.kept.push({ at: now, controls: before.controls });
+  }
+
+  private scroller() {
+    return scrollerOf(this.root.current!);
   }
 
   private still(key: string | undefined) {
@@ -145,7 +150,7 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
   private keepPlace({ anchor, scroll }: Before) {
     this.scrollTo(() => {
       const el = this.still(anchor?.key);
-      return el ? topOf(el) + window.scrollY - anchor!.top : scroll;
+      return el ? topOf(el) + this.scroller().scrollTop - anchor!.top : scroll;
     });
     const el = anchor?.inUse && this.still(anchor.key);
     if (el && Math.abs(topOf(el) - anchor.top) >= 1) this.staying = anchor.key;
@@ -175,7 +180,7 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
     const focus = document.activeElement;
     const moved = !!section && focus !== focused && section.contains(focus) && !focus!.matches('[data-main]');
     this.scrollTo(() => {
-      const from = window.scrollY;
+      const from = this.scroller().scrollTop;
       // As in the list: with the page's start on screen it stays, so that a notice there is not scrolled away.
       const start = this.root.current!.querySelector('h1');
       if (!heading || (start && topOf(start) + from - scroll >= 0)) return scroll;
@@ -195,8 +200,9 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
     const plenty = 2 * window.innerHeight;
     hold(this.room!, height(plenty));
     const target = Math.max(0, where());
-    const spare = document.documentElement.scrollHeight - window.innerHeight - target;
-    if (Math.abs(target - window.scrollY) >= 1) window.scrollTo(0, target);
+    const scroller = this.scroller();
+    const spare = scroller.scrollHeight - window.innerHeight - target;
+    if (Math.abs(target - scroller.scrollTop) >= 1) scroller.scrollTop = target;
     hold(this.room!, height(target > 0 ? Math.max(0, Math.ceil(plenty - spare)) : 0));
   }
 

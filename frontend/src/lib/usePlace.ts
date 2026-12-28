@@ -36,7 +36,7 @@ export function usePlace(): Places {
     const from = current.current;
     if (JSON.stringify(next) === JSON.stringify(from)) return;
     if (from.kind === 'list') {
-      listScroll.current = window.scrollY;
+      listScroll.current = document.documentElement.scrollTop;
       ledBy.current = next.kind === 'app' ? next.id : null;
     }
     left.current = from;
@@ -99,12 +99,12 @@ export function usePlace(): Places {
     const focus = (el: HTMLElement | null) => (el ?? find('h1'))?.focus({ preventScroll: true });
     if (place.kind === 'reorder') focus(find('[data-pin-grip]'));
     else if (place.kind === 'app') {
-      window.scrollTo(0, 0);
+      document.documentElement.scrollTop = 0;
       focus(null);
     } else if (from.kind === 'reorder') focus(find('[data-reorder]'));
     else if (from.kind === 'link') focus(null);
     else {
-      window.scrollTo(0, listScroll.current);
+      document.documentElement.scrollTop = listScroll.current;
       const row = rowOf(ledBy.current ?? (from.kind === 'app' ? from.id : ''));
       focus(row);
       const box = row?.getBoundingClientRect();
