@@ -220,7 +220,19 @@ const BESIDE = 400;
  */
 export function fakeList({ viewport = 400 } = {}) {
   const scrolls = new Map<Element, number>();
+  // Kept until the page changes, since every box that is asked for needs them all.
+  let known = new Map<Element, ReturnType<typeof lay>>();
+  const changes = new MutationObserver(() => { known = new Map(); });
+  changes.observe(document, { subtree: true, childList: true, attributes: true });
   const layout = (scroller: Element) => {
+    if (changes.takeRecords().length) known = new Map();
+    const { boxes, end, rooms } = known.get(scroller) ?? lay(scroller);
+    known.set(scroller, { boxes, end, rooms });
+    const held = rooms.flatMap((el) => el.getAnimations())
+      .map((a) => parseFloat(String((a.effect as KeyframeEffect).getKeyframes()[0].height ?? '0')));
+    return { boxes, height: end + Math.max(0, ...held) };
+  };
+  const lay = (scroller: Element) => {
     const boxes = new Map<Element, { left: number; top: number; width: number; height: number }>();
     const x = scroller.matches('[data-pane=page]') ? BESIDE : 0;
     const all = (selector: string) => [...document.querySelectorAll(selector.split(', ').map((s) => `main ${s}`).join(', '))].filter((el) => scrollerOf(el) === scroller);
@@ -239,9 +251,7 @@ export function fakeList({ viewport = 400 } = {}) {
       const own = [...boxes].filter(([c]) => el.contains(c)).map(([, b]) => b);
       if (own.length) boxes.set(el, { left: x, top: own[0].top, width: WIDE + 88, height: Math.max(...own.map((b) => b.top + b.height)) - own[0].top });
     }
-    const held = all('[aria-hidden]').flatMap((el) => el.getAnimations())
-      .map((a) => parseFloat(String((a.effect as KeyframeEffect).getKeyframes()[0].height ?? '0')));
-    return { boxes, height: end + Math.max(0, ...held) };
+    return { boxes, end, rooms: all('[aria-hidden]') };
   };
   const scrollers = () => { const panes = [...document.querySelectorAll('[data-scroll]')]; return panes.length ? panes : [document.documentElement]; };
   const position = (scroller: Element) => {
