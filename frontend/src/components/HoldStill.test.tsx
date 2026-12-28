@@ -1,4 +1,5 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
+import { createPortal } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { HoldStill } from './HoldStill';
@@ -93,6 +94,20 @@ describe('the tap guard', () => {
     expect(pressed).toHaveBeenCalledTimes(1);
   });
 
+  // Invariant: a change behind an open dialog, which is outside of what is held, holds none of its buttons back.
+  it('a dialog over it', () => {
+    const page = (...names: string[]) => (
+      <HoldStill place="list">
+        {names.map((name) => <button key={name}>{name}</button>)}
+        {createPortal(<button key="ok" onClick={() => pressed('ok')}>{`ok ${names.length}`}</button>, document.body)}
+      </HoldStill>
+    );
+    const { rerender } = render(page('a'));
+    rerender(page('a', 'b'));
+    click('ok 2');
+    expect(pressed.mock.calls).toStrictEqual([['ok']]);
+  });
+
   // Invariant: the keyboard's clicks are not held back.
   it('the keyboard', () => {
     const { rerender } = render(shown('a', 'b'));
@@ -107,6 +122,7 @@ describe('in the app', () => {
   async function mount(apps: AppT[], pins: string[] = []) {
     const waits: Record<string, () => void> = {};
     let now = apps;
+    const add = (a: AppT) => { now = [...now, a]; };
     const set = (id: string, over: Partial<AppT>) => { now = now.map((a) => (a.id === id ? { ...a, ...over } : a)); };
     const stub = stubFetch({ 'GET api/apps': () => json(listing(now, { pins })) });
     for (const { id } of apps) {
@@ -120,7 +136,7 @@ describe('in the app', () => {
     passHold();
     const starts = () => stub.calls.filter((c) => c.method === 'POST').map((c) => c.url);
     const up = async (id: string) => { set(id, { status: 'running' }); await waitFor(() => expect(waits[id]).toBeTruthy()); await act(async () => waits[id]()); };
-    return { ...stub, list, set, starts, up };
+    return { ...stub, list, add, set, starts, up };
   }
   const tap = (list: ReturnType<typeof fakeList>, el: Element) => { const { x, y } = list.middle(el); let hit!: Element; act(() => { hit = list.tap(x, y); }); return { x, y, hit }; };
 
@@ -168,17 +184,62 @@ describe('in the app', () => {
     expect(document.documentElement.scrollHeight).toBe(400);
   });
 
-  // Invariant: the notice that the hub can't be reached moves no row under the pointer.
+  const many = (n: number) => Array.from({ length: n }, (_, i) => app({ id: `x${i}`, lastCommitAt: new Date(Date.UTC(2026, 0, 28 - i)).toISOString() }));
+  const searchTop = (list: ReturnType<typeof fakeList>) => list.top(screen.getByRole('searchbox'));
+  const hover = ({ x, y }: { x: number; y: number }) => act(() => { window.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: y, buttons: 0 })); });
+
+  // Invariant: the notice that the hub can't be reached moves neither the row under the pointer nor the search and Refresh.
   it('the stale notice', async () => {
-    const { list, routes } = await mount(Array.from({ length: 12 }, (_, i) => app({ id: `x${i}` })));
+    const { list, routes } = await mount(many(12));
     const target = row('x1');
-    const { x, y } = list.middle(target);
-    act(() => { window.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: y, buttons: 0 })); });
+    hover(list.middle(target));
     const top = list.top(target);
     routes['GET api/apps'] = () => json({ error: 'down' }, 502);
     await tabReturn();
     await screen.findByText(/^Can't reach code-hub/);
     expect(list.top(target)).toBe(top);
+    expect(searchTop(list)).toBe(0);
+  });
+
+  // Invariant: with any of the search and Refresh on screen they stay where they are when a section appears under them,
+  // after a press on Refresh, while typing in the search and with nothing in use at all.
+  it.each<[string, number, (list: ReturnType<typeof fakeList>) => unknown]>([
+    ['Refresh', 0, (list) => tap(list, button('Refresh'))],
+    ['Refresh, half scrolled away', 20, (list) => tap(list, button('Refresh'))],
+    ['a tab return while in the search field', 0, () => { screen.getByRole('searchbox').focus(); return tabReturn(); }],
+    ['a tab return', 0, tabReturn],
+  ])('a section appears after %s: the search stays', async (_, scroll, load) => {
+    const { list, add } = await mount(many(12));
+    window.scrollTo(0, scroll);
+    add(app({ id: 'new', status: 'running' }));
+    await load(list);
+    await screen.findByRole('button', { name: /^Running now/ });
+    expect(window.scrollY).toBe(scroll);
+    expect(searchTop(list)).toBe(0 - scroll);
+  });
+
+  // Invariant: with the search scrolled away and nothing in use, what is first on screen holds its place.
+  it('a section appears above a scrolled list', async () => {
+    const { list, add } = await mount(many(14));
+    window.scrollTo(0, 200);
+    const first = rows().map((id) => row(id!)).find((el) => list.top(el) >= 0)!;
+    const top = list.top(first);
+    add(app({ id: 'new', status: 'running' }));
+    await tabReturn();
+    await screen.findByRole('button', { name: /^Running now/ });
+    expect(list.top(first)).toBe(top);
+  });
+
+  // Invariant: once a key is pressed the row in use is the focused one, not the one that a mouse was left on.
+  it('the keyboard after the mouse', async () => {
+    const { list, set } = await mount(many(12).map((a) => (a.id === 'x2' ? { ...a, routes: links('x2', 4) } : a)));
+    hover(list.middle(row('x1')));
+    act(() => { row('x4').focus(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' })); });
+    const top = list.top(row('x4'));
+    set('x2', { status: 'running' });
+    await tabReturn();
+    await screen.findByRole('group', { name: 'x2, 4 links' });
+    expect(list.top(row('x4'))).toBe(top);
   });
 
   // Invariant: the second tap of a double tap on a row does nothing on the page it opened.
@@ -256,5 +317,16 @@ describe('the focus', () => {
     await waitFor(() => expect(document.activeElement).toBe(start));
     act(() => { start.click(); });
     expect(calls.filter((c) => c.method === 'POST').map((c) => c.url)).toStrictEqual(['api/apps/web/stop']);
+  });
+
+  // Invariant: when Stop leaves an app that can't be started again, the focus goes to the page's title.
+  it('Stop on the page of an app whose source is gone', async () => {
+    const { routes, reply } = await mount({ status: 'running', sourceMissing: true }, '?app=web');
+    Object.assign(routes, { 'POST api/apps/web/stop': () => { routes['GET api/apps'] = reply({ status: 'stopped' }); return json({ id: 'web' }); } });
+    button('Stop').focus();
+    act(() => { (document.activeElement as HTMLElement).click(); });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Stop/ })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 })));
+    expect(document.querySelector('[data-main]')).toBeNull();
   });
 });

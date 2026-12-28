@@ -5,7 +5,7 @@ import { HOLD_MS } from '@/lib/hold';
 type Boxes = Map<Element, DOMRect>;
 interface Before {
   scroll: number;
-  /** The row or heading that is to keep its place on screen, and its top. */
+  /** The row or heading that is to keep its place on screen, and its top; null when the page's scroll position is to stay. */
   anchor: { key: string; top: number } | null;
   controls: Boxes;
   /** The focused element, and the app it belongs to. */
@@ -15,6 +15,7 @@ interface Before {
 
 const CONTROL = 'a, button, input, select';
 const STILL = '[data-still]';
+const BAR = '[data-bar]';
 const keyOf = (el: Element | null | undefined) => el?.closest<HTMLElement>(STILL)?.dataset.still;
 const contains = (b: DOMRect, x: number, y: number) => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom;
 const same = (a: Boxes, b: Boxes) => a.size === b.size && [...a].every(([el, was]) => {
@@ -26,7 +27,8 @@ const inList = (place: string) => place === 'list' || place === 'reorder';
 
 /**
  * Keeps a tap from landing on something that has just moved under it. Whatever its content changes to, the row in use
- * keeps its place on screen, a control that is new to its spot takes no tap for a moment, and a focus whose control went
+ * keeps its place on screen (with none in use, the search and Refresh do, or once these are scrolled away the first row in
+ * view), a control that is new to its spot takes no tap for a moment, and a focus whose control went
  * away is handed on. `place` names what shows. Its parent must hold all the state that can change the layout.
  */
 // A class, since only `getSnapshotBeforeUpdate` sees the layout as it is right before a commit changes it.
@@ -82,10 +84,12 @@ export class HoldStill extends Component<{ place: string; children: ReactNode }>
     const top = (el: Element) => el.getBoundingClientRect().top;
     const under = this.pointer && document.elementFromPoint(this.pointer.x, this.pointer.y);
     const focus = this.still(keyOf(focused));
-    const el = this.still(this.clicked)
+    const inUse = this.still(this.clicked)
       ?? (under && root.contains(under) ? under.closest(STILL) : null)
-      ?? (focus && top(focus) >= 0 && top(focus) < window.innerHeight ? focus : null)
-      ?? [...root.querySelectorAll(STILL)].find((e) => top(e) >= 0);
+      ?? (focus && top(focus) >= 0 && top(focus) < window.innerHeight ? focus : null);
+    const bar = root.querySelector(BAR);
+    if (!inUse && bar && bar.getBoundingClientRect().bottom > 0) return null;
+    const el = inUse ?? [...root.querySelectorAll(STILL)].find((e) => top(e) >= 0);
     return el ? { key: keyOf(el)!, top: top(el) } : null;
   }
 

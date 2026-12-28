@@ -104,15 +104,16 @@ export interface FakeRows {
   /** The viewport's height, and that of the page below the rows. */
   viewport?: number;
   below?: number;
+  /** The height of the notices at the foot of the screen, while there are any. */
+  foot?: number;
 }
 
 /**
- * Lays the rows of Reorder out, which happy-dom does not: one under the other, below and to the right of the viewport's
- * corner, each grip near the bottom right of its row. It honours the transform that floats a row and the least height
- * that a drag gives their box, and scrolls the page no further than its end, as a browser does: `scrollTo` and `scrolled`
- * set and read the position. Undo with `vi.restoreAllMocks()`.
+ * Lays the rows of Reorder out, which happy-dom does not: one under the other, below and to the right of the page's
+ * corner, under the search and the heading, each grip near the bottom right of its row. It honours the transform that floats a row, and scrolls the page
+ * no further than its end, as a browser does: `scrollTo` and `scrolled` set and read the position. Undo with `vi.restoreAllMocks()`.
  */
-export function fakeRows({ viewport = 768, below = 2000 }: FakeRows = {}) {
+export function fakeRows({ viewport = 768, below = 2000, foot = 0 }: FakeRows = {}) {
   let scroll = 0;
   const isRow = (el: Element): el is HTMLElement => el instanceof HTMLElement && el.dataset.pin !== undefined;
   const isBox = (el: Element) => [...el.children].some(isRow);
@@ -121,7 +122,7 @@ export function fakeRows({ viewport = 768, below = 2000 }: FakeRows = {}) {
     const animation = el.getAnimations().find((a) => !a.id);
     return animation && ((animation.effect as KeyframeEffect).getKeyframes()[0][property] as string | undefined);
   };
-  const heightOf = (box: Element) => Math.max(box.children.length * ROW.height, parseFloat(held(box, 'minHeight') ?? '0'));
+  const heightOf = (box: Element) => box.children.length * ROW.height;
   /** An element's box in the page, without its transform. */
   const boxOf = (el: Element) => {
     if (isBox(el)) return { ...BOX_AT, width: ROW.width, height: heightOf(el) };
@@ -138,6 +139,9 @@ export function fakeRows({ viewport = 768, below = 2000 }: FakeRows = {}) {
   stub('offsetTop', 'top');
   stub('offsetHeight', 'height');
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    if (this.matches('[data-foot]')) return new DOMRect(0, viewport - foot, 400, foot);
+    if (this.matches('[data-bar]')) return new DOMRect(0, -position(), 400, 30);
+    if (this.matches('[data-still]')) return new DOMRect(0, 30 - position(), 400, 30);
     const row = this.closest('[data-pin-grip]') === this ? this.closest('[data-pin]') : null;
     const el = row ?? this;
     const box = boxOf(el);
@@ -146,7 +150,14 @@ export function fakeRows({ viewport = 768, below = 2000 }: FakeRows = {}) {
     return row ? new DOMRect(box.left + 130, top + box.height - 34, 24, 24) : new DOMRect(box.left, top, box.width, box.height);
   });
   vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(viewport);
+  vi.spyOn(window, 'scrollY', 'get').mockImplementation(position);
+  vi.spyOn(window, 'scrollTo').mockImplementation(((_: number, y: number) => { scroll = y; position(); }) as typeof window.scrollTo);
   vi.spyOn(window, 'scrollBy').mockImplementation(((_: number, y: number) => { scroll += y; position(); }) as typeof window.scrollBy);
+  vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) {
+    const { top, bottom } = this.getBoundingClientRect();
+    if (top < 0 || bottom > viewport) scroll += top < 0 ? top : bottom - viewport;
+    position();
+  });
   // Two gaps in happy-dom: an animation does not take its `id` from the options, and a cancelled one's `finished` is
   // reported as an unhandled rejection, which the platform marks handled.
   const animate = Element.prototype.animate;
@@ -162,9 +173,11 @@ export function fakeRows({ viewport = 768, below = 2000 }: FakeRows = {}) {
 /** The ids of the apps in the list, in the order on screen. */
 export const rows = () => [...document.querySelectorAll<HTMLElement>('[data-row]')].map((el) => el.dataset.row);
 
-/** For `name` of a role query: the control's own text, where the library's name has spaces a browser may not add. */
-export const says = (text: string | RegExp) => (_: string, el: Element) =>
-  (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));
+/** For `name` of a role query: the computed name, without the space that is put between two elements and before a comma or colon. */
+export const says = (text: string | RegExp) => (name: string) => {
+  const said = name.replace(/\s+(?=[,:])/g, '').replace(/\s+/g, ' ').trim();
+  return typeof text === 'string' ? said === text : text.test(said);
+};
 
 const CONTROLS = 'a, button, input, select';
 const LINE = 50;
@@ -191,7 +204,7 @@ export function fakeList({ viewport = 400 } = {}) {
       end = Math.max(end, box.top + LINE);
       last = el;
     }
-    for (const el of document.querySelectorAll('[data-still]')) {
+    for (const el of document.querySelectorAll('[data-still], [data-bar]')) {
       const own = [...boxes].filter(([c]) => el.contains(c)).map(([, b]) => b);
       if (own.length) boxes.set(el, { left: 0, top: own[0].top, width: WIDE + 88, height: Math.max(...own.map((b) => b.top + b.height)) - own[0].top });
     }

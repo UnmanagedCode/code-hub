@@ -1,5 +1,6 @@
 import { ArrowDownUpIcon, RefreshCwIcon } from 'lucide-react';
 import { AppRow } from '@/components/AppRow';
+import { FootNotices } from '@/components/FootNotices';
 import { ListFooter } from '@/components/ListFooter';
 import { SectionHeading } from '@/components/SectionHeading';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -16,17 +17,6 @@ import { cn } from '@/lib/utils';
 export const ROWS = 'overflow-hidden rounded-xl border bg-card';
 /** The box of the control at the right of the Pinned heading, whichever it is. */
 export const HEADING_ACTION = 'h-[46px] w-12 rounded-lg p-0';
-
-/** The page couldn't be brought up to date: what shows is older. */
-export function StaleNotice() {
-  const { data, error, updatedAt } = useHub();
-  if (!data || !error) return null;
-  return (
-    <Alert variant="warning" className="mt-2">
-      <AlertDescription>Can't reach code-hub — showing data from {updatedAt?.toLocaleTimeString()}</AlertDescription>
-    </Alert>
-  );
-}
 
 /** What shows until there is a listing: that it is on its way, or why it isn't there. */
 export function NoListing() {
@@ -51,19 +41,16 @@ export function NoListing() {
   );
 }
 
-/** The search and Refresh, and the notice under them. `off` while the pins are reordered. */
+/** The search and Refresh. `off` while the pins are reordered. */
 export function ListTop({ find, setFind, off = false }: Pick<AppListState, 'find' | 'setFind'> & { off?: boolean }) {
   const hub = useHub();
   return (
-    <>
-      <div inert={off} className={cn('flex gap-2', off && 'opacity-45')}>
-        <Input type="search" aria-label="Find an app" placeholder="Find an app" value={find} onChange={(e) => setFind(e.target.value)} className="h-11 rounded-lg bg-card text-base md:text-base" />
-        <Button variant="outline" className="size-11 rounded-lg p-0" aria-label="Refresh" onClick={() => void hub.reload()}>
-          <RefreshCwIcon className={cn(hub.fetching && 'animate-spin motion-reduce:animate-none')} aria-hidden />
-        </Button>
-      </div>
-      <StaleNotice />
-    </>
+    <div data-bar="" inert={off} className={cn('flex gap-2', off && 'opacity-45')}>
+      <Input type="search" aria-label="Find an app" placeholder="Find an app" value={find} onChange={(e) => setFind(e.target.value)} className="h-11 rounded-lg bg-card text-base md:text-base" />
+      <Button variant="outline" className="size-11 rounded-lg p-0" aria-label="Refresh" onClick={() => void hub.reload()}>
+        <RefreshCwIcon className={cn(hub.fetching && 'animate-spin motion-reduce:animate-none')} aria-hidden />
+      </Button>
+    </div>
   );
 }
 
@@ -121,6 +108,7 @@ export function AppList({ list, closed, onToggleSection, onOpen, onReorder }: {
       {state === 'list' && (plan.length ? plan.map(section)
         : <p className="py-8 text-center text-sm text-muted-foreground">No app has that in its name, branch or links.</p>)}
       <ListFooter />
+      <FootNotices />
     </>
   );
 }

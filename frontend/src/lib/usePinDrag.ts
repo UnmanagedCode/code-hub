@@ -11,6 +11,8 @@ const GLIDE_MS = 150;
 const MAX_FRAME_MS = 50;
 // How far the pointer goes before a press is a drag, in px. A finger held still wanders a little.
 const SLOP = 8;
+// Between a row and the notices at the foot of the screen, in px.
+const CLEAR = 8;
 
 interface Point {
   x: number;
@@ -31,14 +33,11 @@ interface Drag {
   grab: number;
   /** Holds the row at the pointer: a transform that is only ever replaced. */
   float: Animation;
-  /** Keeps the rows' box from getting shorter during the drag, which could scroll the page at its end. */
-  floor: Animation;
   frame: number;
   lastFrame: number;
 }
 
 const holdAt = (float: Animation, transform: string) => hold(float, { transform: [transform, transform] });
-const heightOf = (px: number) => ({ minHeight: [`${px}px`, `${px}px`] });
 const translate = (y: number) => `translateY(${y}px)`;
 
 const rowsOf = (list: HTMLElement) =>
@@ -72,6 +71,14 @@ function measure(list: HTMLElement, id: string) {
   };
 }
 
+/** Scrolls to a row, as little as it takes to show it whole and clear of the notices at the foot of the screen. */
+function show(row: HTMLElement) {
+  row.scrollIntoView({ block: 'nearest' });
+  const foot = document.querySelector('[data-foot]')?.getBoundingClientRect();
+  const under = foot ? row.getBoundingClientRect().bottom + CLEAR - foot.top : 0;
+  if (under > 0) window.scrollBy(0, under);
+}
+
 export function usePinDrag() {
   const hub = useHub();
   const latest = useRef(hub);
@@ -82,6 +89,8 @@ export function usePinDrag() {
   const before = useRef<{ at: Map<Element, number>; inView: boolean } | null>(null);
   // The row to scroll to once the coming order is laid out.
   const [reveal, setReveal] = useState<string | null>(null);
+  // The app whose drop the server refused, until the next drop.
+  const [refused, setRefused] = useState<string | null>(null);
   const phase = hub.pinMove?.phase;
 
   const positions = (inView: boolean) => {
@@ -140,13 +149,17 @@ export function usePinDrag() {
     if (!drag.current) return;
     cancelAnimationFrame(drag.current.frame);
     drag.current.float.cancel();
-    drag.current.floor.cancel();
     drag.current = null;
   };
 
   const drop = (id: string, to: number) => {
     remember();
-    void latest.current.movePin(id, to).then((made) => { if (!made) setReveal(id); });
+    setRefused(null);
+    void latest.current.movePin(id, to).then((made) => {
+      if (made) return;
+      setRefused(id);
+      setReveal(id);
+    });
   };
   const cancel = () => {
     remember();
@@ -176,7 +189,8 @@ export function usePinDrag() {
       for (const el of list.children) for (const a of el.getAnimations()) if (a.id === GLIDE) a.cancel();
     }
     if (reveal !== null) {
-      rowsOf(list).find((r) => r.dataset.pin === reveal)?.scrollIntoView({ block: 'nearest' });
+      const row = rowsOf(list).find((r) => r.dataset.pin === reveal);
+      if (row) show(row);
       setReveal(null);
     }
     if (from && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -209,7 +223,6 @@ export function usePinDrag() {
       const id = startOf(e.target);
       if (!id || !e.isPrimary || e.button !== 0 || hub.pinMove) return;
       const { row } = measure(e.currentTarget, id);
-      const { height } = e.currentTarget.getBoundingClientRect();
       const pointer = { x: e.clientX, y: e.clientY };
       // On the rows' box, not the grip: a reorder can take the grip's row out of the DOM and back, which ends its capture.
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -222,7 +235,6 @@ export function usePinDrag() {
         scrolls: { up: false, down: false },
         grab: e.clientY - row.getBoundingClientRect().top,
         float: holding(row, { transform: ['none', 'none'] }),
-        floor: holding(e.currentTarget, heightOf(height)),
         frame: requestAnimationFrame(onFrame),
         lastFrame: performance.now(),
       };
@@ -274,5 +286,5 @@ export function usePinDrag() {
     onBlur: (e: FocusEvent) => { if (phase === 'keys' && gripOf(e.target)) cancel(); },
   };
 
-  return { ref, handlers };
+  return { ref, handlers, refused };
 }

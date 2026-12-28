@@ -1,7 +1,8 @@
 import { useId } from 'react';
-import { GripVerticalIcon } from 'lucide-react';
+import { GripVerticalIcon, XIcon } from 'lucide-react';
 import { HEADING_ACTION, ListTop } from '@/components/AppList';
 import { AppStatus, StatusDot } from '@/components/AppStatus';
+import { FootNotices } from '@/components/FootNotices';
 import { SectionHeading } from '@/components/SectionHeading';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -51,11 +52,12 @@ function PinRow({ app, hint }: { app: App; hint: string }) {
 export function ReorderPins({ list, onDone }: { list: AppListState; onDone: () => void }) {
   const hub = useHub();
   const hint = useId();
-  const { ref, handlers } = usePinDrag();
+  const { ref, handlers, refused } = usePinDrag();
   const pins = hub.pinOrder.flatMap((id) => hub.data?.apps.find((a) => a.id === id) ?? []);
   const move = hub.pinMove;
   const moved = pins.find((a) => a.id === move?.id);
-  const refused = pins.filter((a) => hub.actionError[a.id]?.action === 'pin');
+  const back = pins.find((a) => a.id === refused);
+  const error = back && hub.actionError[back.id];
   return (
     <>
       <h1 tabIndex={-1} className="sr-only">Reorder pinned apps</h1>
@@ -80,14 +82,19 @@ export function ReorderPins({ list, onDone }: { list: AppListState; onDone: () =
       <p id={hint} className="mx-1 mt-2.5 text-[13px] text-muted-foreground">
         Drag the dots. With a keyboard: Space picks up, the arrow keys move, Space drops, Escape cancels.
       </p>
-      {refused.map((app) => (
-        <Alert key={app.id} variant="destructive" className="mt-2.5">
-          <AlertDescription className="wrap-anywhere">{appLabel(app)} was not moved: {hub.actionError[app.id].text}</AlertDescription>
-        </Alert>
-      ))}
       <p role="status" className="sr-only">
         {move && moved && moveStatus(appLabel(moved), hub.pinOrder.indexOf(move.id), hub.pinOrder.length, move.phase === 'saving')}
       </p>
+      <FootNotices>
+        {error && (
+          <Alert variant="destructive" className="pr-14">
+            <AlertDescription className="wrap-anywhere">{appLabel(back)} was not moved: {error.text}</AlertDescription>
+            <Button variant="ghost" className="absolute top-0.5 right-0.5 size-11 p-0" aria-label="Dismiss error" onClick={() => hub.dismissError(back.id)}>
+              <XIcon aria-hidden />
+            </Button>
+          </Alert>
+        )}
+      </FootNotices>
     </>
   );
 }

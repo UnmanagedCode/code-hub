@@ -71,8 +71,8 @@ describe('moving a row by its grip', () => {
   const release = (id: string, dx = 0, dy = 0) => fireEvent.pointerUp(rowOf(id), at(dx, dy));
   /** Where the row is on screen. */
   const spot = (id: string) => { const { x, y } = rowOf(id).getBoundingClientRect(); return { x, y }; };
-  /** The values that animations hold on the row and their box; glides are named and do not count. */
-  const holds = (id: string) => [rowOf(id), rowOf(id).parentElement!].flatMap((el) => el.getAnimations().filter((a) => !a.id)).length;
+  /** The values that animations hold on the row; glides are named and do not count. */
+  const holds = (id: string) => rowOf(id).getAnimations().filter((a) => !a.id).length;
   const glides = () => {
     const spy = vi.spyOn(Element.prototype, 'animate');
     return () => spy.mock.calls.filter(([, options]) => typeof options === 'object' && options.id).length;
@@ -268,6 +268,38 @@ describe('moving a row by its grip', () => {
     await shows('a', 'b', 'c');
     await waitFor(() => expect(seen.map((r) => r.target)).toContain(rowOf('a')));
     expect(seen[0].order).toStrictEqual(['a', 'b', 'c']);
+  });
+
+  // Invariant: the message about a refused move, at the foot of the screen, does not cover the row that was moved, and goes
+  // when it is dismissed or the next drop is sent.
+  it.each(['dismissed', 'the next drop'])('a refusal leaves its row in sight, until it is %s', async (how) => {
+    fakeRows({ viewport: 200, foot: 80 });
+    const { user, routes } = await mount({ 'GET api/apps': moves('a', 'b', 'c'), [MOVE('a')]: () => json({ error: 'nope' }, 409), [MOVE('b')]: { pins: [] } });
+    press('a');
+    release('a', 0, 100);
+    expect((await screen.findByRole('alert')).textContent).toContain('a was not moved: nope');
+    await shows('a', 'b', 'c');
+    await waitFor(() => expect(rowOf('a').getBoundingClientRect().bottom).toBeLessThanOrEqual(120));
+    expect(rowOf('a').getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
+    if (how === 'dismissed') await user.click(screen.getByRole('button', { name: 'Dismiss error' }));
+    else {
+      routes['GET api/apps'] = moves('a', 'c', 'b');
+      grip('b').focus();
+      await user.keyboard(' {ArrowDown} ');
+      await saved();
+    }
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  // Invariant: a step by keyboard that scrolls to the row stays scrolled: what keeps rows in place on the list is off here.
+  it('keyboard: the page stays with the row', async () => {
+    const page = fakeRows({ viewport: 200 });
+    const { user } = await mount({ 'GET api/apps': moves('a', 'b', 'c') });
+    grip('a').focus();
+    await user.keyboard(' {ArrowDown}{ArrowDown}');
+    expect(order()).toStrictEqual(['b', 'c', 'a']);
+    expect(page.scrolled()).toBeGreaterThan(0);
+    expect(rowOf('a').getBoundingClientRect().bottom).toBe(200);
   });
 
   // Invariant: Escape, a lost capture and a release where the row came from each leave the stored order and send

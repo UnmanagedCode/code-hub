@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import { ArrowLeftIcon, GitBranchIcon, PinIcon, XIcon } from 'lucide-react';
-import { NoListing, ROWS, StaleNotice } from '@/components/AppList';
+import { NoListing, ROWS } from '@/components/AppList';
 import { AppStatus, StatusDot } from '@/components/AppStatus';
+import { FootNotices } from '@/components/FootNotices';
 import { LogView } from '@/components/LogView';
 import { RestartButton } from '@/components/RestartButton';
 import { RouteList } from '@/components/RouteList';
@@ -164,7 +165,6 @@ export function AppPage({ id, onOpen, onBack }: { id: string; onOpen: (id: strin
         </Button>
         {app && canPin(app) && <PinButton app={app} />}
       </div>
-      <StaleNotice />
       <div className="flex flex-col gap-1">
         <h1 tabIndex={-1} className="text-xl font-semibold outline-none">
           {app ? app.name : hub.data ? 'No such app' : id}
@@ -186,6 +186,7 @@ export function AppPage({ id, onOpen, onBack }: { id: string; onOpen: (id: strin
       {!hub.data && <NoListing />}
       {hub.data && !app && <p>code-hub has no app <code className="font-mono text-sm">{id}</code>. It may have been renamed or removed.</p>}
       {app && <Details key={app.id} app={app} onOpen={onOpen} />}
+      <FootNotices />
     </article>
   );
 }
