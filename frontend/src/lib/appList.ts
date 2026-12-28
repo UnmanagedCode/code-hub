@@ -158,7 +158,7 @@ export function rowStatus(app: App, { error, busy, now }: { error?: ActionError;
     if (error?.action === 'share') return say(firstLine(error.text), 'No link');
     if (app.here.link === 'wait' || busy === 'share') return say('Running, making the link');
     if (app.here.linkError) return say(firstLine(app.here.linkError), 'No link');
-    if (app.here.link === 'no') return say(`${running}, ${app.tunnel ? 'shared on its network only' : 'not shared'}`);
+    if (app.here.link === 'no') return say(`${running}, ${app.tunnel?.kind === 'lan' ? 'shared on its network only' : 'not shared'}`);
   }
   if (app.autoShareStatus === 'pending') return say('Running, making the link');
   if (app.autoShareStatus === 'failed' && !app.tunnel) return say(firstLine(app.autoShareError ?? 'sharing failed'), 'No link');

@@ -19,6 +19,8 @@ A row shows a dot, the app's **name** and one **status line**, each cut with "�
 | Starting or restarting | `Starting, 4 s`, counting | spinner |
 | Up | `Running`, or `Running an older commit` (git HEAD moved since the start); with `, shared` | Open |
 | Up, auto-share on its way / failed | `Running, making the link` / `No link: <reason>` | Open |
+| Up, and this device [can't reach it](#from-another-device) | `Running, making the link` / `No link: <reason>` / `Running, not shared` / `Running, shared on its network only` | spinner / Share / Share / Share |
+| The same, with a link that opens here | `Running, shared` | Open |
 | Up, not confirmed ready | `Slow: <reason>` | Open |
 | Crashed, start refused, or boot auto-start failed | `Failed: <reason>` | Start |
 | Broken manifest, down | `Failed: <what is wrong with it>` | none |
@@ -28,7 +30,7 @@ A row shows a dot, the app's **name** and one **status line**, each cut with "�
 - **Dot:** a hollow grey ring for stopped, green for running, amber for starting or slow, a red square for failed. The words say the same.
 - **Worktrees** go by their branch, without code-conductor's fixed `code-conductor/` prefix (by their key when detached), with the project's name before the status.
 - **Several links:** a stopped app is one row. Once it can be opened it unfolds into a tinted group with a row and an **Open** per link. When there are many, the first few show, with **Show N more links** / **Show fewer** (`linksShown`, `frontend/src/lib/appList.ts`).
-- A start, its outcome (running, slow or crashed, with the reason), a refused start and a later crash are announced to screen readers, without the seconds.
+- A start, its outcome (running, slow or crashed, with the reason), how the link this device needs goes, a refused start and a later crash are announced to screen readers, without the seconds.
 
 ### Sections
 
@@ -80,13 +82,44 @@ A row shows a dot, the app's **name** and one **status line**, each cut with "�
 
 ## Main button
 
-The one button of an app in the list, and of each link on its page. An app that is down and can't be started (source removed, broken manifest) has none, in either place. It follows the app's state in one place, at one size: **Start** (stopped, crashed), a **spinner** with nothing to press (starting, or a Start or Restart just asked for), **Open** (running, or slow). It is a dimmed **Open** when the app is up with no address to open.
+The one button of an app in the list, and of each link on its page. An app that is down and can't be started (source removed, broken manifest) has none, in either place. It follows the app's state in one place, at one size: **Start** (stopped, crashed), a **spinner** with nothing to press (starting, a Start or Restart just asked for, a link this device needs on its way, or the page still finding out whether it reaches the app), **Open** (running, or slow), **Share** (running, and this device has no way to open it yet). It never offers an Open that isn't known to work on this device. It is a dimmed **Open** when the app is up with no address to open.
 
 - Starting an app never opens it: Open appears when the app can be opened, and one more tap opens it.
 - A tap counts only once the button has shown the same action for a moment (`HOLD_MS`, `frontend/src/lib/hold.ts`), so a double tap on Start never opens the app. A held Enter counts once.
 - The keyboard focus stays on the button through all its states. When an app unfolds into its links, it goes to the first link's Open.
 - **Start** launches the app. An app with a fixed port (its Settings port, else the `port` in its `.hub.json`/registration) always comes up on that port, so its URL stays bookmarkable across restarts; if that port is busy the Start is **refused with an error** rather than quietly moving to a free one. (Worktrees always get a free port, so a worktree and its main checkout can run at the same time.)
-- **Open** opens the link's primary address in a new tab: the one with the page's own host name when the listing has it, else the first (see [Links](#links)).
+- **Open** opens the link's primary address in a new tab: on the computer itself the first, elsewhere the one with the page's own host name (see [Links](#links)). On a device that can't reach the app it opens the share's link for that route, already signed in.
+- **Share** makes a link that opens on this device (see [From another device](#from-another-device)).
+
+### From another device
+
+A phone that opened code-hub through a public address, or a computer that isn't the one code-hub runs on, often can't open an app's own address. code-hub tells by the address the page was opened at:
+
+| Page opened at | Opens an app |
+|---|---|
+| `localhost` | directly. In a container or WSL 2 without the host relay the page first tries whether it reaches the bridge address (`docs/host-relay.md`); a spinner shows for up to `LIMIT_MS` (`frontend/src/lib/bridgeCheck.ts`) |
+| one of the machine's own IPv4 addresses | directly when the app listens there too, else through a share |
+| any other address, a machine name included | through a share |
+
+The always-on code-conductor opens directly everywhere.
+
+The first **Start** or **Share** on such a device asks **"This device can't reach <app> directly"**. A tap on a way acts at once: code-hub starts the app when it is down, makes the link, and the button becomes Open. It is one request, so the page can be closed right after.
+
+| Way | Link |
+|---|---|
+| **Anyone with the link, same address each time** | Tailscale. The project keeps its Funnel port while that is free, else takes a free one |
+| **Anyone with the link, new address each time** | cloudflared |
+| **Devices on this network** | a LAN share; the browser warns about its certificate the first time. Only on a page opened at an address such a share has |
+
+- A way that can't work now is off and says why.
+- **The project remembers the choice**, for all its worktrees and every device, and doesn't ask again. **Start without sharing** (an app that is down) is not remembered. **Cancel** changes nothing.
+- It asks again, with the reason, when the remembered way can't work or when the app already has a link that is of no use on this device. It names that link: choosing ends it. A remembered way never ends a link by itself, and code-hub never switches to another way by itself.
+- Only a tap on a device that needs it uses the choice. A start on the computer itself, by MCP or at boot shares nothing because of it. An auto-share that gives this device a link is used as it is.
+- At one of the machine's own addresses only a running app can tell whether it is reachable, so a first Start there is a plain one; Open or Share follows. With a remembered way the app is shared only if it turns out unreachable.
+- **A new cloudflared address** takes a while to answer. Until it does the button is a spinner. When it doesn't in time the row says `No link: the new address doesn't answer yet`; the share stays, and **Share** checks the same address again.
+- A double tap neither chooses a way nor closes the question.
+
+**Limits:** a port forwarded by SSH looks like `localhost`, a firewall may block one port, and another process may hold the app's port on the machine's address. In these cases Open can lead nowhere.
 
 ## The app's page
 
@@ -114,12 +147,15 @@ Every started app's recent output (stdout and stderr) is in its log file, `$COND
 
 ### Links
 
-One entry per **route** of the app: its name and path, the main button, the addresses it can be reached at while the app is up, and a **Direct link** with **Copy** (see [Direct links](#direct-links)). While an app with several links is down, one Start above them makes them all available.
+One entry per **route** of the app: its name and path, the main button, the addresses it is served at while the app is up (on a device that can't reach the app, with a line that says so), and a **Direct link** with **Copy** (see [Direct links](#direct-links)). While an app with several links is down, one Start above them makes them all available.
 
 The primary URL is chosen as follows, first match wins: while code-hub runs in a container or WSL 2 (NAT) with the host relay up, the app's **loopback mirror** on the Docker or Windows host, `http://127.0.0.1:<host port>`, which a browser on the host can open (see `docs/host-relay.md`); else, in a bridge-networked container or WSL 2 (NAT) with the **Bridge-address fallback** on, the container's **bridge address** (WSL 2: the VM's address) at the app's own port, `http://<bridge ip>:<port>` — **no TLS, no login** — which a browser on a native-Linux Docker host or the Windows host of a WSL 2 VM can open: served by a plain in-process forwarder, or by the app directly when it already listens on that address itself (binds `0.0.0.0`); else `localhost` at the app's port. The bridge address applies once the app is ready (or unconfirmed with its port listening), and is dropped while the app has a LAN share — the primary is then the mirror when one is bound, else `localhost` (the share panel carries the reachable URLs); any LAN-IP URLs appear as small secondary links so other devices on the network can reach it. Routes come from the manifest `routes` field, or a single implicit `/` when absent. Only `http(s)` URLs become links; anything else shows as plain text, with no Open button.
 
 ### Share
 
+- **Devices that can't reach it** says how the project opens on [another device](#from-another-device): the remembered way, or that it asks the first time. **Change** picks another way, for the project and all its worktrees, or **Ask the next time**. It starts and shares nothing. The network can be picked here even where this page itself isn't on it. The always-on code-conductor has no such line.
+- **A link that this device needs and that failed** shows its reason and **Share another way**, which asks as above.
+- While the main button is **Share**, the button below reads **Share options**.
 - **Share** — disabled while the app is still starting or an auto-share of it is running (see Settings → Auto-share). code-hub runs one share operation per app at a time: a second share of the running app while one is coming up (from another tab, say) is refused with an error, a Share between a restart's two processes is refused, and a Restart abandons a share that is still coming up (a share it was to replace is kept). An **Unshare** while a share is still coming up cancels it (an auto-share cancelled this way is not reported as failed). Tapping **Share** opens a small mode picker: **LAN**, **cloudflared** (disabled when `cloudflared` is absent, with "cloudflared not installed" shown under the buttons), **tailscale** (disabled when `tailscaled` isn't running or the node has no MagicDNS name, with "tailscale not available" shown under the buttons, or when every Funnel port is held by another app, with "all Funnel ports in use"), or **Cancel**. **tailscale** doesn't share yet: it opens a second row asking for the **Funnel port** — `:443`, `:8443`, `:10000` (the ports the listing reports) — where a port another app holds is disabled with ":<port> used by <app>" under the row; a port this app already holds stays enabled (sharing on it re-shares). Picking a port shares on it. **Cancel** closes the whole picker. While the share starts, the panel shows "Sharing…"; a failed share shows its error in place of the panel. Once shared, the share takes the button's place. All three modes start authenticated: code-hub puts a local auth proxy in front of the app; the shared link carries a token that is exchanged for a cookie when opened — no credentials appear in the URL or QR, so the shared app's own relative `fetch()` calls keep working. A username + password are also shown as a fallback for curl/API clients (logging in with them in a browser keeps you logged in): the app's **default share login** where set (see below), else username `hub` + a strong password generated per share.
   - **Tunnel**: points a cloudflared quick tunnel at the proxy — public `*.trycloudflare.com` URL, TLS terminated by Cloudflare. Always gated — auth can't be turned off.
   - **tailscale**: points a **Tailscale Funnel** at the proxy — public `https://<machine>.<tailnet>.ts.net` URL, TLS terminated by `tailscaled` on this machine. Always gated — auth can't be turned off. The draw over cloudflared is that the hostname is **the same for every share** rather than a fresh random one each time. Two caveats: the URL is the node's MagicDNS *name*, so it changes if the node ever re-registers under a suffixed name (a container/VM rebuild — e.g. `<machine>.<tailnet>.ts.net` becomes `<machine>-1.<tailnet>.ts.net`); and each tailscale share runs on one of Tailscale Funnel's public ports — **443**, **8443** or **10000** — with **one share per port**, so up to that many apps can be shared this way at once. 443 gives the plain `https://<machine>.<tailnet>.ts.net` URL; the others add the port (`https://<machine>.<tailnet>.ts.net:8443`). A share on a port another app holds is refused with an error naming that app and the port. Re-sharing an app on another port moves it there and frees the old port. **Known limitation:** code-hub only knows the ports its own shares hold. A Funnel port you serve or funnel outside code-hub (your own `tailscale serve`/`tailscale funnel`) is not shown as held — its button stays enabled and the count under the list leaves it out — and sharing on it fails with tailscale's own message (`listener already exists for port <n>`) in the panel's error, leaving no share behind; pick another port. Requires Tailscale already set up and logged in with Funnel permitted for this node; code-hub does no login/cert/ACL setup.
@@ -140,7 +176,7 @@ On every app's page, in every state.
   - **Default share login** — a per-app username and/or password that every **new** share of the app starts with, in all three modes; a field left unset falls back to `hub` / a random password per share. The `user` field shows the stored username (blank it to clear it); leading and trailing spaces are trimmed from both fields, and a password of only spaces counts as blank; the `pass` field always starts empty — `•••••••• (stored — type to replace)` when a password is stored, `random per share` when not — and blank keeps the stored one. **Forget stored password** (shown only while one is stored) clears it. A note says it applies to new shares: a live share keeps its login. Offered for every app, worktrees and the always-on host conductor included. The password is stored in **plaintext**, protected only by the file's `0600` mode.
   - **Fixed port** — a numeric field. Its placeholder shows what a blank falls back to: the manifest's port and the file it came from (`.hub.json` or `registrations.json`), else "free port". A set value pins every start of the app to that port and overrides the manifest's; a blank uses the manifest's port when it has one, else a free port. A value outside 1024–65535 (or not a whole number) is flagged and disables **Save**. While the app is running the dialog notes that a change applies on the next start or restart, and shows the port it is running on now. A busy port refuses the start (an auto-start at boot fails, and the app says so) rather than moving to a free one.
   - **Start automatically when code-hub starts** (**Auto-start**) — when code-hub boots, it starts every ticked app that isn't already running, one at a time, once it is listening. Boot only: an app that crashes later is not restarted. An app still running from before the restart (adopted) is left as it is. A failure (a broken manifest, a busy fixed port) is shown on that app and doesn't stop the others.
-  - **Share automatically when started** (**Auto-share**) — every start of a ticked app (Start, Restart, the MCP `start_app` and `restart_app` tools, and a boot auto-start) shares it, with no second click, once the app is **ready**, unless the app had a share when the start began — that one is kept, so a changed mode applies to the next new share, and an Unshare during a restart stays in force: with the mode picked under the checkbox (**LAN** / **cloudflared** / **tailscale** radios; LAN also offers **Authentication** and **TLS (HTTPS)** checkboxes, both on by default; tailscale offers **Funnel port** radios, `:443` by default) and the default login above. A mode that is unavailable now stays selectable, with its reason and a note that the auto-share will fail until it is available. While it runs the share panel shows "Sharing automatically…"; a failure shows as a red "Auto-share failed: <reason>" alert in its place — an app that crashed, or was not confirmed ready, is not shared (even if it turns ready later), and a tailscale auto-share onto a Funnel port another app holds fails naming that app and the port, like a manual one. While the chosen Funnel port is a port other apps also auto-share on, an amber warning under the radios names every such app: only the first of them to start gets the port, and the others' auto-shares fail. It is only a warning — Save still saves and closes. A failure never stops or rolls back the start, and the next successful share, by hand or automatic, clears it. An app code-hub adopts at boot is never auto-shared. The always-on host conductor's checkbox reads **Share automatically when code-hub starts**: code-hub never starts it, so it is shared each time code-hub boots (a plugin-backend restart included), unless it already has a share; pending and failure show on its page the same way. Ticked for both auto-start and auto-share, an app opens its share **unattended at boot** — for cloudflared or tailscale, a public URL.
+  - **Share automatically when started** (**Auto-share**) — every start of a ticked app (Start, Restart, the MCP `start_app` and `restart_app` tools, and a boot auto-start) shares it, with no second click, once the app is **ready**, unless the app had a share when the start began — that one is kept, so a changed mode applies to the next new share, and an Unshare during a restart stays in force: with the mode picked under the checkbox (**LAN** / **cloudflared** / **tailscale** radios; LAN also offers **Authentication** and **TLS (HTTPS)** checkboxes, both on by default; tailscale offers **Funnel port** radios, `:443` by default) and the default login above. A mode that is unavailable now stays selectable, with its reason and a note that the auto-share will fail until it is available. While it runs the share panel shows "Making the link…"; a failure shows as a red "Sharing failed: <reason>" alert in its place — an app that crashed, or was not confirmed ready, is not shared (even if it turns ready later), and a tailscale auto-share onto a Funnel port another app holds fails naming that app and the port, like a manual one. While the chosen Funnel port is a port other apps also auto-share on, an amber warning under the radios names every such app: only the first of them to start gets the port, and the others' auto-shares fail. It is only a warning — Save still saves and closes. A failure never stops or rolls back the start, and the next successful share, by hand or automatic, clears it. An app code-hub adopts at boot is never auto-shared. The always-on host conductor's checkbox reads **Share automatically when code-hub starts**: code-hub never starts it, so it is shared each time code-hub boots (a plugin-backend restart included), unless it already has a share; pending and failure show on its page the same way. Ticked for both auto-start and auto-share, an app opens its share **unattended at boot** — for cloudflared or tailscale, a public URL.
   - Auto-start, auto-share and the fixed port are offered only for a project's **main checkout**: a worktree's dialog shows the login only. The always-on host conductor's dialog shows auto-share, and auto-start **disabled** (unchecked) with the reason under it — code-conductor runs code-hub, so code-hub never starts it. It has no fixed port field either.
   - **Masking**: while a live share still uses the default password, the share panel shows `••••••••` in the `pass` row (a fixed width, not the real length) and its **Copy** still copies the real password. In **Edit**, the password field starts empty with a `•••••••• (default — type to replace)` placeholder; blank on Save keeps it. Generated passwords, and any password you change on a live share, show in plain text. The mask is a shoulder-surfing measure, not a boundary: while the share is live, the browser still receives its real password (`GET /api/apps`'s `tunnel.password`), which is what Copy copies.
 ## Pins
@@ -164,6 +200,8 @@ With two or more pins the Pinned heading has a **Reorder** button (two arrows). 
 
 - **The app runs**: the page goes straight on to it.
 - **It doesn't**: the page starts it once, counts the seconds, and goes on when it is ready. The tab can be closed meanwhile, and Back from the app doesn't return to this page. **Stop** ends the start.
+- **This device can't reach the app**: the same steps, with "Making the link" after the start, and then on to the share's link for that route. The page shares an app that is already up too. Without a remembered way it asks once ([From another device](#from-another-device)); **Cancel** starts nothing and shows the list.
+- **The link failed**: the reason, **Try again** and **Share another way**.
 - **A start that is already under way**, here or elsewhere, is followed; no second one is sent.
 - **Slow**: the reason, **Open anyway** and **Stop**. It still goes on by itself once the app is ready.
 - **It did not start**: the reason, the log, opened at its end, with **Copy log** when the app left one, and **Try again**.
@@ -173,7 +211,7 @@ With two or more pins the Pinned heading has a **Reorder** button (two arrows). 
 - **All apps** leads to the list.
 - **code-hub can't be reached**: the page keeps trying.
 
-**One tap on Start is needed** where code-hub can't tell that you opened the link yourself:
+**One tap on Start or Share is needed** where code-hub can't tell that you opened the link yourself:
 
 - a link on another website, or on another port of the same machine
 - a link inside code-conductor's own view (`#plugin/code-hub/?open=…`)
@@ -183,8 +221,6 @@ With two or more pins the Pinned heading has a **Reorder** button (two arrows). 
 A link opened from another program, such as a mail client, counts as your own. A link opened in a background tab starts the app once you look at the tab.
 
 **Inside code-conductor's view** the page doesn't turn into the app: it shows **Open**, which opens a new tab.
-
-**From another device**, the page goes on only when one of the app's addresses has the same host name as the page. Otherwise it says that this device may not reach the app, with **Open** and, when the app is shared, the share's link for that route.
 
 ## Narrow screens
 

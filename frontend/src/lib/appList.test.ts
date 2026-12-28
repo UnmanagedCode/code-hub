@@ -173,7 +173,8 @@ describe('rowStatus', () => {
     ['failed', { linkError: 'no cloudflared\nlog' }, {}, '[No link]: no cloudflared'],
     ['refused', {}, {}, '[No link]: refused', { error: { action: 'share', text: 'refused' } }],
     ['none', {}, {}, 'Running, not shared'],
-    ['of no use here', {}, { tunnel }, 'Running, shared on its network only'],
+    ['of no use here', {}, { tunnel: { ...tunnel, kind: 'lan' } }, 'Running, shared on its network only'],
+    ['ending', {}, { tunnel }, 'Running, not shared'],
     ['works', { link: 'yes' }, { tunnel }, 'Running, shared'],
   ])('link %s', (_, h, over, text, { error, busy } = {}) => {
     const s = rowStatus(app({ status: 'running', here: far(h), ...over }), { error, busy, now: NOW });

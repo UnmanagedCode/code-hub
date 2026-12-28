@@ -69,7 +69,7 @@ For a sibling dir you don't want to (or can't) add a `.hub.json` to, register it
 | Runtime state | `$CONDUCTOR_PLUGIN_DATA_DIR/state.json` | — |
 | Machine-local registrations | `$CONDUCTOR_PLUGIN_DATA_DIR/registrations.json` | — |
 | Host-relay rendezvous (shared secret, relay address) | `$CONDUCTOR_PLUGIN_DATA_DIR/relay/` (`relay.json` written by code-hub, `host.json` by the relay; dir `0700`) | the relay's `--projects-root` |
-| App settings (default share login, fixed port, auto-start, auto-share) | `$CONDUCTOR_PLUGIN_DATA_DIR/app-settings.json` (mode `0600`, plaintext; migrated once at startup from an older `share-defaults.json`) | — |
+| App settings (default share login, fixed port, auto-start, auto-share, how other devices open the project) | `$CONDUCTOR_PLUGIN_DATA_DIR/app-settings.json` (mode `0600`, plaintext; migrated once at startup from an older `share-defaults.json`) | — |
 
 ## Trust model & limitations
 
