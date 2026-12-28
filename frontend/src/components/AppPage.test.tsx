@@ -6,7 +6,7 @@ import { App } from '@/App';
 import { parseDirectLink } from '@/lib/directLink';
 import { PASSWORD_MASK, pausedNotice } from '@/lib/shareState';
 import type { App as AppT, HubEnvironment, RelayInfo, Tunnel } from '@/lib/types';
-import { app, isOff, json, link, listing, passHold, says, stubFetch } from '@/test/fixtures';
+import { app, here, isOff, json, link, listing, passHold, says, shared, stubFetch } from '@/test/fixtures';
 
 const EVIL_HTML = '<img src=x onerror="alert(1)">';
 const EVIL_SCRIPT = '<script>alert(1)</script>';
@@ -55,8 +55,8 @@ describe('content renders as text', () => {
       tunnel: { kind: 'lan', url: js, urls: [js, data], auth: false, links: [link(js, { urls: [js, data], openUrl: data })] },
     }));
     expect(otherLinks(container)).toHaveLength(0);
-    expect(screen.getAllByText(js).length).toBeGreaterThanOrEqual(2);
-    expect(screen.getAllByText(data).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText(js)).toHaveLength(1);
+    expect(screen.getAllByText(data)).toHaveLength(1);
     expect(screen.queryByRole('link', { name: /open/i })).toBeNull();
   });
 
@@ -77,14 +77,37 @@ describe('content renders as text', () => {
 });
 
 describe('route URLs', () => {
-  // Invariant: the backend decides the primary URL — here the bridge address — and the page opens it as given,
-  // listing only the other addresses beside it.
-  it('Open goes to the listing\'s first URL, and the rest show as secondary links', async () => {
-    await renderPage(app({ id: 'web', status: 'ready', routes: [{ name: 'Main', path: '/', urls: ['http://172.17.0.2:5000/', 'http://10.0.0.5:5000/'] }] }));
-    const routes = screen.getByRole('list', { name: 'Links' });
-    expect(screen.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe('http://172.17.0.2:5000/');
-    const hrefs = otherLinks(routes).filter((a) => a.dataset.main === undefined).map((a) => a.getAttribute('href'));
-    expect(hrefs).toEqual(['http://172.17.0.2:5000/', 'http://10.0.0.5:5000/']);
+  const routes = [{ name: 'Main', path: '/', urls: ['http://172.17.0.2:5000/', 'http://10.0.0.5:5000/'] }];
+  // Invariant: the page shows one address, the one that its Open leads to; the machine's others, which nobody has tried, it leaves out.
+  it('the address that opens here, and no other', async () => {
+    await renderPage(app({ id: 'web', status: 'ready', routes }));
+    const opens = screen.getByRole('link', { name: 'Open' }).getAttribute('href');
+    expect(opens).toBe('http://172.17.0.2:5000/');
+    expect(otherLinks(screen.getByRole('list', { name: 'Links' })).filter((a) => a.dataset.main === undefined).map((a) => a.getAttribute('href'))).toStrictEqual([opens]);
+  });
+  // Invariant: a device that doesn't reach the app itself, or may not, is given none of its addresses.
+  it.each(['no', 'unknown', 'check'] as const)('none where the app is reached directly: %s', async (direct) => {
+    const { container } = await renderPage(app({ id: 'web', status: 'ready', routes, tunnel: shared('https://s.example'), here: here({ direct, link: 'yes' }) }));
+    expect(container.textContent).not.toMatch(/172\.17\.0\.2|10\.0\.0\.5/);
+  });
+  // Invariant: while the app is shared each route hands out its own link of the share, by a button that names the route; without a share, or with a link that is refused, there is none.
+  it('Copy link per route', async () => {
+    const user = userEvent.setup();
+    const two = [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }, { name: 'Editor', path: '/edit', urls: ['http://127.0.0.1:5000/edit'] }];
+    const tunnel = shared('https://s.example', {}, '/', '/edit');
+    const { unmount } = await renderPage(app({ id: 'web', status: 'running', routes: two, tunnel }));
+    for (const [i, name] of ['Main', 'Editor'].entries()) {
+      await user.click(screen.getByRole('button', { name: `Copy link to ${name}` }));
+      expect(await navigator.clipboard.readText()).toBe(tunnel.links[i].openUrl);
+    }
+    unmount();
+    const none = async (over: Partial<AppT>) => {
+      const page = await renderPage(app({ id: 'web', status: 'running', routes: two, ...over }));
+      expect(screen.queryByRole('button', { name: /^Copy link to/ })).toBeNull();
+      page.unmount();
+    };
+    await none({});
+    await none({ tunnel: { ...tunnel, links: tunnel.links.map((l) => ({ ...l, openUrl: 'javascript:alert(1)' })) } });
   });
 });
 
@@ -121,7 +144,7 @@ describe('direct links', () => {
 });
 
 describe('share panel', () => {
-  const shared = (over: Partial<AppT> = {}) => app({
+  const web = (over: Partial<AppT> = {}) => app({
     id: 'web', status: 'running',
     tunnel: { kind: 'tunnel', url: 'https://x.trycloudflare.com', auth: true, username: 'hub', password: 'real-pass', passwordIsDefault: true, links: [link('https://x.trycloudflare.com', { openUrl: 'https://x.trycloudflare.com/?__hubauth=T', qrSvg: QR })] },
     ...over,
@@ -129,7 +152,7 @@ describe('share panel', () => {
 
   // Invariant: the QR is an <img> of a data: SVG, so the server's markup never enters the DOM (no live svg[onload]).
   it('the QR is a data: image, and no svg[onload] reaches the DOM', async () => {
-    const { container } = await renderPage(shared());
+    const { container } = await renderPage(web());
     const img = screen.getByRole('button', { name: 'Enlarge QR code' }).querySelector('img')!;
     expect(img.getAttribute('src')).toMatch(/^data:image\/svg\+xml;charset=utf-8,/);
     expect(document.querySelector('svg[onload]')).toBeNull();
@@ -140,7 +163,7 @@ describe('share panel', () => {
   // and focus returns to the thumbnail.
   it('keyboard: Tab to the QR, Enter opens "Scan to open", Escape closes and focus returns', async () => {
     const user = userEvent.setup();
-    await renderPage(shared());
+    await renderPage(web());
     const thumb = screen.getByRole('button', { name: 'Enlarge QR code' });
     for (let i = 0; i < 40 && document.activeElement !== thumb; i++) await user.tab();
     expect(document.activeElement).toBe(thumb);
@@ -157,7 +180,7 @@ describe('share panel', () => {
   it('Copy writes the real password, shows Copied, then reverts', async () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
-    await renderPage(shared());
+    await renderPage(web());
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     expect(screen.getByText(PASSWORD_MASK)).toBeTruthy();
     expect(screen.queryByText('real-pass')).toBeNull();
@@ -172,7 +195,7 @@ describe('share panel', () => {
   // Invariant: a refused clipboard write says so instead of claiming success.
   it('a failed copy says Copy failed', async () => {
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn(async () => { throw new Error('denied'); }) } });
-    await renderPage(shared());
+    await renderPage(web());
     const copy = screen.getByRole('button', { name: 'Copy link' });
     await act(async () => { fireEvent.click(copy); });
     expect(copy.textContent).toBe('Copy failed');
@@ -189,12 +212,10 @@ function expectOnlyRealButtons(scope: Element) {
 }
 
 describe('refused URLs', () => {
-  // Invariant: a refused URL is listed as plain text once, with nothing to open: the main button is off.
-  it('a refused route URL shows as text with no link', async () => {
+  // Invariant: a refused URL leaves nothing to open: no link, and the main button is off.
+  it('a refused route URL gives no link', async () => {
     await renderPage(app({ id: 'x', status: 'running', routes: [{ name: 'Main', path: '/', urls: ['javascript:alert(1)'] }] }));
     const c = pageOf('x');
-    const routes = within(c).getByRole('list', { name: 'Links' });
-    expect(within(routes).getAllByText('javascript:alert(1)')).toHaveLength(1);
     expect(isOff(within(c).getByRole('button', { name: 'Open' }))).toBe(true);
     expect(otherLinks(c)).toHaveLength(0);
     expectOnlyRealButtons(c);
