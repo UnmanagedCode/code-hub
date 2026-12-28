@@ -835,10 +835,10 @@ describe('pinning', () => {
     expect(input.value).toBe('alice');
   });
 
-  // Invariant: a refresh under an open Settings dialog keeps its draft.
+  // Invariant: a refresh under an open settings form keeps its draft.
   it('an open Settings draft survives a refresh', async () => {
     const { user, routes, calls } = await mount({ 'GET api/apps': listing([running()]) });
-    await user.click(button('Settings'));
+    await user.click(button('Edit settings'));
     const form = await screen.findByRole('form', { name: 'App settings' });
     const input = within(form).getByPlaceholderText('hub') as HTMLInputElement;
     await user.type(input, 'alice');

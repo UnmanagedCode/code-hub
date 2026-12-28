@@ -31,8 +31,7 @@ it.each<[string, string, string | RegExp, string, string | RegExp]>([
   ['Stop, cancelled', '?app=web', 'Stop', 'Cancel', 'Stop sharing'],
   ['Stop, by its X', '?app=web', 'Stop', 'Close', 'Stop sharing'],
   ['Stop, by the backdrop', '?app=web', 'Stop', 'backdrop', 'Stop sharing'],
-  ['Stop, confirmed', '?app=web', 'Stop', 'Stop and end share', 'Settings'],
-  ['settings', '?app=web', 'Settings', 'Close', 'Stop sharing'],
+  ['Stop, confirmed', '?app=web', 'Stop', 'Stop and end share', 'Edit settings'],
   ['QR code', '?app=web', /QR/, 'Close', 'Stop sharing'],
   ['hub settings', '', 'Hub settings', 'Close', 'Refresh'],
   ['Stop on a direct link\'s page', '?open=web', 'Stop', 'Cancel', 'All apps'],
@@ -98,7 +97,7 @@ it('a dialog that is fading out', async () => {
   }));
   render(<App />);
   const behind = await screen.findByRole('button', { name: 'Stop sharing' });
-  await user.click(button('Settings'));
+  await user.click(button(/QR/));
   passHold();
   await user.click(button('Close'));
   expect(document.querySelector('[data-slot=dialog-overlay]')).toBeNull();

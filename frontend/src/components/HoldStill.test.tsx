@@ -391,7 +391,7 @@ describe('the focus', () => {
     const stub = stubFetch({ 'GET api/apps': reply() });
     stopClock();
     render(<App />);
-    await screen.findByRole('button', { name: search ? 'Settings' : says(/^web, /) });
+    await screen.findByRole('button', { name: search ? 'Edit settings' : says(/^web, /) });
     passHold();
     return { ...stub, reply };
   }

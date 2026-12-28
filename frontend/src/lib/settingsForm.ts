@@ -1,10 +1,11 @@
-// The Settings dialog's draft and the PUT body it saves, as pure functions of
-// the app and the draft.
+// The Settings section: the stored values in words, and the form's draft and the
+// PUT body it saves, as pure functions of the app and the draft.
 
 import { isUp } from './appView';
+import { WAY_NAME } from './shareQuestion';
 import type { App, AutoShare, ShareKind } from './types';
 
-/** The automation toggles the dialog offers an app; `null` when one is not offered at all. */
+/** The automation toggles the form offers an app; `null` when one is not offered at all. */
 export interface AutomationView {
   /** A non-null `disabledReason` shows the toggle disabled, with that reason. */
   autoStart: { disabledReason: string | null } | null;
@@ -38,6 +39,31 @@ export const MAX_FIXED_PORT = 65535;
 // The server's default is `DEFAULT_FUNNEL_PORT` in `src/shareOptions.js`; the list of Funnel ports comes from the
 // listing (`funnelPorts`).
 export const DEFAULT_FUNNEL_PORT = 443;
+
+const fromFile = (app: Pick<App, 'source'>) => (app.source === 'registry' ? 'registrations.json' : '.hub.json');
+
+/** The stored settings in words, for the closed section: those that the form offers the app. Never the password. */
+export function settingsSummary(app: Pick<App, 'settings' | 'isWorktree' | 'alwaysOn' | 'manifestPort' | 'source'>): { name: string; value: string }[] {
+  const s = app.settings;
+  const { autoStart, autoShare } = automationFor(app);
+  const rows = [];
+  if (mainCheckoutSettingsAllowed(app)) {
+    rows.push({ name: 'Port', value: s.port !== null ? `Always ${s.port}` : app.manifestPort !== null ? `Always ${app.manifestPort}, from ${fromFile(app)}` : 'Any free port' });
+  }
+  if (autoStart && !autoStart.disabledReason) rows.push({ name: 'Starts with code-hub', value: s.autoStart ? 'Yes' : 'No' });
+  if (autoShare) {
+    const a = s.autoShare;
+    const how = a && [
+      `Yes, by ${WAY_NAME[a.mode]}`,
+      a.mode === 'tailscale' && `on Funnel port ${a.funnelPort ?? DEFAULT_FUNNEL_PORT}`,
+      a.mode === 'lan' && !a.auth && 'without a login',
+      a.mode === 'lan' && a.tls === false && 'without TLS',
+    ].filter(Boolean).join(', ');
+    rows.push({ name: app.alwaysOn ? 'Shared when code-hub starts' : 'Shared on every start', value: how || 'No' });
+  }
+  rows.push({ name: 'Login for new shares', value: `${s.username ?? 'hub'}, with ${s.hasPassword ? 'the stored password' : 'a random password each time'}` });
+  return rows;
+}
 
 export interface SettingsDraft {
   username: string;
@@ -81,7 +107,7 @@ export function settingsDraftFor(app: Pick<App, 'settings'>): SettingsDraft {
   };
 }
 
-/** The port error the dialog shows and Save honours; null when the app can't carry a port, so a stale stored one never blocks Save. */
+/** The port error the form shows and Save honours; null when the app can't carry a port, so a stale stored one never blocks Save. */
 export function portErrorFor(draft: Pick<SettingsDraft, 'port'>, app: Pick<App, 'isWorktree' | 'alwaysOn'>): string | null {
   return mainCheckoutSettingsAllowed(app) ? portError(draft.port) : null;
 }
@@ -100,7 +126,7 @@ export function portError(text: string): string | null {
 /** What a blank port falls back to: the manifest's port and the file it came from, else a free port. */
 export function portPlaceholder(app: Pick<App, 'manifestPort' | 'source'>): string {
   if (app.manifestPort === null) return 'free port';
-  return `${app.manifestPort} (from ${app.source === 'registry' ? 'registrations.json' : '.hub.json'})`;
+  return `${app.manifestPort} (from ${fromFile(app)})`;
 }
 
 /** Said while the app is up: a changed port takes effect on the next start. */

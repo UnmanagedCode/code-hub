@@ -596,6 +596,17 @@ describe('controls of the page', () => {
   });
 });
 
+// Invariant: a page's parts come in one order, whatever the app's state; those that don't apply are left out.
+it.each<[string, Partial<AppT>, string[]]>([
+  ['running', { status: 'running' }, ['Link', 'On other devices', 'Versions', 'Process', 'Log', 'Settings']],
+  ['stopped', {}, ['Link', 'On other devices', 'Versions', 'Log', 'Settings']],
+  ['crashed, with its log', { status: 'crashed', error: 'exited\nline 1' }, ['Link', 'On other devices', 'Versions', 'Settings']],
+  ['always on', { status: 'running', alwaysOn: true }, ['Link', 'On other devices', 'Versions', 'Settings']],
+])('the order of the sections: %s', async (_, over, titles) => {
+  await renderPage(app({ id: 'web', routes: [{ name: 'Main', path: '/', urls: [] }], ...over }), [app({ id: 'web:k', name: 'web', isWorktree: true, branch: 'k' })]);
+  expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toStrictEqual(titles);
+});
+
 describe('versions', () => {
   // Invariant: a project with worktrees lists its main checkout and them, told apart, the current one marked; each leads
   // to its own page, and the list is still one step back.
@@ -682,7 +693,7 @@ describe('going back', () => {
   it('Escape in a dialog or a field stays', async () => {
     const user = userEvent.setup();
     await renderPage(app({ id: 'web', status: 'running', tunnel: { kind: 'lan', url: 'http://192.0.2.1:5001', auth: true, username: 'hub', password: 'pw', links: [link('http://192.0.2.1:5001')] } }));
-    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    await user.click(screen.getByRole('button', { name: 'Change how other devices open it' }));
     await screen.findByRole('dialog');
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

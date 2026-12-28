@@ -59,12 +59,12 @@ it('keeps its place and the focus from Start to Open', async () => {
 // Invariant: the button takes no focus it did not have.
 it('leaves the focus where it is', async () => {
   const { settle } = await startable();
-  screen.getByRole('button', { name: 'Settings' }).focus();
+  screen.getByRole('button', { name: 'Edit settings' }).focus();
   passHold();
   await act(async () => { slot().click(); });
   await settle({ status: 'running' });
   await screen.findByRole('link', { name: 'Open' });
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Settings' }));
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit settings' }));
 });
 
 // Invariant: a start opens nothing by itself.

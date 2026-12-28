@@ -1,6 +1,7 @@
 import { ArrowLeftIcon, GitBranchIcon, PinIcon, XIcon } from 'lucide-react';
 import { NoListing, ROWS } from '@/components/AppList';
 import { AppLog } from '@/components/AppLog';
+import { AppSettings } from '@/components/AppSettings';
 import { AppStatus, StatusDot } from '@/components/AppStatus';
 import { FootNotices } from '@/components/FootNotices';
 import { LinkNote } from '@/components/LinkNote';
@@ -8,7 +9,6 @@ import { LogView } from '@/components/LogView';
 import { BUTTON, Section, Trouble } from '@/components/PageSection';
 import { RestartButton } from '@/components/RestartButton';
 import { RouteList } from '@/components/RouteList';
-import { SettingsDialog } from '@/components/SettingsDialog';
 import { ShareSection } from '@/components/ShareSection';
 import { StopButton } from '@/components/StopButton';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -116,7 +116,7 @@ function Details({ app, onOpen }: { app: App; onOpen: (id: string) => void }) {
         </Section>
       )}
       <AppLog app={app} />
-      <SettingsDialog app={app} />
+      <AppSettings app={app} />
     </>
   );
 }
@@ -145,7 +145,7 @@ export function AppPage({ id, onOpen, onBack }: { id: string; onOpen: (id: strin
   const app = hub.data?.apps.find((a) => a.id === id);
   return (
     // The scroll margin keeps the bar off a control that the focus scrolls to.
-    <article data-still={`app:${id}`} aria-label={app && appLabel(app)} className="flex flex-col gap-4 wrap-anywhere [&_:is(a,button,input,select,pre)]:scroll-mt-16">
+    <article data-still={`app:${id}`} aria-label={app && appLabel(app)} className="flex flex-col gap-4 wrap-anywhere [&_:is(a,button,input,pre,h2)]:scroll-mt-16">
       <div className="sticky top-0 z-20 -mx-1 flex items-center justify-between gap-2 border-b bg-background py-1">
         <Button variant="ghost" className="h-11 px-2" onClick={onBack}>
           <ArrowLeftIcon aria-hidden />
