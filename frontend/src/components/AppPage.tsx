@@ -9,7 +9,7 @@ import { LinkNote } from '@/components/LinkNote';
 import { LogView } from '@/components/LogView';
 import { BUTTON, Section, Trouble } from '@/components/PageSection';
 import { RestartButton } from '@/components/RestartButton';
-import { ChainLegend, RouteList } from '@/components/RouteList';
+import { RouteList } from '@/components/RouteList';
 import { ShareSection } from '@/components/ShareSection';
 import { StopButton } from '@/components/StopButton';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -105,7 +105,7 @@ function Details({ app, onOpen }: { app: App; onOpen: (id: string) => void }) {
   return (
     <>
       <Notices app={app} />
-      <Section title={app.routes.length > 1 ? 'Links' : 'Link'} aside={<ChainLegend app={app} />}><LinkNote app={app} /><RouteList app={app} /></Section>
+      <Section title={app.routes.length > 1 ? 'Links' : 'Link'}><LinkNote app={app} /><RouteList app={app} /></Section>
       <ShareSection app={app} />
       <Versions app={app} onOpen={onOpen} />
       {(c.restart || c.stop) && (

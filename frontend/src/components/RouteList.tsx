@@ -1,9 +1,5 @@
-import { ChevronDownIcon, LinkIcon } from 'lucide-react';
-import { CopyButton } from '@/components/CopyButton';
-import { ExternalLink } from '@/components/ExternalLink';
+import { LinkMenu } from '@/components/LinkMenu';
 import { MainButton } from '@/components/MainButton';
-import { Button } from '@/components/ui/button';
-import { BUTTON } from '@/components/PageSection';
 import { useHub } from '@/hub';
 import { hasButton } from '@/lib/appList';
 import { isUp } from '@/lib/appView';
@@ -20,17 +16,10 @@ const MONO = 'font-mono text-xs text-muted-foreground';
 
 const linkOf = (app: App, route: App['routes'][number]) => (isUp(app.status) || app.status === 'starting' ? shareLinkOf(app.tunnel, route) : null);
 
-/** Beside the heading of several links: what the chain icon in their rows does. The icon's own name tells a screen reader. */
-export function ChainLegend({ app }: { app: App }) {
-  if (app.routes.length < 2 || !linkOf(app, app.routes[0])) return null;
-  return <span aria-hidden className={`flex items-baseline gap-1.5 ${NOTE}`}><LinkIcon className="size-4 self-center" />copies the share link</span>;
-}
-
 /**
- * An app's links: each one's name and path, the main button and, while it is shared, a copy of the share's link. The address
- * that this device opens stands above several, which have it in common, and with a single one in the path's stead. The direct
- * links of several are folded away, so that the rows stay low. Until they can be opened, the app's one main button stands
- * above them, if it has one.
+ * An app's links: each one's name and path, the main button and the menu with the addresses that can be copied. The address
+ * that this device opens stands above several, which have it in common, and with a single one in the path's stead. Until they
+ * can be opened, the app's one main button stands above them, if it has one.
  */
 export function RouteList({ app }: { app: App }) {
   const hub = useHub();
@@ -42,7 +31,6 @@ export function RouteList({ app }: { app: App }) {
   const waits = action.kind === 'wait' || action.kind === 'none';
   // Only the address that opens here: the listing has every address of the machine, and none of the others is known to work.
   const address = app.here.direct === 'yes' && action.kind === 'open' ? safeHref(action.url) : null;
-  const direct = !several || !!hub.directLinks[app.id];
   return (
     <>
       {several && address && <p className={MONO}>{new URL(address).origin}</p>}
@@ -57,7 +45,9 @@ export function RouteList({ app }: { app: App }) {
         )}
         {app.routes.map((r) => {
           const shared = linkOf(app, r);
-          const to = several ? ` to ${r.name}` : '';
+          // The always-on app never needs starting, which is what a direct link is for.
+          const direct = app.alwaysOn ? null : directLinkUrl(location.href, app.id, r.path);
+          const main = !apart && hasButton(app);
           return (
             <li key={`${r.name}\u0000${r.path}`} className={ROW}>
               <div className="flex min-w-0 flex-[1_1_7rem] flex-col">
@@ -65,29 +55,16 @@ export function RouteList({ app }: { app: App }) {
                 <code className={MONO}>{(!several && address) || r.path}</code>
                 {!apart && cant}
               </div>
-              {(shared || (!apart && hasButton(app))) && (
-                <div className="flex flex-wrap items-center gap-2">
-                  {!apart && hasButton(app) && <MainButton app={app} action={mainAction(app, busy, r, location)} name={several ? r.name : undefined} className={MAIN} />}
-                  {several && shared && <CopyButton value={shared} label={`Copy share link${to}`} text="Copy share link" icon={<LinkIcon aria-hidden />} className="w-[44px] min-w-0 p-0" />}
-                </div>
-              )}
-              {direct && (
-                <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1">
-                  {!several && shared && <CopyButton value={shared} label="Copy share link" text="Copy share link" className={`${BUTTON} px-3`} />}
-                  <ExternalLink url={directLinkUrl(location.href, app.id, r.path)} aria-label={`Direct link${to}`} title="Opens the app, and starts it first when it isn't running. Drag it to your bookmarks." className="text-sm text-primary hover:underline">Direct link</ExternalLink>
-                  <CopyButton value={directLinkUrl(location.href, app.id, r.path)} label={`Copy direct link${to}`} text="Copy direct link" className={`${BUTTON} px-3`} />
+              {(main || direct || shared) && (
+                <div className="ml-auto flex items-center gap-1">
+                  {main && <MainButton app={app} action={mainAction(app, busy, r, location)} name={several ? r.name : undefined} className={MAIN} />}
+                  {(direct || shared) && <LinkMenu name={r.name} direct={direct} share={shared} />}
                 </div>
               )}
             </li>
           );
         })}
       </ul>
-      {several && (
-        <Button variant="ghost" className={`${BUTTON} -ml-2 self-start px-2`} aria-expanded={direct} onClick={() => hub.toggleDirectLinks(app.id)}>
-          Direct links
-          <ChevronDownIcon className={direct ? 'rotate-180' : undefined} aria-hidden />
-        </Button>
-      )}
     </>
   );
 }

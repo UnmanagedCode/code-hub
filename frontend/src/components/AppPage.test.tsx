@@ -22,8 +22,12 @@ async function renderPage(a: AppT, others: AppT[] = [], environment: HubEnvironm
 }
 
 const pageOf = (name: string) => screen.getByRole('article', { name });
-/** The links that lead away from code-hub: all but the direct links. */
-const otherLinks = (el: Element) => [...el.querySelectorAll('a')].filter((a) => !a.href.startsWith(`${location.origin}/?open=`));
+/** The menu of the link `name`, opened. */
+async function openMenu(user: ReturnType<typeof userEvent.setup>, name: string) {
+  await user.click(screen.getByRole('button', { name: `More for ${name}` }));
+  return within(screen.getByRole('dialog', { name: `More for ${name}` }));
+}
+const menuButton = (name: string) => screen.getByRole('button', { name: `More for ${name}` });
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -54,7 +58,7 @@ describe('content renders as text', () => {
       routes: [{ name: 'Main', path: '/', urls: [js, data] }],
       tunnel: { kind: 'lan', url: js, urls: [js, data], auth: false, links: [link(js, { urls: [js, data], openUrl: data })] },
     }));
-    expect(otherLinks(container)).toHaveLength(0);
+    expect(container.querySelectorAll('a')).toHaveLength(0);
     expect(screen.getAllByText(js)).toHaveLength(1);
     expect(screen.getAllByText(data)).toHaveLength(1);
     expect(screen.queryByRole('link', { name: /open/i })).toBeNull();
@@ -68,7 +72,7 @@ describe('content renders as text', () => {
       tunnel: { kind: 'lan', url: 'http://192.0.2.1:6000/', auth: false, links: [link('http://192.0.2.1:6000/', { urls: ['http://192.0.2.1:6000/', 'http://198.51.100.1:6000/'] })] },
     }));
     const links = [...container.querySelectorAll('a')];
-    expect(links.length).toBeGreaterThanOrEqual(4);
+    expect(links.length).toBeGreaterThanOrEqual(3);
     for (const a of links) {
       expect(a.getAttribute('target')).toBe('_blank');
       expect(a.getAttribute('rel')).toBe('noopener noreferrer');
@@ -94,20 +98,22 @@ describe('route URLs', () => {
     const { container } = await renderPage(app({ id: 'web', status: 'ready', routes, tunnel: shared('https://s.example'), here: here({ direct, link: 'yes' }) }));
     expect(container.textContent).not.toMatch(/172\.17\.0\.2|10\.0\.0\.5/);
   });
-  // Invariant: while the app is shared each route hands out its own link of the share, by a button that names the route; without a share, or with a link that is refused, there is none.
+  // Invariant: a link's menu offers the share's link only while the app is shared, its own route's, and never a refused URL.
   it('Copy share link per route', async () => {
     const user = userEvent.setup();
     const two = [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }, { name: 'Editor', path: '/edit', urls: ['http://127.0.0.1:5000/edit'] }];
     const tunnel = shared('https://s.example', {}, '/', '/edit');
     const { unmount } = await renderPage(app({ id: 'web', status: 'running', routes: two, tunnel }));
     for (const [i, name] of ['Main', 'Editor'].entries()) {
-      await user.click(screen.getByRole('button', { name: `Copy share link to ${name}` }));
+      const menu = await openMenu(user, name);
+      await user.click(menu.getByRole('button', { name: 'Copy share link' }));
       expect(await navigator.clipboard.readText()).toBe(tunnel.links[i].openUrl);
+      await user.keyboard('{Escape}');
     }
     unmount();
     const none = async (over: Partial<AppT>) => {
       const page = await renderPage(app({ id: 'web', status: 'running', routes: two, ...over }));
-      expect(screen.queryByRole('button', { name: /^Copy share link to/ })).toBeNull();
+      expect((await openMenu(user, 'Main')).queryByRole('button', { name: 'Copy share link' })).toBeNull();
       page.unmount();
     };
     await none({});
@@ -117,38 +123,154 @@ describe('route URLs', () => {
 
 it('gives no address of an app that is down, which would lead nowhere', async () => {
   const { container } = await renderPage(app({ status: 'crashed', error: 'exited with code 1', routes: [{ name: 'web', path: '/', urls: ['http://localhost:41051/'] }] }));
-  expect(otherLinks(container)).toHaveLength(0);
+  expect(container.querySelectorAll('a')).toHaveLength(0);
 });
 
-describe('direct links', () => {
-  // Invariant: each route has its own direct link, in a new tab, and a Copy for the same address. Those of several routes are
-  // folded away until they are asked for, and stay unfolded through a visit to the list.
-  it('one per route, with a Copy', async () => {
+describe('link menu', () => {
+  const main = [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }];
+  const copyDirect = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+    await user.click((await openMenu(user, name)).getByRole('button', { name: 'Copy direct link' }));
+    const copied = await navigator.clipboard.readText();
+    await user.keyboard('{Escape}');
+    return new URL(copied);
+  };
+
+  // Invariant: each route's menu copies its own direct link, which names the app, a worktree's too, and the route.
+  it('a direct link per route', async () => {
     const user = userEvent.setup();
-    const routes = [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }, { name: 'Editor', path: '/edit?a=1&b=x y', urls: ['http://127.0.0.1:5000/edit?a=1&b=x%20y'] }];
+    const routes = [...main, { name: 'Editor', path: '/edit?a=1&b=x y', urls: ['http://127.0.0.1:5000/edit?a=1&b=x%20y'] }];
     await renderPage(app({ id: 'web:feat', name: 'web', isWorktree: true, branch: 'feat', status: 'running', routes }));
-    expect(screen.queryByRole('link', { name: /^Direct link/ })).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Direct links' }));
-    await user.click(screen.getByRole('button', { name: 'Back to list' }));
-    await user.click(await screen.findByRole('button', { name: says(/^feat, /) }));
     for (const r of routes) {
-      const a = screen.getByRole('link', { name: `Direct link to ${r.name}` }) as HTMLAnchorElement;
-      expect(parseDirectLink(new URL(a.href).search)).toStrictEqual({ app: 'web:feat', route: r.path });
-      expect(a.target).toBe('_blank');
-      await user.click(screen.getByRole('button', { name: `Copy direct link to ${r.name}` }));
-      expect(await navigator.clipboard.readText()).toBe(a.href);
+      expect(parseDirectLink((await copyDirect(user, r.name)).search)).toStrictEqual({ app: 'web:feat', route: r.path });
     }
   });
+
   // Invariant: a direct link leads to the hub the page is on, under any mount.
   it('under a mount: the hub\'s own address', async () => {
+    const user = userEvent.setup();
     history.replaceState(null, '', '/plugins/code-hub/');
     try {
-      await renderPage(app({ id: 'web', status: 'running', routes: [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }] }));
-      const url = new URL((screen.getByRole('link', { name: 'Direct link' }) as HTMLAnchorElement).href);
+      await renderPage(app({ id: 'web', status: 'running', routes: main }));
+      const url = await copyDirect(user, 'Main');
       expect(url.origin + url.pathname).toBe(`${location.origin}/plugins/code-hub/`);
     } finally {
       history.replaceState(null, '', '/');
     }
+  });
+
+  // Invariant: an app that is down, or can't be started, still hands out its direct link.
+  it.each<[string, Partial<AppT>]>([
+    ['stopped', { status: 'stopped' }],
+    ['crashed', { status: 'crashed', error: 'boom' }],
+    ['with a broken manifest', { status: 'stopped', manifestError: 'bad manifest' }],
+  ])('down: %s', async (_, over) => {
+    const user = userEvent.setup();
+    await renderPage(app({ id: 'web', routes: main, ...over }));
+    expect(parseDirectLink((await copyDirect(user, 'Main')).search)).toStrictEqual({ app: 'web', route: '/' });
+  });
+
+  // Invariant: the always-on app, which never needs starting, has no direct link: no menu button unless it is shared.
+  it('always on: the share link alone, else no menu', async () => {
+    const user = userEvent.setup();
+    const page = await renderPage(app({ id: 'cc', status: 'running', alwaysOn: true, routes: main }));
+    expect(screen.queryByRole('button', { name: /^More for/ })).toBeNull();
+    page.unmount();
+    await renderPage(app({ id: 'cc', status: 'running', alwaysOn: true, routes: main, tunnel: shared('https://s.example') }));
+    const menu = await openMenu(user, 'Main');
+    expect(menu.getByRole('button', { name: 'Copy share link' })).toBeTruthy();
+    expect(menu.queryByRole('button', { name: 'Copy direct link' })).toBeNull();
+  });
+
+  // Invariant: Escape closes the menu, gives the focus back to its button and leaves the app's page open.
+  it('Escape closes the menu only', async () => {
+    const user = userEvent.setup();
+    await renderPage(app({ id: 'web', status: 'running', routes: main }));
+    await openMenu(user, 'Main');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(menuButton('Main'));
+    expect(pageOf('web')).toBeTruthy();
+  });
+
+  describe('after a copy', () => {
+    const open = () => screen.queryByRole('dialog', { name: 'More for Main' });
+    const press = (el: HTMLElement) => act(async () => { fireEvent.click(el); });
+    const copy = (what: 'direct' | 'share') => press(within(open()!).getByRole('button', { name: `Copy ${what} link` }));
+    // The second step: a closed menu hands the focus back in a timer of its own.
+    const pass = (ms: number) => act(async () => { vi.advanceTimersByTime(ms); vi.advanceTimersByTime(0); });
+    async function renderMenu(writeText: (text: string) => Promise<void> = async () => {}) {
+      vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+      await renderPage(app({ id: 'web', status: 'running', routes: main, tunnel: shared('https://s.example') }));
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      await press(menuButton('Main'));
+    }
+
+    // Invariant: a copy closes the menu once it has been said, and the focus returns to the menu's button.
+    it('closes the menu', async () => {
+      await renderMenu();
+      within(open()!).getByRole('button', { name: 'Copy direct link' }).focus();
+      await copy('direct');
+      expect(open()).toBeTruthy();
+      await pass(FEEDBACK_MS);
+      await pass(0);
+      expect(open()).toBeNull();
+      expect(document.activeElement).toBe(menuButton('Main'));
+    });
+
+    // Invariant: the delayed close takes the focus from nowhere the user has moved it to.
+    it('leaves the focus where the user went', async () => {
+      await renderMenu();
+      await copy('direct');
+      const elsewhere = screen.getByRole('button', { name: 'Back to list' });
+      await act(async () => { elsewhere.focus(); });
+      await pass(FEEDBACK_MS);
+      await pass(0);
+      expect(open()).toBeNull();
+      expect(document.activeElement).toBe(elsewhere);
+    });
+
+    // Invariant: a copy's close never reaches a menu that was opened after it, also when the clipboard answers late.
+    it('leaves a reopened menu open', async () => {
+      let answer = () => {};
+      let late = false;
+      await renderMenu(() => (late ? new Promise<void>((done) => { answer = done; }) : Promise.resolve()));
+      const reopen = async () => { await press(menuButton('Main')); await press(menuButton('Main')); };
+      await copy('direct');
+      await reopen();
+      await pass(FEEDBACK_MS);
+      expect(open()).toBeTruthy();
+      late = true;
+      await copy('direct');
+      await reopen();
+      await act(async () => { answer(); });
+      await pass(FEEDBACK_MS);
+      expect(open()).toBeTruthy();
+    });
+
+    // Invariant: a second copy gets its whole time: the first one's close doesn't cut it short.
+    it('a second copy starts the time over', async () => {
+      await renderMenu();
+      await copy('direct');
+      await pass(FEEDBACK_MS - 100);
+      await copy('share');
+      await pass(FEEDBACK_MS - 100);
+      expect(within(open()!).getByRole('button', { name: 'Copy share link' }).textContent).toBe('Copied');
+      await pass(100);
+      expect(open()).toBeNull();
+    });
+
+    // Invariant: where nothing can be copied the menu stays, also after an earlier copy, and shows the exact address as a link.
+    it('a failed copy shows the address', async () => {
+      let fails = false;
+      await renderMenu(async () => { if (fails) throw new Error('denied'); });
+      await copy('direct');
+      fails = true;
+      await copy('share');
+      await pass(FEEDBACK_MS * 2);
+      const a = within(open()!).getByRole('link') as HTMLAnchorElement;
+      expect(a.textContent).toBe(shared('https://s.example').links[0].openUrl);
+      expect([a.target, a.rel]).toStrictEqual(['_blank', 'noopener noreferrer']);
+    });
   });
 });
 
@@ -226,7 +348,7 @@ describe('refused URLs', () => {
     await renderPage(app({ id: 'x', status: 'running', routes: [{ name: 'Main', path: '/', urls: ['javascript:alert(1)'] }] }));
     const c = pageOf('x');
     expect(isOff(within(c).getByRole('button', { name: 'Open' }))).toBe(true);
-    expect(otherLinks(c)).toHaveLength(0);
+    expect(c.querySelectorAll('a')).toHaveLength(0);
     expectOnlyRealButtons(c);
   });
 

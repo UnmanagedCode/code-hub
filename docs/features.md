@@ -168,9 +168,16 @@ In the **Process** section. On a shared app a line says that Restart keeps the l
 
 ### Links
 
-One row per **route** of the app: its name and path, the main button and, while the app is shared, **Copy share link** (a chain icon where there are several links; a line beside the section's heading says what it copies). **Direct link** and **Copy direct link** (see [Direct links](#direct-links)) stand under a single link; those of several are unfolded by **Direct links**, under the rows. While the app is up, a device that reaches it itself also sees the address that **Open** leads to: a single link's in full, in the path's place, and for several the part they have in common, once above them. Elsewhere a line says that this device can't reach the app. The machine's other addresses aren't shown, since code-hub doesn't know whether they work (`GET /api/apps` lists them). While an app with several links is down, one Start above them makes them all available.
+One row per **route** of the app: its name and path, the main button and a **⋮** button (**More for** the link's name), which opens the link's menu (see [Link menu](#link-menu)). While the app is up, a device that reaches it itself also sees the address that **Open** leads to: a single link's in full, in the path's place, and for several the part they have in common, once above them. Elsewhere a line says that this device can't reach the app. The machine's other addresses aren't shown, since code-hub doesn't know whether they work (`GET /api/apps` lists them). While an app with several links is down, one Start above them makes them all available.
 
 The primary URL is chosen as follows, first match wins: while code-hub runs in a container or WSL 2 (NAT) with the host relay up, the app's **loopback mirror** on the Docker or Windows host, `http://127.0.0.1:<host port>`, which a browser on the host can open (see `docs/host-relay.md`); else, in a bridge-networked container or WSL 2 (NAT) with the **Bridge-address fallback** on, the container's **bridge address** (WSL 2: the VM's address) at the app's own port, `http://<bridge ip>:<port>` — **no TLS, no login** — which a browser on a native-Linux Docker host or the Windows host of a WSL 2 VM can open: served by a plain in-process forwarder, or by the app directly when it already listens on that address itself (binds `0.0.0.0`); else `localhost` at the app's port. The bridge address applies once the app is ready (or unconfirmed with its port listening), and is dropped while the app has a LAN share — the primary is then the mirror when one is bound, else `localhost` (the share carries the reachable URLs). Routes come from the manifest `routes` field, or a single implicit `/` when absent. Only `http(s)` URLs become links; with anything else Open is off.
+
+#### Link menu
+
+- **Copy direct link**: the address to bookmark, which opens the app and starts it first when it isn't running (see [Direct links](#direct-links)). The always-on code-conductor, which never needs starting, has none.
+- **Copy share link**: the share's signed-in link for this route, only while the app is shared.
+
+With neither, the row has no **⋮**. A copy says **Copied**, then the menu closes. Where the browser refuses the clipboard (a page on plain http), it says **Copy failed**, and the menu stays and shows the address as a link, to select, long-press or right-click. Escape, **⋮** again or a tap outside closes the menu; the tap outside also acts on what it hits.
 
 ### Share
 
@@ -255,7 +262,7 @@ With two or more pins the Pinned heading has a **Reorder** button (two arrows). 
 
 ## Direct links
 
-`<code-hub address>/?open=<app id>&route=<route path>` opens one route of an app, and starts the app first when it isn't running. An app's page has one per route, whether the app runs or not, folded away under **Direct links** when there are several: **Direct link** opens in a new tab and can be dragged to the bookmarks bar, **Copy direct link** copies the address. Without `route` it is the app's first route.
+`<code-hub address>/?open=<app id>&route=<route path>` opens one route of an app, and starts the app first when it isn't running. An app's page has one per route, whether the app runs or not: **Copy direct link** in the [link's menu](#link-menu). Without `route` it is the app's first route.
 
 - **The app runs**: the page goes straight on to it.
 - **It doesn't**: the page starts it once, counts the seconds, and goes on when it is ready. The tab can be closed meanwhile, and Back from the app doesn't return to this page. **Stop** ends the start.
