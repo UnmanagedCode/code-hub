@@ -231,6 +231,19 @@ describe('the order on screen', () => {
     expect(rows()).toStrictEqual(['c', 'b', 'fresh', 'a']);
   });
 
+  // Invariant: a Refresh that brings no listing moves no row.
+  it('a failed Refresh keeps the order', async () => {
+    const { routes, refresh } = await mount({ 'GET api/apps': listing(three()) });
+    routes['GET api/apps'] = listing(three({ c: { status: 'running' } }));
+    await tabReturn();
+    await screen.findByRole('button', { name: says(/^c, Running/) });
+    await refresh(() => json({ error: 'down' }, 502));
+    await screen.findByText(/^Can't reach code-hub/);
+    expect(rows()).toStrictEqual(['a', 'b', 'c']);
+    await refresh(listing(three({ c: { status: 'running' } })));
+    expect(rows()).toStrictEqual(['c', 'a', 'b']);
+  });
+
   // Invariant: a start leaves the app's row in its section.
   it('a start from its row does not move it', async () => {
     const { user, routes, calls } = await mount({ 'GET api/apps': listing(three()), 'POST api/apps/c/start': { id: 'c' } });
@@ -318,6 +331,33 @@ describe('refusals', () => {
       expect(await screen.findByRole('button', { name: says('web, Failed: port 3000 is busy') })).toBeTruthy();
       await waitFor(() => expect(said()).toBe('web did not start: port 3000 is busy'));
     }
+  });
+
+  // Invariant: a refusal is judged by a listing asked for after it. One from before it, which still says `starting`, does
+  // not make it go away; nor does the next one's failure.
+  it.each([true, false])('a start refused while the listing says it is starting (the next listing comes: %s)', async (comes) => {
+    const all = (a: Partial<AppT>) => listing([app({ id: 'a', ...a }), app({ id: 'b' })]);
+    let refuse = () => {};
+    let next = () => {};
+    const { user, routes } = await mount({
+      'GET api/apps': all({}),
+      'POST api/apps/a/start': () => new Promise<Response>((r) => { refuse = () => r(json({ error: 'port 3000 is busy' }, 409)); }),
+      'GET api/apps/a/settled?until=started': () => new Promise<Response>(() => {}),
+    });
+    passHold();
+    await user.click(screen.getByRole('button', { name: 'Start a' }));
+    routes['GET api/apps'] = all({ status: 'starting' });
+    await tabReturn();
+    await screen.findByRole('button', { name: says(/^a, Starting, \d/) });
+    routes['GET api/apps'] = () => new Promise<Response>((r) => { next = () => r(comes ? json(all({})) : json({ error: 'down' }, 502)); });
+    await act(async () => refuse());
+    await act(async () => next());
+    if (!comes) {
+      await screen.findByText(/^Can't reach code-hub/);
+      routes['GET api/apps'] = all({});
+      await tabReturn();
+    }
+    expect(await screen.findByRole('button', { name: says('a, Failed: port 3000 is busy') })).toBeTruthy();
   });
 
   // Invariant: a refused pin is no failure of the app.

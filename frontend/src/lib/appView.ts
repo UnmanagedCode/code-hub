@@ -89,10 +89,9 @@ export function failure(app: Pick<App, 'status' | 'error'>): { reason: string; l
   return { reason, log: log.join('\n').trim() || null };
 }
 
-/** The app's action error while it still matters: a refused start of an app that is on its way or up doesn't. */
-export function refusal(app: Pick<App, 'status'>, error: ActionError | undefined): ActionError | null {
-  return !error || (error.action === 'start' && (app.status === 'starting' || isUp(app.status))) ? null : error;
-}
+/** Whether an app's action error no longer matters, by a listing newer than it: a refused start of an app that is on its way or up. */
+export const isMoot = (app: Pick<App, 'status'>, error: ActionError): boolean =>
+  error.action === 'start' && (app.status === 'starting' || isUp(app.status));
 
 /** What Stop must say before it ends a share, or null when the app isn't shared. */
 export function stopWarning(app: Pick<App, 'tunnel'>): string | null {

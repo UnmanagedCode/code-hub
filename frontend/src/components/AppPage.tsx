@@ -13,7 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useHub } from '@/hub';
 import { rowTitle } from '@/lib/appList';
-import { appLabel, controlsFor, failure, isUp, metaItems, readinessNotice, refusal, type MetaItem } from '@/lib/appView';
+import { appLabel, controlsFor, failure, isUp, metaItems, readinessNotice, type MetaItem } from '@/lib/appView';
 import { canPin } from '@/lib/pins';
 import { sharePanelView } from '@/lib/shareState';
 import type { App } from '@/lib/types';
@@ -52,7 +52,7 @@ function Notices({ app }: { app: App }) {
   const hub = useHub();
   const failed = failure(app);
   const slow = readinessNotice(app);
-  const error = refusal(app, hub.actionError[app.id]);
+  const error = hub.actionError[app.id];
   const restart = controlsFor(app, !!hub.busy[app.id]).restart;
   return (
     <>

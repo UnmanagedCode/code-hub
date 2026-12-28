@@ -274,6 +274,19 @@ describe('a start that fails', () => {
     expect(starts()).toBe(1);
   });
   // Invariant: a failed Stop says why while the app goes on starting.
+  it('refused while a listing says it is starting: the refusal, once a later one says it is down', async () => {
+    let refuse = () => {};
+    let next = () => {};
+    const { routes: replies, relist } = open({ routes: { 'POST api/apps/web/start': () => new Promise<Response>((r) => { refuse = () => r(json({ error: 'port 3000 is busy' }, 409)); }) } });
+    await title('Starting web');
+    await relist(web({ status: 'starting' }));
+    replies['GET api/apps'] = () => new Promise<Response>((r) => { next = () => r(json(web())); });
+    await act(async () => refuse());
+    await act(async () => next());
+    await title('web did not start');
+    expect(screen.getByRole('alert').textContent).toBe('port 3000 is busy');
+  });
+
   it('a failed Stop shows its error', async () => {
     const user = userEvent.setup();
     open({ first: web({ status: 'starting' }), routes: { 'POST api/apps/web/stop': () => json({ error: 'cannot stop' }, 500) } });

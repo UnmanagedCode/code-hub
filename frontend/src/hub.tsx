@@ -2,7 +2,7 @@
 // refreshes and going from the list to an app's page and back.
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '@/lib/api';
-import { refusal } from '@/lib/appView';
+import { isMoot } from '@/lib/appView';
 import { applyCredSave, planCredSave, stepRequest, type SaveStep } from '@/lib/shareSave';
 import { credDraftFor, pruneDrafts } from '@/lib/shareState';
 import type { HubSettingsPatch } from '@/lib/hubSettingsForm';
@@ -28,7 +28,7 @@ export interface Hub extends AppsFeed {
   credEdit: Record<string, CredDraft>;
   /** Changes when the list's order is to be worked out anew. */
   orderKey: number;
-  /** Loads the listing and then has the list's order worked out anew. */
+  /** Loads the listing and then, if one arrived, has the list's order worked out anew. */
   reload: () => Promise<void>;
   busy: Record<string, BusyAction>;
   actionError: Record<string, ActionError>;
@@ -83,19 +83,20 @@ const json = (method: string, body?: unknown): RequestInit =>
   body === undefined ? { method } : { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
 const appPath = (id: string, suffix: string) => `api/apps/${encodeURIComponent(id)}/${suffix}`;
 
-/** `watched`: the app the page is about, when it shows only one (`useApps`). */
+/** `watched`: the app of a direct link's page (`useApps`). */
 export function HubProvider({ watched = null, children }: { watched?: string | null; children: ReactNode }) {
   const feed = useApps(watched);
-  const { data, refresh } = feed;
+  const { data, refresh, loaded, loads } = feed;
   const [share, setShare] = useState<Record<string, ShareState>>({});
   const [credEdit, setCredEdit] = useState<Record<string, CredDraft>>({});
   const [orderKey, setOrderKey] = useState(0);
   const [busy, setBusy] = useState<Record<string, BusyAction>>({});
-  const [actionError, setActionError] = useState<Record<string, ActionError>>({});
+  // `after`: the loads sent by then, which tell nothing about it.
+  const [actionError, setActionError] = useState<Record<string, ActionError & { after: number }>>({});
   const [pinMove, setPinMove] = useState<OpenPinMove | null>(null);
   const storedPins = useMemo(() => (data ? visiblePins(data.apps, data.pins) : []), [data]);
   // Another tab was first, and the app came up after all.
-  const moot = data?.apps.filter((a) => actionError[a.id] && !refusal(a, actionError[a.id])) ?? [];
+  const moot = data?.apps.filter((a) => actionError[a.id] && loaded > actionError[a.id].after && isMoot(a, actionError[a.id])) ?? [];
   if (moot.length) setActionError(moot.reduce((m, a) => omit(m, a.id), actionError));
   // The moved app was unpinned, or left the listing.
   if (pinMove && !storedPins.includes(pinMove.id)) setPinMove(null);
@@ -148,17 +149,17 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
     try {
       await run();
     } catch (e) {
-      setActionError((m) => ({ ...m, [id]: { action: kind, text: message(e) } }));
+      const error = { action: kind, text: message(e), after: loads() };
+      setActionError((m) => ({ ...m, [id]: error }));
     } finally {
-      await refresh();
-      if (kind === 'pin') setOrderKey((k) => k + 1);
+      const arrived = await refresh();
+      if (kind === 'pin' && arrived) setOrderKey((k) => k + 1);
       setBusy((m) => omit(m, id));
     }
-  }, [refresh]);
+  }, [loads, refresh]);
 
   const reload = useCallback(async () => {
-    await refresh();
-    setOrderKey((k) => k + 1);
+    if (await refresh()) setOrderKey((k) => k + 1);
   }, [refresh]);
 
   const actions = useMemo(() => ({
