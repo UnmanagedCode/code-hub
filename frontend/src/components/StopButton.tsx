@@ -31,16 +31,19 @@ export function StopButton({ app, disabled, className }: { app: App; disabled: b
         Stop
       </Button>
       <Dialog open={asking} onOpenChange={setAsking}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle className="wrap-anywhere">Stop {appLabel(app)}?</DialogTitle>
-            <DialogDescription className="wrap-anywhere">{warning}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setAsking(false)}>Cancel</Button>
-            <Button variant="destructive" onClick={() => { setAsking(false); void hub.stop(app.id); }}>Stop and end share</Button>
-          </DialogFooter>
-        </DialogContent>
+        {/* Gone at once, with no fade: a listing without Stop can come during it, and the focus would have nowhere to go back to. */}
+        {asking && (
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle className="wrap-anywhere">Stop {appLabel(app)}?</DialogTitle>
+              <DialogDescription className="wrap-anywhere">{warning}</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setAsking(false)}>Cancel</Button>
+              <Button variant="destructive" onClick={() => { setAsking(false); void hub.stop(app.id); }}>Stop and end share</Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
       </Dialog>
     </>
   );

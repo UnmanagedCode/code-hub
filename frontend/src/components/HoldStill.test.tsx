@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { HoldStill } from './HoldStill';
 import type { App as AppT } from '@/lib/types';
-import { app, fakeList, json, listing, passHold, rows, says, stopClock, stubFetch } from '@/test/fixtures';
+import { app, fakeList, json, link, listing, passHold, rows, says, stopClock, stubFetch } from '@/test/fixtures';
 
 // The clicks that reached a link. It ends them all: happy-dom would load the app.
 let followed: string[] = [];
@@ -218,6 +218,20 @@ describe('in the app', () => {
     expect(searchTop(list)).toBe(0 - scroll);
   });
 
+  // Invariant: a touch that became a scroll leaves no row in use, while one that was lifted does.
+  it.each<[string, boolean]>([['pointercancel', false], ['pointerup', true]])('a touch that ended with %s holds its row: %s', async (end, holds) => {
+    const { list, add } = await mount(many(12));
+    const target = row('x3');
+    const { x, y } = list.middle(target);
+    const top = list.top(target);
+    act(() => { for (const type of ['pointerdown', end]) window.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerType: 'touch' })); });
+    add(app({ id: 'new', status: 'running' }));
+    await tabReturn();
+    await screen.findByRole('button', { name: /^Running now/ });
+    expect(list.top(target) === top).toBe(holds);
+    expect(searchTop(list) === 0).toBe(!holds);
+  });
+
   // Invariant: with the search scrolled away and nothing in use, what is first on screen holds its place.
   it('a section appears above a scrolled list', async () => {
     const { list, add } = await mount(many(14));
@@ -317,6 +331,48 @@ describe('the focus', () => {
     await waitFor(() => expect(document.activeElement).toBe(start));
     act(() => { start.click(); });
     expect(calls.filter((c) => c.method === 'POST').map((c) => c.url)).toStrictEqual(['api/apps/web/stop']);
+  });
+
+  // Invariant: Start takes the focus while it is still off too: a load already on its way can show the app down before Stop is over.
+  it('Stop on the page, and a listing before it is over', async () => {
+    let over = () => {};
+    const { routes, reply } = await mount({ status: 'running' }, '?app=web');
+    Object.assign(routes, { 'POST api/apps/web/stop': () => new Promise<Response>((r) => { over = () => r(json({ id: 'web' })); }) });
+    button('Stop').focus();
+    act(() => { (document.activeElement as HTMLElement).click(); });
+    routes['GET api/apps'] = reply({ status: 'stopped' });
+    await tabReturn();
+    const start = await screen.findByRole('button', { name: 'Start' });
+    expect(start.getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(start);
+    await act(async () => over());
+    await waitFor(() => expect(start.getAttribute('aria-disabled')).toBeNull());
+    expect(document.activeElement).toBe(start);
+  });
+
+  // Invariant: the same after the dialog that asks about a share, though the listing comes while a dialog would still fade out.
+  it.each([[false, 'Start'], [true, 'title']])('Stop and end share, source gone: %s, then the %s', async (sourceMissing, to) => {
+    // A browser names an animation that differs between open and closed, which has Radix keep a closed one for its end.
+    const real = window.getComputedStyle.bind(window);
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+      const style = real(el, pseudo);
+      const fade = (el as HTMLElement).dataset.state;
+      return fade ? new Proxy(style, { get: (s, k) => (k === 'animationName' ? fade : Reflect.get(s, k, s)) }) : style;
+    });
+    const tunnel = { url: 'https://x.trycloudflare.com', links: [link('https://x.trycloudflare.com')] };
+    const { routes, reply } = await mount({ status: 'running', sourceMissing, tunnel }, '?app=web');
+    Object.assign(routes, { 'POST api/apps/web/stop': async () => {
+      await new Promise((r) => setTimeout(r, 20)); // no answer comes in the same task as the click
+      routes['GET api/apps'] = reply({ status: 'stopped', tunnel: null });
+      return json({ id: 'web' });
+    } });
+    button('Stop').focus();
+    act(() => { (document.activeElement as HTMLElement).click(); });
+    const confirm = await screen.findByRole('button', { name: 'Stop and end share' });
+    confirm.focus();
+    act(() => { confirm.click(); });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Stop/, hidden: true })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(to === 'Start' ? button('Start') : screen.getByRole('heading', { level: 1 })));
   });
 
   // Invariant: when Stop leaves an app that can't be started again, the focus goes to the page's title.

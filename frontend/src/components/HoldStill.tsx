@@ -36,7 +36,7 @@ export class HoldStill extends Component<{ place: string; children: ReactNode }>
   private root = createRef<HTMLDivElement>();
   private end = createRef<HTMLDivElement>();
   private room: Animation | null = null;
-  /** Where the pointer was last; null once a key was pressed. */
+  /** Where the pointer was last; null once a key was pressed or a touch became a scroll. */
   private pointer: { x: number; y: number } | null = null;
   /** What a click is being handled for. */
   private clicked: string | undefined;
@@ -44,19 +44,21 @@ export class HoldStill extends Component<{ place: string; children: ReactNode }>
   private kept: { at: number; controls: Boxes }[] = [];
 
   private onPointer = (e: PointerEvent) => { this.pointer = { x: e.clientX, y: e.clientY }; };
-  private onKey = () => { this.pointer = null; };
+  private forgetPointer = () => { this.pointer = null; };
 
   componentDidMount() {
     window.addEventListener('pointerdown', this.onPointer, true);
     window.addEventListener('pointermove', this.onPointer, true);
-    window.addEventListener('keydown', this.onKey, true);
+    window.addEventListener('pointercancel', this.forgetPointer, true);
+    window.addEventListener('keydown', this.forgetPointer, true);
     this.room = holding(this.end.current!, height(0));
   }
 
   componentWillUnmount() {
     window.removeEventListener('pointerdown', this.onPointer, true);
     window.removeEventListener('pointermove', this.onPointer, true);
-    window.removeEventListener('keydown', this.onKey, true);
+    window.removeEventListener('pointercancel', this.forgetPointer, true);
+    window.removeEventListener('keydown', this.forgetPointer, true);
   }
 
   getSnapshotBeforeUpdate(): Before {
@@ -112,7 +114,7 @@ export class HoldStill extends Component<{ place: string; children: ReactNode }>
 
   private handOn(app: string | undefined) {
     const own = this.still(app);
-    const to = own?.querySelector<HTMLElement>('[data-main]:not([aria-disabled=true])') ?? own?.querySelector<HTMLElement>('[data-row]')
+    const to = own?.querySelector<HTMLElement>('[data-main]') ?? own?.querySelector<HTMLElement>('[data-row]')
       ?? this.root.current!.querySelector<HTMLElement>('h1');
     to?.focus({ preventScroll: true });
   }
