@@ -355,9 +355,8 @@ describe('the focus', () => {
     // A browser names an animation that differs between open and closed, which has Radix keep a closed one for its end.
     const real = window.getComputedStyle.bind(window);
     vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
-      const style = real(el, pseudo);
-      const fade = (el as HTMLElement).dataset.state;
-      return fade ? new Proxy(style, { get: (s, k) => (k === 'animationName' ? fade : Reflect.get(s, k, s)) }) : style;
+      // Radix keeps the style from the mount and reads the name later.
+      return new Proxy(real(el, pseudo), { get: (s, k) => (k === 'animationName' ? (el as HTMLElement).dataset.state : Reflect.get(s, k, s)) });
     });
     const tunnel = { url: 'https://x.trycloudflare.com', links: [link('https://x.trycloudflare.com')] };
     const { routes, reply } = await mount({ status: 'running', sourceMissing, tunnel }, '?app=web');
