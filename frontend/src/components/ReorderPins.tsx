@@ -72,7 +72,7 @@ export function ReorderPins({ list, onDone }: { list: AppListState; onDone: () =
           ref={ref}
           {...handlers}
           // It has the pointer's capture, so its cursor shows.
-          className={cn('grid grid-cols-[minmax(0,1fr)] gap-0 rounded-xl border bg-card', move?.phase === 'drag' && 'cursor-grabbing')}
+          className={cn('rounded-xl border bg-card', move?.phase === 'drag' && 'cursor-grabbing')}
         >
           {pins.map((app) => <PinRow key={app.id} app={app} hint={hint} />)}
         </div>

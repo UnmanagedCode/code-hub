@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
 import { REORDER } from '@/lib/place';
 import type { App as AppT } from '@/lib/types';
-import { app, fakeGrid, json, listing, rows, stubFetch, type FakeGrid } from '@/test/fixtures';
+import { app, fakeRows, json, listing, rows, stubFetch } from '@/test/fixtures';
 
 afterEach(() => { vi.unstubAllGlobals(); Reflect.deleteProperty(document, 'visibilityState'); });
 
@@ -37,9 +37,7 @@ describe('moving a row by its grip', () => {
     return { user, ...stub };
   }
 
-  // Pinned rows a, b and c of different heights, then d, unpinned. In one column a lands at 0, 170 and 240 px.
-  const HEIGHTS: Record<string, number> = { host: 130, a: 100, b: 160, c: 60, d: 220 };
-  const lay = (over: Partial<FakeGrid> = {}) => fakeGrid({ columns: 1, cardHeight: (id) => HEIGHTS[id] ?? 100, ...over });
+  // Pinned rows a, b and c, 100 px each, and d, unpinned.
   const moves = (...pins: string[]) => listing([...apps(), app({ id: 'd' })], { pins });
   const MOVE = (id: string) => `POST api/apps/${id}/pin/move`;
   const sent = (id: string, body: object) => ({ method: 'POST', url: `api/apps/${id}/pin/move`, body });
@@ -73,7 +71,7 @@ describe('moving a row by its grip', () => {
   const release = (id: string, dx = 0, dy = 0) => fireEvent.pointerUp(rowOf(id), at(dx, dy));
   /** Where the row is on screen. */
   const spot = (id: string) => { const { x, y } = rowOf(id).getBoundingClientRect(); return { x, y }; };
-  /** The values that animations hold on the row and the grid; glides are named and do not count. */
+  /** The values that animations hold on the row and their box; glides are named and do not count. */
   const holds = (id: string) => [rowOf(id), rowOf(id).parentElement!].flatMap((el) => el.getAnimations().filter((a) => !a.id)).length;
   const glides = () => {
     const spy = vi.spyOn(Element.prototype, 'animate');
@@ -86,10 +84,10 @@ describe('moving a row by its grip', () => {
   };
   afterEach(() => { vi.restoreAllMocks(); });
 
-  // Invariant: the rows make room while the card is held, with nothing sent; the release sends one request, naming the
+  // Invariant: the rows make room while the row is held, with nothing sent; the release sends one request, naming the
   // last row passed and not a pin that isn't listed.
   it('a drag past two rows reorders them at once and sends one move on release', async () => {
-    lay();
+    fakeRows();
     const { routes, calls } = await mount({ 'GET api/apps': moves('a', 'gone', 'b', 'c'), [MOVE('a')]: { pins: [] } });
     press('a');
     dragBy('a', 0, 100);
@@ -104,17 +102,16 @@ describe('moving a row by its grip', () => {
     expect(writes(calls)).toStrictEqual([sent('a', { after: 'c' })]);
   });
 
-  // Invariant: the place changes halfway to the next landing, which the heights of the other pinned rows set: not the
-  // held row's own height, and not an unpinned one's.
+  // Invariant: the place changes halfway to the next one, up and down.
   it.each([
-    ['a', 80, ['a', 'b', 'c']],
-    ['a', 90, ['b', 'a', 'c']],
-    ['a', 200, ['b', 'a', 'c']],
-    ['a', 210, ['b', 'c', 'a']],
-    ['c', -75, ['a', 'b', 'c']],
-    ['c', -90, ['a', 'c', 'b']],
-  ] as const)('%s dragged by %i px over uneven heights', async (id, dy, want) => {
-    lay();
+    ['a', 45, ['a', 'b', 'c']],
+    ['a', 55, ['b', 'a', 'c']],
+    ['a', 145, ['b', 'a', 'c']],
+    ['a', 155, ['b', 'c', 'a']],
+    ['c', -45, ['a', 'b', 'c']],
+    ['c', -55, ['a', 'c', 'b']],
+  ] as const)('%s dragged by %i px', async (id, dy, want) => {
+    fakeRows();
     await mount({ 'GET api/apps': moves('a', 'b', 'c') });
     press(id);
     dragBy(id, 0, dy);
@@ -124,14 +121,14 @@ describe('moving a row by its grip', () => {
 
   // Invariant: the stale alert above the rows shifts neither the held row nor the place it takes.
   it('a drag with the stale alert showing', async () => {
-    lay();
+    fakeRows();
     const { routes } = await mount({ 'GET api/apps': moves('a', 'b', 'c') });
     routes['GET api/apps'] = () => json({ error: 'down' }, 502);
     await tabReturn();
     await screen.findByText(/^Can't reach code-hub/);
     const start = spot('a');
     press('a');
-    dragBy('a', 0, 80);
+    dragBy('a', 0, 40);
     await frames();
     expect(order()).toStrictEqual(['a', 'b', 'c']);
     dragBy('a', 0, 100);
@@ -141,12 +138,12 @@ describe('moving a row by its grip', () => {
   });
 
   // Invariant: the held row goes with the pointer, but never out of the area of the pinned places; after the release or
-  // Escape nothing holds it, or the grid's height, any more.
+  // Escape nothing holds it, or the height of their box, any more.
   it.each([
     ['a release', () => release('a', 300, 480)],
     ['Escape', () => { fireEvent.keyDown(window, { key: 'Escape' }); }],
   ])('the held row stays within the pinned places, and %s lets it go', async (_, end) => {
-    lay();
+    fakeRows();
     await mount({ 'GET api/apps': moves('a', 'b', 'c'), [MOVE('a')]: { pins: [] } });
     const start = spot('a');
     press('a');
@@ -156,7 +153,7 @@ describe('moving a row by its grip', () => {
     dragBy('a', 300, 480);
     await shows('b', 'c', 'a');
     await frames();
-    expect(spot('a')).toStrictEqual({ x: start.x, y: start.y + 240 });
+    expect(spot('a')).toStrictEqual({ x: start.x, y: start.y + 200 });
     expect(holds('a')).toBeGreaterThan(0);
     end();
     await saved();
@@ -169,10 +166,10 @@ describe('moving a row by its grip', () => {
     ['bottom', 24, 0], ['bottom', 24, 5], ['bottom', 5, -5],
     ['top', 24, 0], ['top', 24, -5], ['top', 5, 5],
   ] as const)('a press near the %s edge, %i px from it, that wanders %i px does nothing', async (edge, off, wander) => {
-    const page = lay({ viewport: 300 });
+    const page = fakeRows({ viewport: 200 });
     const { calls } = await mount({ 'GET api/apps': moves('a', 'b', 'c') });
     const { y } = grip('b').getBoundingClientRect();
-    page.scrollTo(edge === 'bottom' ? y + 12 - 300 + off : y + 12 - off);
+    page.scrollTo(edge === 'bottom' ? y + 12 - 200 + off : y + 12 - off);
     const before = page.scrolled();
     expect(before).toBeGreaterThan(0);
     press('b');
@@ -200,15 +197,15 @@ describe('moving a row by its grip', () => {
     ['top', 'out of the zone and back', [60, 0], -1],
   ] as const)('a press near the %s edge that moves %s', async (edge, _, path, way) => {
     steadyFrames();
-    // Row a is so tall that its grip is 22 px from the bottom, or from the top once the page is scrolled.
-    const page = lay({ viewport: 300, cardHeight: (id) => (id === 'a' ? 240 : HEIGHTS[id]) });
+    // The grip of c is 22 px from the bottom, or from the top once the page is scrolled.
+    const page = fakeRows({ viewport: 360 });
     await mount({ 'GET api/apps': moves('a', 'b', 'c') });
-    if (edge === 'top') page.scrollTo(256);
+    if (edge === 'top') page.scrollTo(316);
     const before = page.scrolled();
-    press('a');
-    expect(from.y).toBe(edge === 'top' ? 22 : 278);
+    press('c');
+    expect(from.y).toBe(edge === 'top' ? 22 : 338);
     for (const dy of path) {
-      dragBy('a', 30, dy);
+      dragBy('c', 30, dy);
       await frames();
     }
     expect(Math.sign(page.scrolled() - before)).toBe(way);
@@ -217,7 +214,7 @@ describe('moving a row by its grip', () => {
   // Invariant: held at an edge, the page scrolls until the row shows whole at its last or first place, and rests there.
   it('edge scrolling ends with the whole row in view at both ends', async () => {
     steadyFrames();
-    const page = lay({ viewport: 260 });
+    const page = fakeRows({ viewport: 260 });
     await mount({ 'GET api/apps': moves('a', 'b', 'c') });
     press('a');
     for (const [y, last] of [[258, ['b', 'c', 'a']], [2, ['a', 'b', 'c']]] as const) {
@@ -239,7 +236,7 @@ describe('moving a row by its grip', () => {
   // Invariant: from the release until the save's own listing is in, the dropped order shows, also when a listing with
   // the old order arrives in between.
   it('a refresh during the save does not bring the old order back', async () => {
-    lay();
+    fakeRows();
     const post = held({ pins: [] });
     const { routes, calls } = await mount({ 'GET api/apps': moves('a', 'b', 'c'), [MOVE('a')]: post.reply });
     const seen = new Set<string>();
@@ -262,7 +259,7 @@ describe('moving a row by its grip', () => {
 
   // Invariant: a refused move brings the stored order back, says why, and scrolls to that app's row.
   it('a 409 move restores the order, says why and reveals the row', async () => {
-    lay();
+    fakeRows();
     const seen = reveals();
     await mount({ 'GET api/apps': moves('a', 'b', 'c'), [MOVE('a')]: () => json({ error: "'c' is not pinned" }, 409) });
     press('a');
@@ -280,7 +277,7 @@ describe('moving a row by its grip', () => {
     ['a lost capture', () => { fireEvent.lostPointerCapture(rowOf('a'), { pointerId: 1 }); }],
     ['a release at the start', () => { release('a'); }],
   ])('%s ends a drag with nothing sent', async (_, end) => {
-    lay();
+    fakeRows();
     const { calls } = await mount({ 'GET api/apps': moves('a', 'b', 'c') });
     press('a');
     dragBy('a', 0, 240);
@@ -295,7 +292,7 @@ describe('moving a row by its grip', () => {
 
   // Invariant: only the primary pointer's main button starts a drag, and during one another pointer moves nothing.
   it('a right-click or a second pointer neither starts nor steers a drag', async () => {
-    lay();
+    fakeRows();
     await mount({ 'GET api/apps': moves('a', 'b', 'c') });
     for (const over of [{ button: 2 }, { pointerId: 2, isPrimary: false }]) {
       press('a', over);
@@ -313,7 +310,7 @@ describe('moving a row by its grip', () => {
   // Invariant: the browser's own drag, of text that is selected under the grip, does not start during a row's drag; at
   // any other time it is left alone.
   it('a native drag is prevented only while a row is held', async () => {
-    lay();
+    fakeRows();
     await mount({ 'GET api/apps': moves('a', 'b', 'c') });
     expect(fireEvent.dragStart(grip('a'))).toBe(true);
     press('a');
@@ -325,7 +322,7 @@ describe('moving a row by its grip', () => {
   // Invariant: a listing that arrives during a drag waits for the release: until then it changes no row and no height, and
   // the drop is sent as it was made.
   it('a refresh during a drag waits for the drop', async () => {
-    lay();
+    fakeRows();
     const { routes, calls } = await mount({ 'GET api/apps': moves('a', 'b', 'c'), [MOVE('a')]: { pins: [] } });
     press('a');
     dragBy('a', 0, 100);
@@ -345,7 +342,7 @@ describe('moving a row by its grip', () => {
   // Invariant: a listing that reorders the other rows leaves the picked-up row at its place, and the drop is a move in the
   // new order.
   it('a refresh that reorders the others keeps the picked-up row in place', async () => {
-    lay();
+    fakeRows();
     const { user, routes, calls } = await mount({ 'GET api/apps': moves('a', 'b', 'c'), [MOVE('a')]: { pins: [] } });
     grip('a').focus();
     await user.keyboard(' {ArrowDown}');
@@ -359,7 +356,7 @@ describe('moving a row by its grip', () => {
 
   // Invariant: when the picked-up row is unpinned elsewhere the move is over, with nothing sent.
   it('unpinning the picked-up row elsewhere ends the move', async () => {
-    lay();
+    fakeRows();
     const { user, routes, calls } = await mount({ 'GET api/apps': moves('a', 'b', 'c') });
     grip('a').focus();
     await user.keyboard(' {ArrowDown}');
@@ -373,11 +370,11 @@ describe('moving a row by its grip', () => {
   });
 
   // Invariant: by keyboard, any number of steps make one request on the drop. Every step keeps the focus on the grip,
-  // scrolls to it in its new place, and says the place.
+  // scrolls to the row in its new place, and says the place.
   it.each([
     { id: 'a', keys: ['{ArrowDown}', '{ArrowDown}', '{ArrowUp}'], orders: ['b,a,c', 'b,c,a', 'b,a,c'], body: { after: 'b' } },
   ])('keyboard: pick up $id, move, drop', async ({ id, keys, orders, body }) => {
-    lay();
+    fakeRows();
     const seen = reveals();
     const { user, calls } = await mount({ 'GET api/apps': moves('a', 'b', 'c'), [MOVE(id)]: { pins: [] } });
     const handle = grip(id);
@@ -390,7 +387,7 @@ describe('moving a row by its grip', () => {
       expect(order()).toStrictEqual(want);
       expect(document.activeElement).toBe(handle);
       expect(grip(id)).toBe(handle);
-      expect(seen.at(-1)).toStrictEqual({ target: handle, order: want });
+      expect(seen.at(-1)).toStrictEqual({ target: rowOf(id), order: want });
       expect(status()).toBe(`${id}: place ${want.indexOf(id) + 1} of 3`);
     }
     expect(writes(calls)).toStrictEqual([]);
@@ -400,15 +397,15 @@ describe('moving a row by its grip', () => {
     expect(document.activeElement).toBe(handle);
   });
 
-  // Invariant: the arrow keys scroll the page as usual until a row is picked up, and then only move it, at the ends too.
+  // Invariant: Up and Down scroll the page as usual until a row is picked up, and then only move it, at the ends too.
   it('keyboard: the arrows are taken from the page only while a row is picked up', async () => {
-    lay();
+    fakeRows();
     const { user } = await mount({ 'GET api/apps': moves('a', 'b', 'c') });
     expect(fireEvent.keyDown(grip('a'), { key: 'ArrowUp' })).toBe(true);
     grip('a').focus();
     await user.keyboard(' ');
-    for (const key of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']) expect(fireEvent.keyDown(grip('a'), { key }), key).toBe(false);
-    expect(fireEvent.keyDown(grip('a'), { key: 'PageDown' })).toBe(true);
+    for (const key of ['ArrowUp', 'ArrowDown']) expect(fireEvent.keyDown(grip('a'), { key }), key).toBe(false);
+    for (const key of ['ArrowLeft', 'ArrowRight', 'PageDown']) expect(fireEvent.keyDown(grip('a'), { key }), key).toBe(true);
   });
 
   // Invariant: Escape and moving the focus away each cancel a keyboard move, with nothing sent. The page goes back to
@@ -418,7 +415,7 @@ describe('moving a row by its grip', () => {
     ['Tab', (user: UserEvent) => user.keyboard('{Tab}'), false],
     ['focus on another row', async () => { act(() => grip('c').focus()); }, false],
   ] as const)('keyboard: %s cancels', async (_, leave, returns) => {
-    lay();
+    fakeRows();
     const seen = reveals();
     const { user, calls } = await mount({ 'GET api/apps': moves('a', 'b', 'c') });
     grip('a').focus();
@@ -428,7 +425,7 @@ describe('moving a row by its grip', () => {
     await leave(user);
     expect(order()).toStrictEqual(['a', 'b', 'c']);
     expect(grip('a').getAttribute('aria-pressed')).toBe('false');
-    expect(seen.map((r) => r.target)).toStrictEqual(returns ? [rowOf('a'), grip('a')] : []);
+    expect(seen.map((r) => r.target)).toStrictEqual(returns ? [rowOf('a')] : []);
     for (const r of seen) expect(r.order).toStrictEqual(['a', 'b', 'c']);
     expect(writes(calls)).toStrictEqual([]);
   });
@@ -436,7 +433,7 @@ describe('moving a row by its grip', () => {
   // Invariant: when a refresh leaves the picked-up row as the only pin, its keys still work: Space, Tab and Escape end
   // the move with nothing sent, and the arrows stay with it.
   it.each([' ', '{Tab}', '{Escape}'])('keyboard: with one pin left, "%s" still ends the move', async (key) => {
-    lay();
+    fakeRows();
     const { user, routes, calls } = await mount({ 'GET api/apps': moves('a', 'b') });
     grip('a').focus();
     await user.keyboard(' ');
@@ -464,7 +461,7 @@ describe('moving a row by its grip', () => {
     ['a drop is saving', ['a', 'b', 'c'], 'c', async () => { press('b'); release('b', 0, -110); }],
     ['it is the only pin', ['a'], 'a', async () => {}],
   ] as const)('the grip is off while %s', async (_, pins, id, arrange) => {
-    lay();
+    fakeRows();
     const restart = held({ id: 'a', status: 'starting' });
     const move = held({ pins: [] });
     const { calls } = await mount({
@@ -499,7 +496,7 @@ describe('moving a row by its grip', () => {
 
   // Invariant: the rows that make room glide, unless the user asks for reduced motion.
   it.each([false, true])('rows glide unless motion is reduced (%s)', async (reduced) => {
-    lay();
+    fakeRows();
     const count = glides();
     const real = window.matchMedia.bind(window);
     vi.spyOn(window, 'matchMedia').mockImplementation((q) => (q.includes('reduced-motion') ? { ...real(q), matches: reduced } : real(q)));
@@ -515,7 +512,7 @@ describe('moving a row by its grip', () => {
     ['a drop', () => release('a', 0, 110)],
     ['Escape', () => { fireEvent.keyDown(window, { key: 'Escape' }); }],
   ])('the row glides to its slot on %s', async (_, end) => {
-    lay();
+    fakeRows();
     await mount({ 'GET api/apps': moves('a', 'b', 'c'), [MOVE('a')]: held({ pins: [] }).reply });
     press('a');
     dragBy('a', 0, 110);
@@ -527,12 +524,12 @@ describe('moving a row by its grip', () => {
     end();
     const glide = spy.mock.calls[spy.mock.contexts.indexOf(rowOf('a'))][0] as PropertyIndexedKeyframes;
     const slot = spot('a');
-    expect(glide.transform).toStrictEqual([`translate(${under.x - slot.x}px, ${under.y - slot.y}px)`, 'none']);
+    expect(glide.transform).toStrictEqual([`translateY(${under.y - slot.y}px)`, 'none']);
   });
 
   // Invariant: only a move made here glides or scrolls; a listing that reorders the rows does neither.
   it('a refresh that reorders the rows neither glides nor scrolls', async () => {
-    lay();
+    fakeRows();
     const count = glides();
     const seen = reveals();
     const { routes } = await mount({ 'GET api/apps': moves('a', 'b', 'c') });

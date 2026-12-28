@@ -97,69 +97,53 @@ export function restoreClock() {
   Reflect.deleteProperty(performance, 'now'); // the prototype's shows again
 }
 
-const GRID_AT = { left: 30, top: 60 };
-const COLUMN = 200;
-const ALERT_HEIGHT = 50;
+const BOX_AT = { left: 30, top: 60 };
+const ROW = { width: 200, height: 100 };
 
-export interface FakeGrid {
-  columns: number;
-  /** A card's height by its id. */
-  cardHeight?: (id: string) => number;
-  gap?: number;
-  /** The viewport's height, and that of the page below the grid. */
+export interface FakeRows {
+  /** The viewport's height, and that of the page below the rows. */
   viewport?: number;
   below?: number;
 }
 
 /**
- * Lays the grid of the pinned rows out, which happy-dom does not: equal columns with `gap` between the cards, below and to the right
- * of the viewport's corner, each grip near the bottom right of its card. It honours the transform that floats a card
- * and the least height that a drag gives the grid, and scrolls the page no further than its end, as a browser does:
- * `scrollTo` and `scrolled` set and read the position. Undo with `vi.restoreAllMocks()`.
+ * Lays the rows of Reorder out, which happy-dom does not: one under the other, below and to the right of the viewport's
+ * corner, each grip near the bottom right of its row. It honours the transform that floats a row and the least height
+ * that a drag gives their box, and scrolls the page no further than its end, as a browser does: `scrollTo` and `scrolled`
+ * set and read the position. Undo with `vi.restoreAllMocks()`.
  */
-export function fakeGrid({ columns, cardHeight = () => 100, gap = 10, viewport = 768, below = 2000 }: FakeGrid) {
+export function fakeRows({ viewport = 768, below = 2000 }: FakeRows = {}) {
   let scroll = 0;
-  const isCard = (el: Element): el is HTMLElement =>
-    el instanceof HTMLElement && el.dataset.pin !== undefined && !el.parentElement?.closest('[data-pin]');
-  const isGrid = (el: Element) => [...el.children].some(isCard);
+  const isRow = (el: Element): el is HTMLElement => el instanceof HTMLElement && el.dataset.pin !== undefined;
+  const isBox = (el: Element) => [...el.children].some(isRow);
   // The value an unnamed animation holds; the named ones are glides.
   const held = (el: Element, property: string): string | undefined => {
     const animation = el.getAnimations().find((a) => !a.id);
     return animation && ((animation.effect as KeyframeEffect).getKeyframes()[0][property] as string | undefined);
   };
-  const layout = (grid: Element) => {
-    const first = [...grid.children].some((el) => !isCard(el)) ? ALERT_HEIGHT + gap : 0;
-    const cards = [...grid.children].filter(isCard);
-    const heights = cards.map((c) => cardHeight(c.dataset.pin!));
-    const tops = [first];
-    for (let row = 0; row * columns < cards.length; row++) tops.push(tops[row] + Math.max(...heights.slice(row * columns, (row + 1) * columns)) + gap);
-    return { cards, heights, tops, height: Math.max(tops.at(-1)! - gap, parseFloat(held(grid, 'minHeight') ?? '0')) };
-  };
+  const heightOf = (box: Element) => Math.max(box.children.length * ROW.height, parseFloat(held(box, 'minHeight') ?? '0'));
   /** An element's box in the page, without its transform. */
   const boxOf = (el: Element) => {
-    if (isGrid(el)) return { ...GRID_AT, width: columns * (COLUMN + gap) - gap, height: layout(el).height };
-    if (!isCard(el)) return { left: 0, top: 0, width: 0, height: 0 };
-    const { cards, heights, tops } = layout(el.parentElement!);
-    const cell = cards.indexOf(el);
-    return { left: GRID_AT.left + (cell % columns) * (COLUMN + gap), top: GRID_AT.top + tops[Math.floor(cell / columns)], width: COLUMN, height: heights[cell] };
+    if (isBox(el)) return { ...BOX_AT, width: ROW.width, height: heightOf(el) };
+    if (!isRow(el)) return { left: 0, top: 0, width: 0, height: 0 };
+    return { ...ROW, left: BOX_AT.left, top: BOX_AT.top + [...el.parentElement!.children].indexOf(el) * ROW.height };
   };
   const position = () => {
-    const grid = [...document.querySelectorAll('[data-pin]')].find(isCard)?.parentElement;
-    if (grid) scroll = Math.max(0, Math.min(scroll, GRID_AT.top + layout(grid).height + below - viewport));
+    const box = document.querySelector('[data-pin]')?.parentElement;
+    if (box) scroll = Math.max(0, Math.min(scroll, BOX_AT.top + heightOf(box) + below - viewport));
     return scroll;
   };
-  const stub = (name: 'offsetLeft' | 'offsetTop' | 'offsetHeight', key: 'left' | 'top' | 'height') =>
+  const stub = (name: 'offsetTop' | 'offsetHeight', key: 'top' | 'height') =>
     vi.spyOn(HTMLElement.prototype, name, 'get').mockImplementation(function (this: HTMLElement) { return boxOf(this)[key]; });
-  stub('offsetLeft', 'left');
   stub('offsetTop', 'top');
   stub('offsetHeight', 'height');
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-    const card = this.closest('[data-pin-grip]') === this ? this.closest('[data-pin]') : null;
-    const el = card ?? this;
+    const row = this.closest('[data-pin-grip]') === this ? this.closest('[data-pin]') : null;
+    const el = row ?? this;
     const box = boxOf(el);
-    const [x = 0, y = 0] = (isCard(el) && held(el, 'transform')?.match(/-?[\d.]+(?:e-?\d+)?/g)?.map(Number)) || [];
-    const at = { left: box.left + x, top: box.top + y - position() };
-    return card ? new DOMRect(at.left + 130, at.top + box.height - 34, 24, 24) : new DOMRect(at.left, at.top, box.width, box.height);
+    const y = Number((isRow(el) && held(el, 'transform')?.match(/-?[\d.]+(?:e-?\d+)?/)?.[0]) || 0);
+    const top = box.top + y - position();
+    return row ? new DOMRect(box.left + 130, top + box.height - 34, 24, 24) : new DOMRect(box.left, top, box.width, box.height);
   });
   vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(viewport);
   vi.spyOn(window, 'scrollBy').mockImplementation(((_: number, y: number) => { scroll += y; position(); }) as typeof window.scrollBy);
@@ -171,13 +155,6 @@ export function fakeGrid({ columns, cardHeight = () => 100, gap = 10, viewport =
     if (typeof args[1] === 'object') animation.id = args[1].id ?? '';
     animation.finished.catch(() => {});
     return animation;
-  });
-  const real = window.getComputedStyle.bind(window);
-  vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
-    const style = real(el, pseudo);
-    if (!isGrid(el)) return style;
-    const own: Record<string, string> = { gridTemplateColumns: Array(columns).fill(`${COLUMN}px`).join(' '), columnGap: `${gap}px`, rowGap: `${gap}px` };
-    return new Proxy(style, { get: (s, k) => own[k as string] ?? Reflect.get(s, k) });
   });
   return { scrollTo: (y: number) => { scroll = y; position(); }, scrolled: position };
 }
