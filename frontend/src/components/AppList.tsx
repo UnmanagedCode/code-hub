@@ -13,8 +13,8 @@ import { listView } from '@/lib/appView';
 import type { AppListState } from '@/lib/useAppList';
 import { cn } from '@/lib/utils';
 
-/** The frame around a section's rows. */
-export const ROWS = 'overflow-hidden rounded-xl border bg-card';
+/** The frame around a section's rows. A container: what stands side by side in a row depends on its width in rem, so on the text size too. */
+export const ROWS = '@container overflow-hidden rounded-xl border bg-card';
 /** The box of the control at the right of the Pinned heading, whichever it is. */
 export const HEADING_ACTION = 'h-[46px] w-12 rounded-lg p-0';
 
