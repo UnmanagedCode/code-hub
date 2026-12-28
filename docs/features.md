@@ -49,7 +49,7 @@ A row shows a dot, the app's **name** and one **status line**, each cut with "â€
 ### What moves, and when
 
 - **Rows keep their places** while apps start, stop, crash or are pinned elsewhere: only their text and buttons change. The order is worked out anew on a page load, on a **Refresh** that brings a listing, when the search changes, and when you pin, unpin or reorder. An app that newly belongs in a section joins at its end.
-- **The row in use stays where it is on screen** when something above it grows or shrinks: the one just tapped, under the pointer or with the focus. With none in use the search and Refresh stay where they are while any part of them shows; once they are scrolled away, the first row or heading on screen does.
+- **The row in use stays where it is on screen** when something above it grows or shrinks: the one just tapped, under the pointer or with the focus. A swipe that scrolled leaves none in use. With none in use the search and Refresh stay where they are while any part of them shows; once they are scrolled away, the first row or heading on screen does.
 - **A tap on a control that has only just arrived in its spot does nothing** for a moment (`HOLD_MS`, `frontend/src/lib/hold.ts`), so a double tap never presses what the first tap brought up.
 - A listing that arrives while a finger or a mouse button is down shows once it is lifted.
 
@@ -63,7 +63,7 @@ A row shows a dot, the app's **name** and one **status line**, each cut with "â€
 
 - **Loading:** placeholder rows. If the first load fails, the reason with **Retry**.
 - **Nothing servable:** "No apps found. Add a .hub.json to a sibling project." **Nothing found:** "No app has that in its name, branch or links."
-- **A later refresh fails:** the list stays under an amber "Can't reach code-hub â€” showing data from HH:MM:SS" notice, which clears on the next successful refresh. It sticks to the foot of the screen, on an app's page and in Reorder too, so it shows at any scroll position and moves nothing.
+- **A later refresh fails:** the list stays under an amber "Can't reach code-hub â€” showing data from HH:MM:SS" notice, which clears on the next successful refresh. It sticks to the foot of the screen, on an app's page and in Reorder too, so it shows at any scroll position and moves nothing. A control focused by keyboard is scrolled clear of it.
 
 ### The line under the list
 
