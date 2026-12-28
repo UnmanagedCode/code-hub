@@ -207,8 +207,8 @@ const LINE = 50;
 const WIDE = 300;
 
 /**
- * Lays the list or a page out, which happy-dom does not: every control and alert on a line of its own, in document order,
- * but the controls of one parent side by side and a main button always at the right, and each `[data-still]` around its own. It honours the height that an
+ * Lays the list or a page out, which happy-dom does not: every control, alert and heading of a page on a line of its own, in document order,
+ * but the controls of one parent side by side and a main button always at the right, and each `[data-still]` and `[data-part]` around its own. It honours the height that an
  * animation holds, and scrolls no further than the page's end. Undo with `vi.restoreAllMocks()`.
  */
 export function fakeList({ viewport = 400 } = {}) {
@@ -217,7 +217,7 @@ export function fakeList({ viewport = 400 } = {}) {
     const boxes = new Map<Element, { left: number; top: number; width: number; height: number }>();
     let last: Element | null = null;
     let end = 0;
-    for (const el of document.querySelectorAll(`main :is(${CONTROLS}, [role=alert])`)) {
+    for (const el of document.querySelectorAll(`main :is(${CONTROLS}, [role=alert]), main article h1, main section[data-part] h2`)) {
       if (el.parentElement?.closest(CONTROLS)) continue;
       const beside = last && last.parentElement === el.parentElement ? boxes.get(last)! : null;
       const box = beside ? { left: beside.left + beside.width, top: beside.top, width: 88, height: LINE } : { left: 0, top: end, width: WIDE, height: LINE };
@@ -226,7 +226,7 @@ export function fakeList({ viewport = 400 } = {}) {
       end = Math.max(end, box.top + LINE);
       last = el;
     }
-    for (const el of document.querySelectorAll('[data-still], [data-bar]')) {
+    for (const el of document.querySelectorAll('[data-still], [data-bar], [data-part]')) {
       const own = [...boxes].filter(([c]) => el.contains(c)).map(([, b]) => b);
       if (own.length) boxes.set(el, { left: 0, top: own[0].top, width: WIDE + 88, height: Math.max(...own.map((b) => b.top + b.height)) - own[0].top });
     }

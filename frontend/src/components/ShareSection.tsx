@@ -3,7 +3,7 @@ import { ExternalLinkIcon, LoaderCircleIcon } from 'lucide-react';
 import { CopyButton } from '@/components/CopyButton';
 import { CredEditForm } from '@/components/CredEditForm';
 import { ExternalLink } from '@/components/ExternalLink';
-import { BUTTON, Section, Trouble } from '@/components/PageSection';
+import { BUTTON, Section, useEditFocus, Trouble } from '@/components/PageSection';
 import { QrDialog } from '@/components/QrDialog';
 import { WayButton } from '@/components/WayButton';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -138,6 +138,7 @@ function LiveShare({ app, view: v }: { app: App; view: Extract<SharePanelView, {
   const [qrOpen, setQrOpen] = useState(false);
   const draft = hub.credEdit[app.id];
   const { shared, kind, links } = v;
+  const edit = useEditFocus(!!draft, (part) => part.querySelector('form :is(input, [role=checkbox])'));
   const link = pickLink(links, hub.shareRoute[app.id]);
   const qrSrc = qrImageSrc(link.qrSvg);
   const pass = credRowValues(shared);
@@ -193,7 +194,7 @@ function LiveShare({ app, view: v }: { app: App; view: Extract<SharePanelView, {
       ))}
       <div className="flex flex-wrap gap-2">
         {v.canEdit && !draft && (
-          <Button variant="outline" className={BUTTON} onClick={() => hub.beginEdit(app.id, shared, kind)}>Edit</Button>
+          <Button ref={edit} variant="outline" className={BUTTON} onClick={() => hub.beginEdit(app.id, shared, kind)}>Edit</Button>
         )}
         <StopSharing app={app} />
       </div>

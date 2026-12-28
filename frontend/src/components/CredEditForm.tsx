@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import { LoaderCircleIcon } from 'lucide-react';
+import { BUTTON } from '@/components/PageSection';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -16,6 +17,7 @@ export function CredEditForm({ app, shared, kind, draft }: { app: App; shared: T
   const hub = useHub();
   const ids = useId();
   const isLan = kind === 'lan';
+  const busy = !!hub.busy[app.id];
   const saving = hub.busy[app.id] === 'save';
   const set = (patch: Partial<CredDraft>) => hub.updateDraft(app.id, patch);
   const check = (key: 'auth' | 'tls', label: string) => (
@@ -31,7 +33,7 @@ export function CredEditForm({ app, shared, kind, draft }: { app: App; shared: T
       aria-label="Edit share login"
       onSubmit={(e) => {
         e.preventDefault();
-        void hub.saveEdit(app.id, shared, kind);
+        if (!busy) void hub.saveEdit(app.id, shared, kind);
       }}
     >
       {isLan && check('auth', 'Authentication')}
@@ -62,9 +64,10 @@ export function CredEditForm({ app, shared, kind, draft }: { app: App; shared: T
           </div>
         </>
       )}
-      <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" size="sm" onClick={() => hub.cancelEdit(app.id)}>Cancel</Button>
-        <Button type="submit" size="sm" disabled={!!hub.busy[app.id]}>
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button type="button" variant="ghost" className={BUTTON} onClick={() => hub.cancelEdit(app.id)}>Cancel</Button>
+        {/* `aria-disabled`, never `disabled`, which would drop the focus. */}
+        <Button type="submit" className={`${BUTTON} aria-disabled:cursor-default aria-disabled:opacity-50`} aria-disabled={busy || undefined}>
           {saving && <LoaderCircleIcon className="animate-spin" aria-hidden />}
           Save
         </Button>

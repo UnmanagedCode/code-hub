@@ -1,6 +1,6 @@
-import { useId, useLayoutEffect, useRef } from 'react';
+import { useId } from 'react';
 import { LoaderCircleIcon } from 'lucide-react';
-import { BUTTON, Section } from '@/components/PageSection';
+import { BUTTON, Section, useEditFocus } from '@/components/PageSection';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -169,18 +169,9 @@ function Form({ app, edit: { draft, saving, error } }: { app: App; edit: Setting
 export function AppSettings({ app }: { app: App }) {
   const hub = useHub();
   const edit = hub.settingsEdit[app.id];
-  const editing = !!edit;
-  const heading = useRef<HTMLHeadingElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const was = useRef(editing);
-  // The control that had the focus is gone by now. A layout effect, so that it comes before `HoldStill` hands the focus on.
-  useLayoutEffect(() => {
-    if (was.current === editing) return;
-    was.current = editing;
-    if (document.activeElement === document.body) (editing ? heading : button).current?.focus();
-  }, [editing]);
+  const button = useEditFocus(!!edit, (section) => section.querySelector('h2'));
   return (
-    <Section title="Settings" heading={heading}>
+    <Section title="Settings">
       {edit ? <Form app={app} edit={edit} /> : (
         <>
           <dl className="flex flex-col gap-1.5 text-sm">

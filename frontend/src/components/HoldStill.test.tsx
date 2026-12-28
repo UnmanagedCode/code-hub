@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createPortal } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -31,6 +31,8 @@ const tabReturn = () => act(async () => {
 });
 const row = (id: string) => document.querySelector<HTMLElement>(`[data-row="${id}"]`)!;
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
+
+const tap = (list: ReturnType<typeof fakeList>, el: Element) => { const { x, y } = list.middle(el); let hit!: Element; act(() => { hit = list.tap(x, y); }); return { x, y, hit }; };
 
 describe('the tap guard', () => {
   const pressed = vi.fn();
@@ -165,7 +167,6 @@ describe('in the app', () => {
     const up = async (id: string) => { set(id, { status: 'running' }); await waitFor(() => expect(waits[id]).toBeTruthy()); await act(async () => waits[id]()); };
     return { ...stub, list, add, set, starts, up };
   }
-  const tap = (list: ReturnType<typeof fakeList>, el: Element) => { const { x, y } = list.middle(el); let hit!: Element; act(() => { hit = list.tap(x, y); }); return { x, y, hit }; };
 
   // Invariant: with two apps starting, the group that unfolds above leaves the touched row where it is, and a tap at once
   // where something new has come presses nothing.
@@ -481,5 +482,106 @@ describe('the focus', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: /^Stop/ })).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 })));
     expect(document.querySelector('[data-main]')).toBeNull();
+  });
+});
+
+describe('the part of an app\'s page in use', () => {
+  const URL = 'https://s.example';
+  const live = shared(URL, { kind: 'lan' });
+  const many = links('web', 3);
+  async function mount(over: Partial<AppT>, extra: Record<string, unknown> = {}, viewport = 400) {
+    history.replaceState(null, '', '/?app=web');
+    let now = app({ id: 'web', status: 'running', routes: many, ...over });
+    const stub = stubFetch({ 'GET api/apps': () => json(listing([now], { tailscaleAvailable: true })), ...extra });
+    const list = fakeList({ viewport });
+    vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) {
+      const { top, bottom } = this.getBoundingClientRect();
+      if (top < 0) window.scrollBy(0, top);
+      else if (bottom > viewport) window.scrollBy(0, bottom - viewport);
+    });
+    vi.spyOn(window, 'scrollBy').mockImplementation(((_: number, y: number) => window.scrollTo(0, window.scrollY + y)) as typeof window.scrollBy);
+    stopClock();
+    render(<App />);
+    await screen.findByRole('article', { name: 'web' });
+    passHold();
+    return { ...stub, list, set: (more: Partial<AppT>) => { now = { ...now, ...more }; } };
+  }
+  const heading = (name: string) => screen.getByRole('heading', { name });
+  const scrollTo = (list: ReturnType<typeof fakeList>, el: Element, top: number) => window.scrollTo(0, window.scrollY + list.top(el) - top);
+  const byKey = async (el: HTMLElement) => {
+    act(() => el.focus());
+    await userEvent.setup().keyboard('{Enter}');
+  };
+  const onScreen = (list: ReturnType<typeof fakeList>, el: Element) => list.top(el) >= 0 && list.top(el) < 400;
+
+  // Invariant: after Stop sharing the section stays where it was on screen, and with its start scrolled away it shows from
+  // there, so that the ways to share are in view.
+  it.each([['in view', 60], ['scrolled away', -150]])('Stop sharing, its heading %s', async (_, top) => {
+    const page: Awaited<ReturnType<typeof mount>> = await mount({ tunnel: live }, { 'DELETE api/apps/web/share': () => { page.set({ tunnel: null }); return json({ id: 'web' }); } });
+    const { list } = page;
+    scrollTo(list, heading('On other devices'), top);
+    expect(list.top(heading('On other devices'))).toBe(top);
+    tap(list, button('Stop sharing'));
+    const ways = within(await screen.findByRole('group', { name: 'Share with' })).getAllByRole('button');
+    await waitFor(() => expect(list.top(heading('On other devices'))).toBe(Math.max(0, top)));
+    for (const way of ways) expect(onScreen(list, way)).toBe(true);
+  });
+
+  // Invariant: with the page's start on screen a change of the section scrolls nothing, so that no notice there goes out of sight.
+  it('the page at its start stays', async () => {
+    const page: Awaited<ReturnType<typeof mount>> = await mount({ tunnel: live }, { 'DELETE api/apps/web/share': () => { page.set({ tunnel: null }); return json({ id: 'web' }); } }, 1200);
+    tap(page.list, button('Stop sharing'));
+    await screen.findByRole('group', { name: 'Share with' });
+    expect(window.scrollY).toBe(0);
+  });
+
+  // Invariant: the focus stays in the section: after Edit on the form's first field, after Cancel and Save on Edit, and after
+  // what replaces its controls on its heading; each of them on screen.
+  it('the focus: Edit, Cancel, Edit, Save, Stop sharing, a Funnel port', async () => {
+    const page: Awaited<ReturnType<typeof mount>> = await mount({ tunnel: live }, {
+      'PATCH api/apps/web/share/credentials': () => json({ ...live, username: 'alice' }),
+      'DELETE api/apps/web/share': () => { page.set({ tunnel: null }); return json({ id: 'web' }); },
+      'POST api/apps/web/share': () => new Promise<Response>(() => {}),
+    });
+    const at = async (el: () => Element) => {
+      await waitFor(() => expect(document.activeElement).toBe(el()));
+      expect(onScreen(page.list, el())).toBe(true);
+    };
+    await byKey(button('Edit'));
+    await at(() => screen.getByRole('checkbox', { name: 'Authentication' }));
+    await byKey(button('Cancel'));
+    await at(() => button('Edit'));
+    await byKey(button('Edit'));
+    act(() => button('Save').focus());
+    fireEvent.submit(screen.getByRole('form', { name: 'Edit share login' })); // as every click's default ends here
+    await at(() => button('Edit'));
+    await byKey(button('Stop sharing'));
+    await screen.findByRole('group', { name: 'Share with' });
+    await at(() => heading('On other devices'));
+    await byKey(button(/same address each time/));
+    await byKey(button(':8443'));
+    await at(() => heading('On other devices'));
+  });
+
+  // Invariant: Retry on the stale notice keeps the focus for as long as the notice is there; then it goes to what is on screen,
+  // and the page stays at its foot.
+  it('Retry on the stale notice', async () => {
+    const { list, routes } = await mount({ tunnel: live });
+    const good = routes['GET api/apps'];
+    routes['GET api/apps'] = () => json({ error: 'down' }, 502);
+    await tabReturn();
+    window.scrollTo(0, 100_000);
+    const { scrollY } = window;
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    await byKey(retry);
+    await act(async () => {});
+    await waitFor(() => expect(retry.getAttribute('aria-disabled')).toBeNull());
+    expect(document.activeElement).toBe(retry);
+    routes['GET api/apps'] = good;
+    await byKey(retry);
+    await waitFor(() => expect(retry.isConnected).toBe(false));
+    expect(document.activeElement!.matches('article :is(a, button)')).toBe(true);
+    expect(onScreen(list, document.activeElement!)).toBe(true);
+    expect(window.scrollY).toBeGreaterThanOrEqual(scrollY - 50); // the notice's own line
   });
 });
