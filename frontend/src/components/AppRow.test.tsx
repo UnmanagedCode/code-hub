@@ -102,7 +102,7 @@ describe('the way to the page', () => {
   // Invariant: no other control of a row or group leads there.
   it('by nothing else', async () => {
     const { user } = await mount(web({ status: 'running', routes: links(6) }));
-    const others = () => within(screen.getByRole('group')).getAllByRole('button').filter((b) => b.dataset.row === undefined);
+    const others = () => within(screen.getByRole('group', { name: /^web/ })).getAllByRole('button').filter((b) => b.dataset.row === undefined);
     expect(others()).toHaveLength(1);
     passHold();
     await user.click(others()[0]);

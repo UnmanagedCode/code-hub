@@ -67,7 +67,7 @@ A row shows a dot, the app's **name** and one **status line**, each cut with "â€
 
 - **Loading:** placeholder rows. If the first load fails, the reason with **Retry**.
 - **Nothing servable:** "No apps found. Add a .hub.json to a sibling project." **Nothing found:** "No app has that in its name, branch or links."
-- **A later refresh fails:** the list stays, with an amber "Not updated since HH:MM" notice and **Retry**, until a refresh succeeds. It sticks to the foot of the screen, on an app's page and in Reorder too, so it shows at any scroll position. A control focused by keyboard is scrolled clear of it. Notices there show one at a time: a refused move first, and the stale one after its **Dismiss**. The room of a one-line notice is always kept under a page's content, so nothing moves when one comes or goes.
+- **A later refresh fails:** the list stays, with an amber "Not updated since HH:MM" notice and **Retry**, until a refresh succeeds. It sticks to the foot of the screen, on an app's page and in Reorder too, so it shows at any scroll position. A control focused by keyboard is scrolled clear of it. Notices there show one at a time: a refused move first, and the stale one after its **Dismiss**. The room of a one-line notice is always kept under a page's content, so nothing moves when one comes or goes. When a notice that has the keyboard focus goes, the focus stays at the foot, on nothing that Enter would press.
 
 ### The line under the list
 

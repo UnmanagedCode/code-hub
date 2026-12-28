@@ -23,7 +23,7 @@ function useClearance() {
       const at = document.activeElement;
       const box = at?.getBoundingClientRect();
       const foot = ref.current!.getBoundingClientRect();
-      if (at?.matches(':focus-visible') && box!.bottom > foot.top && box!.top < foot.bottom && !ref.current!.contains(at)) at.scrollIntoView({ block: 'nearest' });
+      if (at?.matches(':focus-visible') && box!.bottom > foot.top && box!.top < foot.bottom && !ref.current!.contains(at) && !at.contains(ref.current)) at.scrollIntoView({ block: 'nearest' });
     });
     resized.observe(ref.current!);
     return () => {
@@ -64,13 +64,13 @@ function Notice({ children }: { children: ReactNode }) {
  * What must be seen at any scroll position, one notice at a time: `children`, else that the page couldn't be brought up
  * to date. It is the last of a page's content and sticks to the foot of the screen. It keeps the room of a notice of one
  * line while it has none: the page's end, and with it all that is on screen there, would otherwise move when one comes
- * or goes.
+ * or goes. `HoldStill` gives it the focus of a notice that went.
  */
 export function FootNotices({ children }: { children?: ReactNode }) {
   const { data, error } = useHub();
   const notice = children || (data && error && <Stale />);
   return (
-    <div className="pointer-events-none sticky bottom-3 z-5 mt-3 flex min-h-[calc(2.75rem+2px)] flex-col justify-end">
+    <div data-strip="" role="group" aria-label="Notices" tabIndex={-1} className="pointer-events-none sticky bottom-3 z-5 mt-3 flex min-h-[calc(2.75rem+2px)] flex-col justify-end outline-none">
       {notice && <Notice>{notice}</Notice>}
     </div>
   );

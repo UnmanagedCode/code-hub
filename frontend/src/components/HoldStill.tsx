@@ -25,6 +25,7 @@ const STILL = '[data-still]';
 const BAR = '[data-bar]';
 const PART = 'section[data-part]';
 const FOOT = '[data-foot]';
+const STRIP = '[data-strip]';
 const topOf = (el: Element) => el.getBoundingClientRect().top;
 const keyOf = (el: Element | null | undefined) => el?.closest<HTMLElement>(STILL)?.dataset.still;
 const contains = (b: DOMRect, x: number, y: number) => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom;
@@ -196,16 +197,15 @@ export class HoldStill extends Component<{ place: string; asked?: string; childr
     hold(this.room!, height(target > 0 ? Math.max(0, Math.ceil(plenty - spare)) : 0));
   }
 
-  /** The focus stays near where it was: what is on screen above a notice at the foot, the part of an app's page, the app. */
+  /**
+   * The focus stays near where it was: the strip that a notice at the foot was in, the part of an app's page, the app. That
+   * strip is no control: the notice goes by itself, while Enter may be pressed again, and what is above it can be any app's.
+   */
   private handOn({ app, part, foot }: Before) {
     const root = this.root.current!;
     const own = this.still(app);
     const near = this.partOf(part);
-    const above = foot ? [...root.querySelectorAll<HTMLElement>(CONTROL)].filter((el) => {
-      const b = el.getBoundingClientRect();
-      return !el.closest(FOOT) && !el.matches('label') && b.width > 0 && b.top >= 0 && b.bottom <= window.innerHeight;
-    }).at(-1) : null;
-    const to = above ?? near?.querySelector<HTMLElement>('[data-main]') ?? near?.querySelector('h2') ?? own?.querySelector<HTMLElement>('[data-main]') ?? own?.querySelector<HTMLElement>('[data-row]')
+    const to = (foot ? root.querySelector<HTMLElement>(STRIP) : null) ?? near?.querySelector<HTMLElement>('[data-main]') ?? near?.querySelector('h2') ?? own?.querySelector<HTMLElement>('[data-main]') ?? own?.querySelector<HTMLElement>('[data-row]')
       ?? root.querySelector<HTMLElement>('h1');
     to?.focus({ preventScroll: true });
   }

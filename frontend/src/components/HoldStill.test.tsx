@@ -489,10 +489,10 @@ describe('the part of an app\'s page in use', () => {
   const URL = 'https://s.example';
   const live = shared(URL, { kind: 'lan' });
   const many = links('web', 3);
-  async function mount(over: Partial<AppT>, extra: Record<string, unknown> = {}, viewport = 400) {
-    history.replaceState(null, '', '/?app=web');
+  async function mount(over: Partial<AppT>, extra: Record<string, unknown> = {}, viewport = 400, search = '?app=web') {
+    history.replaceState(null, '', `/${search}`);
     let now = app({ id: 'web', status: 'running', routes: many, ...over });
-    const stub = stubFetch({ 'GET api/apps': () => json(listing([now], { tailscaleAvailable: true })), ...extra });
+    const stub = stubFetch({ 'GET api/apps': () => json(listing([now, app({ id: 'api' })], { tailscaleAvailable: true })), ...extra });
     const list = fakeList({ viewport });
     vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) {
       const { top, bottom } = this.getBoundingClientRect();
@@ -502,7 +502,8 @@ describe('the part of an app\'s page in use', () => {
     vi.spyOn(window, 'scrollBy').mockImplementation(((_: number, y: number) => window.scrollTo(0, window.scrollY + y)) as typeof window.scrollBy);
     stopClock();
     render(<App />);
-    await screen.findByRole('article', { name: 'web' });
+    if (search) await screen.findByRole('article', { name: 'web' });
+    else await screen.findByRole('button', { name: /^Start api/ });
     passHold();
     return { ...stub, list, set: (more: Partial<AppT>) => { now = { ...now, ...more }; } };
   }
@@ -527,12 +528,20 @@ describe('the part of an app\'s page in use', () => {
     for (const way of ways) expect(onScreen(list, way)).toBe(true);
   });
 
-  // Invariant: with the page's start on screen a change of the section scrolls nothing, so that no notice there goes out of sight.
+  // Invariant: with the page's title on screen nothing scrolls when a notice comes in under it, above the section in use: the
+  // notice is seen, and the section moves down.
   it('the page at its start stays', async () => {
-    const page: Awaited<ReturnType<typeof mount>> = await mount({ tunnel: live }, { 'DELETE api/apps/web/share': () => { page.set({ tunnel: null }); return json({ id: 'web' }); } }, 1200);
-    tap(page.list, button('Stop sharing'));
-    await screen.findByRole('group', { name: 'Share with' });
-    expect(window.scrollY).toBe(0);
+    const { list } = await mount({ tunnel: live }, { 'DELETE api/apps/web/share': () => json({ error: 'refused' }, 500) }, 850);
+    window.scrollTo(0, 30);
+    const title = screen.getByRole('heading', { level: 1 });
+    expect([window.scrollY, list.top(title) >= 0]).toStrictEqual([30, true]);
+    const stop = button('Stop sharing');
+    const was = list.top(stop);
+    tap(list, stop);
+    const notice = (await screen.findByText('refused')).closest('[role=alert]')!;
+    expect(list.top(notice)).toBeGreaterThan(list.top(title));
+    expect(list.top(stop)).toBeGreaterThan(was);
+    expect(window.scrollY).toBe(30);
   });
 
   // Invariant: the focus stays in the section: after Edit on the form's first field, after Cancel and Save on Edit, and after
@@ -563,8 +572,8 @@ describe('the part of an app\'s page in use', () => {
     await at(() => heading('On other devices'));
   });
 
-  // Invariant: Retry on the stale notice keeps the focus for as long as the notice is there; then it goes to what is on screen,
-  // and the page stays at its foot.
+  // Invariant: Retry on the stale notice keeps the focus for as long as the notice is there; then it stays at the foot of the
+  // screen, and so does the page.
   it('Retry on the stale notice', async () => {
     const { list, routes } = await mount({ tunnel: live });
     const good = routes['GET api/apps'];
@@ -580,8 +589,36 @@ describe('the part of an app\'s page in use', () => {
     routes['GET api/apps'] = good;
     await byKey(retry);
     await waitFor(() => expect(retry.isConnected).toBe(false));
-    expect(document.activeElement!.matches('article :is(a, button)')).toBe(true);
-    expect(onScreen(list, document.activeElement!)).toBe(true);
+    expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Notices' }));
     expect(window.scrollY).toBeGreaterThanOrEqual(scrollY - 50); // the notice's own line
+  });
+
+  // Invariant: Enter pressed again after a Retry that worked sends nothing and changes nothing, whatever stands above the notice:
+  // a way to share, Stop, or in the list an app's Start or a section's heading.
+  it.each<[string, string, string | RegExp]>([
+    ['a way to share', '?app=web', /same address each time/],
+    ['a way that shares at once', '?app=web', /Devices on this network/],
+    ['Stop', '?app=web', 'Stop'],
+    ['an app\'s Start', '', /^Start api/],
+    ['a section\'s heading', '', /^Other apps/],
+  ])('Enter again after Retry, under %s', async (_, search, name) => {
+    const { list, routes, calls } = await mount({}, {}, 300, search);
+    const good = routes['GET api/apps'];
+    routes['GET api/apps'] = () => json({ error: 'down' }, 502);
+    await tabReturn();
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    scrollTo(list, button(name), 250); // the last line that is whole on screen
+    const whole = [...document.querySelectorAll('main :is(a, button)')].filter((el) => { const top = list.top(el); return el !== retry && top >= 0 && top <= 250 && list.middle(el).y > 0; });
+    expect(whole).toContain(button(name));
+    expect(list.top(button(name))).toBe(Math.max(...whole.map(list.top)));
+    routes['GET api/apps'] = good;
+    await byKey(retry);
+    await waitFor(() => expect(retry.isConnected).toBe(false));
+    passHold();
+    const before = [calls.length, document.querySelector('main')!.innerHTML];
+    await userEvent.setup().keyboard('{Enter}');
+    await act(async () => {});
+    expect([calls.length, document.querySelector('main')!.innerHTML]).toStrictEqual(before);
+    expect(followed).toStrictEqual([]);
   });
 });
