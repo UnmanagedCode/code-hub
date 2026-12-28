@@ -2,7 +2,7 @@
 
 code-hub is a phone-first UI for opening the apps of your projects. It has a **list** of every servable app, with one button per app that starts and then opens it (on a device that can't reach the app, [through a share](#from-another-device)), and a **page per app** with everything else: links, sharing, versions, Stop, Restart, the log and settings.
 
-Embedded in code-conductor it uses code-conductor's palette and fonts and follows its light/dark theme live (the sidebar toggle, or the OS while code-conductor's theme is "system"); standalone it follows the OS light/dark setting, live. It has no theme toggle of its own. Embedded, the page width follows code-conductor's session-column width up to 45rem; standalone it is a 42rem column.
+Embedded in code-conductor it uses code-conductor's palette and fonts and follows its light/dark theme live (the sidebar toggle, or the OS while code-conductor's theme is "system"); standalone it follows the OS light/dark setting, live. It has no theme toggle of its own. Embedded, the page width follows code-conductor's session-column width up to 45rem; standalone it is a 42rem column. On a [wide screen](#wide-screens) the list and an app's page stand side by side, over the width they need.
 
 ## App list
 
@@ -70,7 +70,7 @@ A row shows a dot, the app's **name** and one **status line**, each cut with "â€
 
 - **Loading:** placeholder rows. If the first load fails, the reason with **Retry**.
 - **Nothing servable:** "No apps found. Add a .hub.json to a sibling project." **Nothing found:** "No app has that in its name, branch or links."
-- **A later refresh fails:** the list stays, with an amber "Not updated since HH:MM" notice and **Retry**, until a refresh succeeds. It sticks to the foot of the screen, on an app's page and in Reorder too, so it shows at any scroll position. A control focused by keyboard is scrolled clear of it. Notices there show one at a time: a refused move first, and the stale one after its **Dismiss**. The room of a one-line notice is always kept under a page's content, so nothing moves when one comes or goes. When a notice that has the keyboard focus goes, the focus stays at the foot, on nothing that Enter would press.
+- **A later refresh fails:** the list stays, with an amber "Not updated since HH:MM" notice and **Retry**, until a refresh succeeds. It sticks to the foot of the screen, on an app's page and in Reorder too, so it shows at any scroll position. A control focused by keyboard is scrolled clear of it. Notices there show one at a time: a refused move first, and the stale one after its **Dismiss**. Beside a page on a wide screen it shows in the list alone. The room of a one-line notice is always kept under a page's content, so nothing moves when one comes or goes. When a notice that has the keyboard focus goes, the focus stays at the foot, on nothing that Enter would press.
 
 ### The line under the list
 
@@ -132,7 +132,7 @@ The first **Start** or **Share** on such a device asks **"This device can't reac
 
 `?app=<app id>`, so it can be bookmarked and reloaded. Embedded in code-conductor it takes the list's place the same way.
 
-- **Going back:** **Back to list** stays at the top of the screen; Escape does the same, except in a dialog or a field. Standalone, so does the browser's Back. The list returns as it was: search, folded sections, opened groups, scroll position, and the focus on the row that led away.
+- **Going back:** **Back to list** stays at the top of the screen; Escape does the same, except in a dialog or a field. Standalone, so does the browser's Back. The list returns as it was: search, folded sections, opened groups, scroll position, and the focus on the row that led away. On a [wide screen](#wide-screens) the same ways close the page beside the list.
 - **Pin** / **Unpin**, at the top right, for a project's main checkout, the always-on one included (see [Pins](#pins)); a worktree has none.
 - **Title:** the app's name and its status. Under it a worktree's full **branch**, the app id (when it differs from the name), short commit sha, **edited X ago** (hover for the absolute time), **source removed** (still running but its directory is gone: it can still be stopped) and **always on**.
 - **Notices:**
@@ -274,6 +274,17 @@ With two or more pins the Pinned heading has a **Reorder** button (two arrows). 
 A link opened from another program, such as a mail client, counts as your own. A link opened in a background tab starts the app once you look at the tab.
 
 **Inside code-conductor's view** the page doesn't turn into the app: it shows **Open**, which opens a new tab.
+
+## Wide screens
+
+From 56.25rem on (900 px at normal text size), an app's page shows beside the list instead of in its place. In code-conductor the width of code-hub's own frame counts, so its side pane stays one column.
+
+- **Alone** the list, and Reorder, is a centred column of the usual width. With a page open the list is a pane of 340 to 420 px and the page has the rest, its content up to 45rem wide. That is as wide as it needs to be, whatever code-conductor's session width.
+- **Each pane scrolls by itself.** The row of the open app is marked. Another row opens that app in the page's pane, from its start.
+- **Closing:** [the ways back to the list](#the-apps-page) close the page. The list keeps its scroll position and the focus goes to the row of the app that was open, also where that row is scrolled away. The browser's Back closes the page however many apps were opened one after another.
+- **Start and Stop on the page** move the app's row in the list as they do [from the list](#what-moves-and-when), but the list doesn't scroll after it: the rows on screen that stay in their section stay where they are. The page stays still as well, whichever side was pressed.
+- **Reorder** closes the page and has the list's place alone; **Done** leads back to the list.
+- **When the window gets wider or narrower** across the limit, an open page stays open at the same place, with what is typed in it.
 
 ## Narrow screens
 

@@ -29,7 +29,9 @@ function Column({ capped, children }: { capped: boolean; children: ReactNode }) 
 /** The list or an app's page. With `wide` it scrolls by itself, else with the window. Positioned, so that what is hidden for screen readers only scrolls along. */
 function Pane({ name, wide, place, alone, children }: { name: PaneName; wide: boolean; place: string; alone: boolean; children: ReactNode }) {
   const { question } = useHub();
-  const beside = name === 'list' ? 'w-[clamp(21.25rem,36%,26.25rem)] shrink-0 border-r' : 'min-w-0 flex-1';
+  // The page's least width is what the list leaves at the narrowest wide window: a window that gets narrower mustn't squeeze it
+  // before the layout changes, as `HoldStill` reads by then what is where.
+  const beside = name === 'list' ? 'w-[clamp(21.25rem,36%,26.25rem)] shrink-0 border-r' : 'min-w-[35rem] flex-1';
   return (
     <div data-pane={name} data-scroll={wide ? '' : undefined} className={wide ? cn('relative h-dvh overflow-y-auto [overflow-anchor:none]', alone ? 'w-full' : beside) : undefined}>
       <Column capped={!wide || alone}>
