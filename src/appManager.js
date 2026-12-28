@@ -1494,12 +1494,13 @@ export async function setAppSettings(id, body) {
   return { id, ...(await appSettings.update(id, body)) };
 }
 
-// Pinned project cards (see pins.js). Only a project's card can be pinned;
-// unpinning never 404s, so a pin orphaned by a removed app can be removed.
+// Pinned project cards (see pins.js). Only a project's main checkout can be
+// pinned, the always-on host conductor included; unpinning never 404s, so a
+// pin orphaned by a removed app can be removed.
 export async function pinApp(id) {
   const kind = await appKind(id);
-  if (kind.isWorktree || kind.hostConductor) {
-    throw httpError(400, 'NOT_PINNABLE', `only a project's card can be pinned — '${id}' is ${kind.isWorktree ? 'a worktree' : 'the always-on host code-conductor'}`);
+  if (kind.isWorktree) {
+    throw httpError(400, 'NOT_PINNABLE', `only a project's main checkout can be pinned — '${id}' is a worktree`);
   }
   return { pins: await pins.add(id) };
 }

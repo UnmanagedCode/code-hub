@@ -10,14 +10,14 @@ const apps = [
   app({ id: 'host', alwaysOn: true }),
 ];
 
-// Invariant: only a project's main checkout can be pinned; a worktree and the always-on host never can.
-it('canPin is false for a worktree and the host', () => {
-  expect(apps.filter(canPin).map((a) => a.id)).toStrictEqual(['a', 'b', 'c']);
+// Invariant: a main checkout can be pinned, the always-on host conductor included; a worktree never can.
+it('canPin is true for a main checkout and the host, false for a worktree', () => {
+  expect(apps.filter(canPin).map((a) => a.id)).toStrictEqual(['a', 'b', 'c', 'host']);
 });
 
-// Invariant: pin order wins; ids with no project app (missing, a worktree, the always-on host) are skipped.
+// Invariant: pin order wins; ids with no listed pinnable app (missing, or a worktree) are skipped.
 it('visiblePins keeps pin order and skips ids with no such app', () => {
-  expect(visiblePins(apps, ['c', 'gone', 'a:wt', 'host', 'a'])).toStrictEqual(['c', 'a']);
+  expect(visiblePins(apps, ['c', 'gone', 'a:wt', 'host', 'a'])).toStrictEqual(['c', 'host', 'a']);
 });
 
 describe('withMove', () => {

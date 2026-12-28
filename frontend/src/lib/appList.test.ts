@@ -23,6 +23,13 @@ describe('planList', () => {
     expect(plan(apps, ['c', 'gone', 'a'])).toStrictEqual(['pinned: c a', 'rest: b d']);
   });
 
+  // Invariant: a pinned always-on host is in Pinned and not repeated under Also running; unpinned, it is the last of the running.
+  it('the always-on host: pinned, it is listed once; unpinned, last among the running', () => {
+    const apps = [app({ id: 'host', alwaysOn: true, status: 'running' }), app({ id: 'up', status: 'running' }), app({ id: 'a' })];
+    expect(plan(apps, ['host'])).toStrictEqual(['pinned: host', 'running: up', 'rest: a']);
+    expect(plan(apps)).toStrictEqual(['running: up host', 'rest: a']);
+  });
+
   // Invariant: whatever is up, on its way up, crashed, refused its start or failed its auto-start is listed before the rest.
   it('running: every app or worktree that is live or failed to start', () => {
     const live = [

@@ -761,6 +761,23 @@ describe('pinning', () => {
     expect(writes(calls).map((c) => `${c.method} ${c.url}`)).toStrictEqual(['PUT api/apps/web/pin', 'DELETE api/apps/web/pin']);
   });
 
+  // Invariant: the always-on host conductor's page has Pin, and Pin pins it: the request names it and the button becomes Unpin.
+  it('the always-on host pins from its page', async () => {
+    history.replaceState(null, '', '/?app=code-conductor');
+    const user = userEvent.setup();
+    const host = running({ id: 'code-conductor', name: 'code-conductor', alwaysOn: true });
+    const { routes, calls } = stubFetch({
+      'GET api/apps': listing([host]),
+      'PUT api/apps/code-conductor/pin': { pins: ['code-conductor'] },
+    });
+    render(<App />);
+    const page = await screen.findByRole('article', { name: 'code-conductor' });
+    routes['GET api/apps'] = listing([host], { pins: ['code-conductor'] });
+    await user.click(within(page).getByRole('button', { name: 'Pin' }));
+    await waitFor(() => expect(within(page).getByRole('button', { name: 'Unpin' })).toBeTruthy());
+    expect(writes(calls).map((c) => `${c.method} ${c.url}`)).toStrictEqual(['PUT api/apps/code-conductor/pin']);
+  });
+
   // Invariant: while another action of the app runs, its Pin button is aria-disabled and sends nothing.
   it('Pin is off while a Restart is in flight', async () => {
     const post = held({ id: 'web', status: 'starting' });

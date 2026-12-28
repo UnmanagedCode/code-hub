@@ -177,6 +177,22 @@ describe('sections', () => {
     expect(heading(/^Other apps 3 apps$/)).toBeTruthy();
   });
 
+  // Invariant: a pinned always-on host is a row of Pinned and not repeated under Also running, with its Open button; unpinned,
+  // it is the last of the running.
+  it('the always-on host: in Pinned when pinned, last among the running when not', async () => {
+    const host = running({ id: 'code-conductor', name: 'code-conductor', alwaysOn: true });
+    const others = [running({ id: 'up', name: 'up' }), app({ id: 'pin' })];
+    const { refresh } = await mount({ 'GET api/apps': listing([host, ...others], { pins: ['code-conductor'] }) });
+    expect(rows()).toStrictEqual(['code-conductor', 'up', 'pin']);
+    expect(heading(/^Pinned 1 app/)).toBeTruthy();
+    expect(heading(/^Also running/)).toBeTruthy();
+    const hostRow = document.querySelector('[data-still="app:code-conductor"]')!;
+    expect(hostRow.querySelector('[data-main]')?.getAttribute('aria-label')).toBe('Open code-conductor');
+    await refresh(listing([host, ...others]));
+    expect(rows()).toStrictEqual(['up', 'code-conductor', 'pin']);
+    expect(heading(/^Running now/)).toBeTruthy();
+  });
+
   // Invariant: a heading folds its section, still says what is inside, and stays folded on the next load.
   it('a heading folds its section, and that is remembered', async () => {
     const { user } = await mount({ 'GET api/apps': listing(apps()) });
