@@ -53,7 +53,7 @@ export function RouteList({ app }: { app: App }) {
           const to = several ? ` to ${r.name}` : '';
           return (
             <li key={`${r.name}\u0000${r.path}`} className={ROW}>
-              <div className="flex min-w-0 flex-[1_1_5rem] flex-col">
+              <div className="flex min-w-0 flex-[1_1_7rem] flex-col">
                 <span className="text-sm leading-tight font-medium">{r.name}</span>
                 <code className={MONO}>{(!several && address) || r.path}</code>
                 {!apart && cant}
