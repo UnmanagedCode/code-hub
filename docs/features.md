@@ -21,13 +21,13 @@ A row shows a dot, the app's **name** and one **status line**, each cut with "�
 | Up, auto-share on its way / failed | `Running, making the link` / `No link: <reason>` | Open |
 | Up, not confirmed ready | `Slow: <reason>` | Open |
 | Crashed, start refused, or boot auto-start failed | `Failed: <reason>` | Start |
-| Broken manifest | `Failed: <what is wrong with it>` | none |
+| Broken manifest, down | `Failed: <what is wrong with it>` | none |
 | Source directory gone, still running | `Running, source removed` | Open |
-| Source directory gone, stopped | `Failed: its source was removed` | none |
+| Source directory gone, down | `Failed: its source was removed` | none |
 
 - **Dot:** a hollow grey ring for stopped, green for running, amber for starting or slow, a red square for failed. The words say the same.
 - **Worktrees** go by their branch, without code-conductor's fixed `code-conductor/` prefix (by their key when detached), with the project's name before the status.
-- **Several links:** a stopped app is one row. Once it can be opened it unfolds into a tinted group with a row and an **Open** per link. Of more than four links the first three show, with **Show N more links** / **Show fewer**.
+- **Several links:** a stopped app is one row. Once it can be opened it unfolds into a tinted group with a row and an **Open** per link. When there are many, the first few show, with **Show N more links** / **Show fewer** (`linksShown`, `frontend/src/lib/appList.ts`).
 - A start, its outcome (running, slow or crashed, with the reason), a refused start and a later crash are announced to screen readers, without the seconds.
 
 ### Sections
@@ -44,12 +44,12 @@ A row shows a dot, the app's **name** and one **status line**, each cut with "�
 
 ### Search
 
-**Find an app** looks in app names, branches and link names, in folded sections and among stopped worktrees too, ignoring case. The results are one section, **Found**. A matching link's name shows on the app's row; in a group of more than four links only the matching ones show. Clearing the search brings the sections back as they were.
+**Find an app** looks in app names, branches and link names, in folded sections and among stopped worktrees too, ignoring case. The results are one section, **Found**. A matching link's name shows on the app's row; in a group too long to show whole only the matching ones show. Clearing the search brings the sections back as they were.
 
 ### What moves, and when
 
-- **Rows keep their places** while apps start, stop, crash or are pinned elsewhere: only their text and buttons change. The order is worked out anew on a page load, on **Refresh**, when the search changes, and when you pin, unpin or reorder. An app that newly belongs in a section joins at its end.
-- **The row in use stays where it is on screen** when something above it grows or shrinks.
+- **Rows keep their places** while apps start, stop, crash or are pinned elsewhere: only their text and buttons change. The order is worked out anew on a page load, on a **Refresh** that brings a listing, when the search changes, and when you pin, unpin or reorder. An app that newly belongs in a section joins at its end.
+- **The row in use stays where it is on screen** when something above it grows or shrinks: the one just tapped, under the pointer or with the focus. With none in use the search and Refresh stay where they are while any part of them shows; once they are scrolled away, the first row or heading on screen does.
 - **A tap on a control that has only just arrived in its spot does nothing** for a moment (`HOLD_MS`, `frontend/src/lib/hold.ts`), so a double tap never presses what the first tap brought up.
 - A listing that arrives while a finger or a mouse button is down shows once it is lifted.
 
@@ -63,7 +63,7 @@ A row shows a dot, the app's **name** and one **status line**, each cut with "�
 
 - **Loading:** placeholder rows. If the first load fails, the reason with **Retry**.
 - **Nothing servable:** "No apps found. Add a .hub.json to a sibling project." **Nothing found:** "No app has that in its name, branch or links."
-- **A later refresh fails:** the list stays under an amber "Can't reach code-hub — showing data from HH:MM:SS" notice, which clears on the next successful refresh.
+- **A later refresh fails:** the list stays under an amber "Can't reach code-hub — showing data from HH:MM:SS" notice, which clears on the next successful refresh. It sticks to the foot of the screen, on an app's page and in Reorder too, so it shows at any scroll position and moves nothing.
 
 ### The line under the list
 
@@ -80,12 +80,12 @@ A row shows a dot, the app's **name** and one **status line**, each cut with "�
 
 ## Main button
 
-The one button of an app in the list, and of each link on its page. It follows the app's state in one place, at one size: **Start** (stopped, crashed), a **spinner** with nothing to press (starting, or a Start or Restart just asked for), **Open** (running, or slow). It is a dimmed **Open** when the app is up with no address to open.
+The one button of an app in the list, and of each link on its page. An app that is down and can't be started (source removed, broken manifest) has none, in either place. It follows the app's state in one place, at one size: **Start** (stopped, crashed), a **spinner** with nothing to press (starting, or a Start or Restart just asked for), **Open** (running, or slow). It is a dimmed **Open** when the app is up with no address to open.
 
 - Starting an app never opens it: Open appears when the app can be opened, and one more tap opens it.
 - A tap counts only once the button has shown the same action for a moment (`HOLD_MS`, `frontend/src/lib/hold.ts`), so a double tap on Start never opens the app. A held Enter counts once.
 - The keyboard focus stays on the button through all its states. When an app unfolds into its links, it goes to the first link's Open.
-- **Start** launches the app. It can't while the source is removed or the manifest is broken. An app with a fixed port (its Settings port, else the `port` in its `.hub.json`/registration) always comes up on that port, so its URL stays bookmarkable across restarts; if that port is busy the Start is **refused with an error** rather than quietly moving to a free one. (Worktrees always get a free port, so a worktree and its main checkout can run at the same time.)
+- **Start** launches the app. An app with a fixed port (its Settings port, else the `port` in its `.hub.json`/registration) always comes up on that port, so its URL stays bookmarkable across restarts; if that port is busy the Start is **refused with an error** rather than quietly moving to a free one. (Worktrees always get a free port, so a worktree and its main checkout can run at the same time.)
 - **Open** opens the link's primary address in a new tab: the one with the page's own host name when the listing has it, else the first (see [Links](#links)).
 
 ## The app's page
@@ -96,6 +96,7 @@ The one button of an app in the list, and of each link on its page. It follows t
 - **Pin** / **Unpin**, at the top right, for a project's main checkout other than the always-on one (see [Pins](#pins)).
 - **Title:** the app's name, its status, and when running the **port** (`:41051`). Under it a worktree's full **branch**, the app id (when it differs from the name), short commit sha, **edited X ago** (hover for the absolute time), **source removed** (still running but its directory is gone: it can still be stopped) and **always on**.
 - **Notices:**
+  - An app that is down with its source directory gone says "Its source was removed.", followed by why it ended when it crashed.
   - A crashed app (the start command never spawned, or exited, before or after the app was ready) shows why, and its log, opened at the end, with **Copy log**. It is plain text.
   - An app that is alive but not confirmed ready (the readiness limit passed, or the check failed) shows "Slow: <reason>. It is running and may still work.", with every control of a running app. Past the limit code-hub keeps checking; once the check passes the app reads Running on the next Refresh or tab return. A check that itself fails is not retried, and the app stays slow.
   - An app running an older commit than its checkout offers **Restart to update**.
@@ -128,7 +129,7 @@ The primary URL is chosen as follows, first match wins: while code-hub runs in a
   The panel shows the active mode ("via LAN" / "via public tunnel" / "via Tailscale Funnel · port <n> — public URL", or a no-auth note when the gate is off), the clean URL (plus any extra LAN URLs as secondary links), and — when authenticated — the **username** and **password** (each with a Copy button, shown as the Basic-Auth login, for curl/API clients and for a browser, which then stays logged in). Every Copy button reads **Copied** (or **Copy failed**, when the browser refuses clipboard access) for 1.5s. A **QR code** encodes the link (the token URL, or the plain URL while ungated) so scanning opens it directly; tapping it (or Tab to it and Enter) opens it enlarged in a **Scan to open** dialog with the share URL and an Open button, closed with Escape or the close button. Actions (bottom row): **Open**/**Copy**/**Edit**/**Unshare**. For a LAN share, **Edit** is always available, even while authentication is off — it's the only way to turn it back on. Its form shows an **Authentication** checkbox plus username/password fields (fields shown only when checked, pre-filled when auth is currently on — except a default password, see below); leaving the fields blank while turning auth on restores the share's existing, stable credentials instead of requiring new ones. An open form keeps what you typed, and its focus, through refreshes. Edit changes only that share, never the app's stored **default share login** (that lives in **Settings**, below). **Save** (the form's filled submit button; Enter in a field saves too, **Cancel** discards the form) applies the auth change first, then the credentials change (only if actually edited) — the share URL never changes. When LAN authentication is being turned off, Save skips the credentials change entirely. When the TLS toggle changes, Save re-shares first and then sends every typed field (edited or not) to the new share. For a tunnel or tailscale share (always gated), Edit shows only when authenticated and edits credentials only. Stopping an app ends its share; restarting it doesn't. Credentials persist server-side (in memory) for the life of the share — a page refresh re-reveals them (along with the links and QRs, rebuilt from the live proxy), nothing about a live share is written to disk (only a default share login, below, is stored); a code-hub restart ends the share entirely (re-share for a fresh URL, starting from the app's default login, else a fresh auto-generated password). A visitor who logged in with a **default share login** stays logged in once the app is shared again at the same address — not on cloudflared, whose address changes, and not with a generated password; it ends when the login changes or after 30 days away.
 - **Paused share** — a share outlives a Restart or a crash of its app (when it ends: `docs/protocol.md` → Paused shares). While its app isn't serving (starting, restarting, crashed, or not confirmed ready and not listening yet), the link stays but forwards nothing. "Listening" means the app's port has accepted a connection once: an app that stops listening while its process lives is not paused (see the README's trust model):
   - A visitor who isn't signed in gets the usual login refusal. One who is gets "This app is not running right now. It may be restarting; this page tries again by itself.", which reloads itself until the app is back, still signed in; anything but a page load gets the same as plain text. Open WebSockets close, and a page that reconnects gets its socket back.
-  - On a stopped or crashed app the page shows the share's URL with "Not running, so visitors see a 'not running' page. Start brings the same link back." and **Unshare**; the second sentence is left out while Start is disabled (source removed, broken manifest) and for a LAN share on the app's fixed port, which may be what keeps the app from starting. While the app is starting, or up with nothing listening, the normal panel says why the link isn't live yet.
+  - On a stopped or crashed app the page shows the share's URL with "Not running, so visitors see a 'not running' page. Start brings the same link back." and **Unshare**; the second sentence is left out while there is no Start (source removed, broken manifest) and for a LAN share on the app's fixed port, which may be what keeps the app from starting. While the app is starting, or up with nothing listening, the normal panel says why the link isn't live yet.
   - A LAN share on the app's fixed port keeps that port while paused. If the app now binds every interface it can't start; its error then says the share may be what holds the port, and that **Unshare** frees it.
   - A LAN share's fixed-port notice describes the moment it was shared: after a restart that changes which addresses the app binds, unshare and share again to check it anew.
 ### Settings
@@ -155,7 +156,7 @@ With two or more pins the Pinned heading has a **Reorder** button (two arrows). 
 - **Escape** cancels either kind of move, and so does moving the focus away during a keyboard move. Only a drop is saved, as one change.
 - The grip is dimmed and starts nothing while its app is busy and while a drop is being saved (every grip).
 - Rows glide to their new places, or jump there when the system asks for reduced motion.
-- A drop that is refused, such as for an app that another browser has unpinned, puts the row back, says why under the rows and reloads the list. An app unpinned elsewhere while it is being moved simply ends its move.
+- A drop that is refused, such as for an app that another browser has unpinned, puts the row back, says why in a notice at the foot of the screen, clear of that row, and reloads the list. The notice goes with **Dismiss** or the next drop. An app unpinned elsewhere while it is being moved simply ends its move.
 
 ## Direct links
 
