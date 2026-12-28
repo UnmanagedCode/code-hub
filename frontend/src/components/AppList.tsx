@@ -82,7 +82,8 @@ export function SessionRow({ list, current, onOpen, off = false }: RowProps & { 
   if (!app) return null;
   return (
     <section inert={off} className={cn(off && 'opacity-45')}>
-      <div data-still="section:session" className={cn(ROWS, 'mt-2.5 bg-accent [&_[role=group]]:bg-transparent')}>
+      {/* On this tint a filled row's small text is too faint in the muted colour. */}
+      <div data-still="section:session" className={cn(ROWS, 'mt-2.5 bg-accent [&_[role=group]]:bg-transparent [&_:is(:hover,:has(>[aria-current]))>[data-row]>.text-muted-foreground]:text-foreground')}>
         <h2 className="px-3.5 pt-2 text-[0.8125rem] text-accent-foreground">{sectionTitle(plan, section, 0)}</h2>
         {/* Of its own, so that the row is the first in it and has no line above. */}
         <div><Row key={app.id} app={app} list={list} current={current} onOpen={onOpen} /></div>
