@@ -782,10 +782,6 @@ async function launch(id, op) {
   // Before anything is stopped: a refusal here leaves a running app running.
   const { app, settings, fixedPort } = await resolveLaunch(id);
   refuseIfStopped();
-  if (op.reach) {
-    await op.reach.remember();
-    refuseIfStopped();
-  }
   const old = store.apps[id];
   if (old?.tunnel) op.hadShare = true; // a share that was coming up has landed since
   if (old && (old.tunnel || op.verb === 'restarting')) {
@@ -800,6 +796,11 @@ async function launch(id, op) {
     const holder = Object.values(store.apps).find((r) => r.port === fixedPort && state.pidAlive(r.pid));
     if (holder) throw portBusy({ holder: holder.id });
     if (!(await isPortFree(fixedPort, ownShareOnPort(old, fixedPort) ? '127.0.0.1' : undefined))) throw portBusy();
+  }
+  // Not before the last refusal ahead of the spawn: a refused start remembers nothing.
+  if (op.reach) {
+    await op.reach.remember();
+    refuseIfStopped();
   }
   let port = fixedPort ?? await allocatePort();
   refuseIfStopped();

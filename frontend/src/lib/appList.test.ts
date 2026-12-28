@@ -148,8 +148,8 @@ describe('rowStatus', () => {
     ['starting', { status: 'starting', startingForMs: 4000 }, 'starting', 'Starting'],
     ['ready', { status: 'ready' }, 'running', 'Running'],
     ['running, shared', { status: 'running', tunnel }, 'running', 'Shared, running'],
-    ['outdated', { status: 'running', outOfDate: true }, 'running', 'Running an older commit'],
-    ['outdated, shared', { status: 'running', outOfDate: true, tunnel }, 'running', 'Shared, running an older commit'],
+    ['outdated', { status: 'running', outOfDate: true }, 'running', 'Older commit, running'],
+    ['outdated, shared', { status: 'running', outOfDate: true, tunnel }, 'running', 'Older commit, running'],
     ['auto-share pending', { status: 'running', autoShareStatus: 'pending' }, 'running', 'Making link'],
     ['auto-share failed', { status: 'running', autoShareStatus: 'failed', autoShareError: 'no answer' }, 'running', '[No link]'],
     ['slow', { status: 'unconfirmed', error: 'no answer from /up after 30s' }, 'slow', '[Slow]: no answer from /up after 30s'],
@@ -165,6 +165,18 @@ describe('rowStatus', () => {
   ])('%s', (_, over, state, text, { error, busy } = {}) => {
     const s = rowStatus(app(over), { error, busy, now: NOW });
     expect([s.state, [s.mark && `[${s.mark}]`, s.text].filter(Boolean).join(': ')]).toStrictEqual([state, text]);
+  });
+  // Invariant: that an app is outdated comes first, however it is shared and whichever device asks.
+  it.each<[string, Partial<App>, { error?: ActionError }?]>([
+    ['link made', { here: far({ link: 'wait' }) }],
+    ['link failed', { here: far({ linkError: 'no cloudflared' }) }],
+    ['link refused', { here: far() }, { error: { action: 'share', text: 'refused' } }],
+    ['not shared', { here: far() }],
+    ['network only', { here: far(), tunnel: { ...tunnel, kind: 'lan' } }],
+    ['shared', { here: far({ link: 'yes' }), tunnel }],
+    ['auto-share pending', { autoShareStatus: 'pending' }],
+  ])('outdated, %s', (_, over, { error } = {}) => {
+    expect(rowStatus(app({ status: 'running', outOfDate: true, ...over }), { error, now: NOW })).toMatchObject({ mark: null, text: 'Older commit, running' });
   });
   // Invariant: on a device that needs a link, a running app's row says whether there is one that opens here, the word that matters first.
   it.each<[string, Partial<App['here']>, Partial<App>, string, { error?: ActionError; busy?: BusyAction }?]>([

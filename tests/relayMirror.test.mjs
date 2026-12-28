@@ -13,12 +13,11 @@ import * as bridgeForward from '../src/bridgeForward.js';
 import { unregisterInMemory } from '../src/projects.js';
 import {
   requirePython, startRelay, canConnect, waitFor, useConductorOverlay, resetConductorOverlay,
-  mkRoot, rmRoot, mkProject, fakeAppCmd, fakeCloudflaredBin, fakeTailscaleBin, ALT_LOOPBACK, altLoopbackBindable, listeningAddrs,
+  mkRoot, rmRoot, mkProject, fakeAppCmd, fakeCloudflaredBin, fakeTailscaleBin, ALT_LOOPBACK, altLoopbackBindable, listeningAddrs, pidAlive,
 } from './helpers.mjs';
 import * as loopbackMirror from '../src/loopbackMirror.js';
 import { storeRoot } from '../src/projects.js';
 import { spawn } from 'node:child_process';
-import { startFakeRelay } from './fixtures/fake-relay.mjs';
 import net from 'node:net';
 
 // Loopback mirrors (S10): every running app's port, mirrored onto the host's
@@ -344,37 +343,35 @@ for (const shared of [true, false]) {
   test(`M12: a restart during a listing's wait for the mirror keeps the ${shared ? 'shared' : 'unshared'} app`, async (t) => {
     process.env.CODEHUB_CLOUDFLARED_BIN = fakeCloudflaredBin;
     process.env.CODEHUB_TAILSCALE_BIN = fakeTailscaleBin;
-    _setEnvironmentProbe(() => 'container');
-    _setBridgeProbe(() => null);
-    hostRelay._setLoopbackDialHost('127.0.0.1');
-    relayStore._setHostPollMs(50);
     const root = await mkRoot();
     await mkProject(root, 'app', { start: fakeAppCmd() });
     await appManager.init();
-    await hostRelay.init();
-    const relay = await startFakeRelay({ root, autoStatus: false }); // never reports on a mirror
+    const groups = []; // what a lost record would leave behind
+    let arrive, release;
+    const waiting = new Promise((r) => { arrive = r; });
+    const held = new Promise((r) => { release = r; });
     t.after(async () => {
+      release();
+      loopbackMirror._setReady(null);
       await appManager.stop('app').catch(() => {});
-      hostRelay.stop();
-      _setEnvironmentProbe(null);
-      _setBridgeProbe(null);
-      hostRelay._setLoopbackDialHost(null);
-      await relay.close();
+      for (const pid of groups) { try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ } }
       await rmRoot(root);
     });
-    await waitFor(() => hostRelay.status().state === 'up', { timeout: 4000 });
-    await startApp();
+    groups.push((await appManager.start('app')).pgid);
+    await appManager.awaitSettled('app');
     const link = shared ? (await appManager.share('app', { mode: 'tunnel' })).url : null;
-    let over = false;
-    const listing = appManager.list({ pageHost: 'localhost' }).finally(() => { over = true; });
-    await appManager.restart('app');
-    assert.equal(over, false, 'the listing was still waiting');
+    if (shared) groups.push(appManager._record('app').tunnel.pid);
+    loopbackMirror._setReady(() => { arrive(); return held; });
+    const listing = appManager.list({ pageHost: 'localhost' });
+    await waiting;
+    const { pid, pgid } = await appManager.restart('app');
+    groups.push(pgid);
+    release();
     await listing;
-    const { pid } = appManager._record('app');
     const app = (await appManager.list()).apps.find((a) => a.id === 'app');
     assert.notEqual(app.status, 'stopped');
     assert.equal(app.tunnel?.url ?? null, link);
     await appManager.stop('app');
-    await waitFor(() => { try { process.kill(pid, 0); return false; } catch { return true; } });
+    await waitFor(() => !pidAlive(pid));
   });
 }

@@ -61,7 +61,7 @@ export function choices(ways: Way[], about: Question['about'], funnelPorts: Funn
   }));
 }
 
-/** What a choice for now changes for others, and why the remembered way doesn't do. */
+/** Why the server asks, unless the rest says it; what a choice for now changes for others; and why the remembered way doesn't do. */
 export function questionNotices(app: App, project: string, reason?: string): string[] {
   const { openVia, link } = app.here;
   const problem = openVia && problemOf(app, openVia.mode);
@@ -74,6 +74,6 @@ export function questionNotices(app: App, project: string, reason?: string): str
   if (openVia && (problem || app.tunnel)) {
     said.push(`${project} is set to ${WAY_NAME[openVia.mode]}${problem ? `, but ${problem}` : '.'} Your choice replaces that for the project and all its worktrees, on every device.`);
   }
-  if (reason && !said.length) said.push(reason);
-  return said;
+  const told = !reason || said.some((n) => n.includes(reason)) || (app.tunnel && reason.includes(app.tunnel.url));
+  return told ? said : [reason, ...said];
 }

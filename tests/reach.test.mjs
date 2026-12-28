@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { createServer } from '../server.js';
@@ -187,6 +188,58 @@ test('no usable way: ASK, nothing started, the answer unchanged', async (t) => {
   assert.equal((await h.app()).status, 'stopped');
   assert.equal((await h.reach({ mode: 'pigeon' })).status, 400);
   assert.equal((await h.reach({ mode: 'tunnel' }, 'nope')).status, 404);
+});
+
+// Invariant: of two choices at once one is used and the other is asked about again, whether the app is up or down: one
+// start, one link, and the way that made it remembered.
+for (const up of [true, false]) {
+  test(`two choices at once, the app ${up ? 'up' : 'down'}: one is used`, async (t) => {
+    const h = await boot(t);
+    if (up) await h.started();
+    const modes = ['tunnel', 'tailscale'];
+    const results = await Promise.allSettled(modes.map((mode) => appManager.reach('app', { mode }, { pageHost: FAR })));
+    const used = results.findIndex((r) => r.status === 'fulfilled');
+    const other = results[1 - used];
+    assert.equal(other?.reason?.code, 'ASK');
+    await h.settled();
+    assert.equal((await h.app()).tunnel.kind, modes[used]);
+    assert.equal((await h.stored()).mode, modes[used]);
+  });
+}
+
+// Invariant: a choice whose start is refused is not remembered, so the next tap asks again.
+test('a refused start remembers nothing', async (t) => {
+  const h = await boot(t);
+  const manifest = path.join(h.root, 'app', '.hub.json');
+  const holder = net.createServer();
+  await new Promise((r) => holder.listen(0, '0.0.0.0', r));
+  t.after(() => holder.close());
+  for (const [body, status] of [
+    ['not json', 400],
+    [JSON.stringify({ start: fakeAppCmd(), port: holder.address().port }), 409],
+  ]) {
+    await fs.writeFile(manifest, body);
+    const refused = await h.reach({ mode: 'tunnel' });
+    assert.equal(refused.status, status, JSON.stringify(refused.body));
+    assert.notEqual(refused.body.code, 'ASK');
+    assert.equal(await h.stored(), null);
+    assert.equal((await h.app()).status, 'stopped');
+  }
+});
+
+// Invariant: a start for a choice waits for it to be stored: where it can't be, nothing is started.
+test('a choice that can\'t be stored starts nothing', async (t) => {
+  const h = await boot(t);
+  quiet(t);
+  const { rename } = fs;
+  t.mock.method(fs, 'rename', async (from, to) => {
+    if (path.basename(to) === 'app-settings.json') throw new Error('disk full');
+    return rename(from, to);
+  });
+  const refused = await h.reach({ mode: 'tunnel' });
+  assert.equal(refused.status, 500);
+  assert.equal(appManager._record('app'), undefined);
+  assert.equal((await h.app()).status, 'stopped');
 });
 
 // Invariant: only a choice made just now ends a link that others may be using.

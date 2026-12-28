@@ -40,3 +40,9 @@ it('says how the link goes on a device that needs one', () => {
   expect(announcement(web({ status: 'starting' }), up({}))).toBe('web is running: not shared');
   expect(announcement(web({ status: 'starting' }), web({ status: 'running', here: far(), tunnel: shared('https://192.0.2.1:5001', { kind: 'lan' }) }))).toBe('web is running: network only');
 });
+// Invariant: an outdated app is said to be, in the row's word, before how its link goes.
+it('says that an app is outdated, and its link', () => {
+  const old = (over: Partial<App>) => web({ status: 'running', outOfDate: true, ...over });
+  expect(announcement(web({ status: 'running' }), old({}))).toBe('web is running: older commit');
+  expect(announcement(old({ here: far({ link: 'yes' }) }), old({ here: far({ link: 'wait' }) }))).toBe('web is running: older commit, making link');
+});

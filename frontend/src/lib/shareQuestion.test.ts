@@ -84,4 +84,18 @@ describe('questionNotices', () => {
   it('gives the reason of the server', () => {
     for (const h of [{}, via('tailscale')]) expect(said(h, {}, 'No free port.')).toStrictEqual(['No free port.']);
   });
+  // Invariant: why a choice was refused is told first, whatever else there is to say.
+  it('a refusal beside other notices', () => {
+    const busy = 'It is already starting, so your choice was not used.';
+    const tunnel = shared('https://s.example');
+    for (const [h, over] of [[{}, { tunnel }], [{ ...via('lan'), ...without('lan') }, {}]] as [Partial<Here>, Partial<App>][]) {
+      expect(said(h, over, busy)).toStrictEqual([busy, ...said(h, over)]);
+    }
+  });
+  // Invariant: a reason that a notice gives already isn't said twice.
+  it('a reason that is told already', () => {
+    const tunnel = shared('https://s.example');
+    expect(said({}, { tunnel }, 'It already has a link: https://s.example')).toHaveLength(1);
+    expect(said({ ...via('lan'), ...without('lan') }, {}, 'It is off.')).toHaveLength(1);
+  });
 });

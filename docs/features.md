@@ -10,14 +10,15 @@ Top to bottom: the search with **Refresh** beside it, the sections, and one quie
 
 ### Rows
 
-A row shows a dot, the app's **name** and one **status line**, each cut with "…" where it doesn't fit; the app's page shows them whole. What a running app's line says of its link starts with the word that matters, and a worktree's project comes after it, so it can be read on a narrow screen. Tapping the row opens the app's page. The **main button** at its right starts or opens the app (see [Main button](#main-button)).
+A row shows a dot, the app's **name** and one **status line**, each cut with "…" where it doesn't fit; the app's page shows them whole. Where a running app is outdated or needs a link, the line starts with the word that matters, and a worktree's project comes after it, so it can be read on a narrow screen. Tapping the row opens the app's page. The **main button** at its right starts or opens the app (see [Main button](#main-button)).
 
 | State | Status line | Button |
 |---|---|---|
 | Stopped | `Edited 9h ago` (`Not running` without a commit date), with ` · 3 links` when there are several | Start |
 | Stopped, its share kept | `Not running, shared` | Start |
 | Starting or restarting | `Starting, 4 s`, counting | spinner |
-| Up | `Running`, or `Running an older commit` (git HEAD moved since the start); shared: `Shared, running`, or `Shared, running an older commit` | Open |
+| Up | `Running`; shared: `Shared, running` | Open |
+| Up, git HEAD moved since the start | `Older commit, running`, whatever its share or link is: the app's page tells that | as in the other rows |
 | Up, auto-share on its way / failed | `Making link` / `No link` | Open |
 | Up, and this device [can't reach it](#from-another-device) | `Making link` / `No link` / `Not shared, running` / `Network only, running` | spinner / Share / Share / Share |
 | The same, with a link that opens here | `Shared, running` | Open |
@@ -29,9 +30,9 @@ A row shows a dot, the app's **name** and one **status line**, each cut with "�
 
 - **Dot:** a hollow grey ring for stopped, green for running, amber for starting or slow, a red square for failed. The words say the same.
 - **No link:** the app's page says why.
-- **Worktrees** go by their branch, without code-conductor's fixed `code-conductor/` prefix (by their key when detached), with the project's name before the status, or after it where that is about a failure or a link.
+- **Worktrees** go by their branch, without code-conductor's fixed `code-conductor/` prefix (by their key when detached), with the project's name before the status, or after it where that is about a failure, a link or an older commit.
 - **Several links:** a stopped app is one row. Once it can be opened it unfolds into a tinted group with a row and an **Open** per link. When there are many, the first few show, with **Show N more links** / **Show fewer** (`linksShown`, `frontend/src/lib/appList.ts`).
-- A start, its outcome (running, slow or crashed, with the reason), how the link this device needs goes, a refused start and a later crash are announced to screen readers, without the seconds.
+- A start, its outcome (running, slow or crashed, with the reason), how the link this device needs goes, that it runs an older commit, a refused start and a later crash are announced to screen readers, without the seconds.
 
 ### Sections
 
@@ -114,8 +115,8 @@ The first **Start** or **Share** on such a device asks **"This device can't reac
 
 - A way that can't work now is off and says why.
 - **The project remembers the choice**, for all its worktrees and every device, and doesn't ask again. **Start without sharing** (an app that is down) is not remembered. **Cancel** changes nothing.
-- It asks again, with the reason, when the remembered way can't work or when the app already has a link that is of no use on this device. It names that link: choosing ends it. **A choice ends only the link that the question named:** when another tab or device has shared the app meanwhile, code-hub asks again and names the new link. A listing that arrives while the question is open updates it; the ways stay where they are on screen, and take no tap for a moment. A remembered way never ends a link by itself, and code-hub never switches to another way by itself.
-- A choice made while the app is being started or its link made for someone else isn't used or remembered: the question returns and says so.
+- It asks again, with the reason first, when the remembered way can't work or when the app already has a link that is of no use on this device. It names that link: choosing ends it. **A choice ends only the link that the question named:** when another tab or device has shared the app meanwhile, code-hub asks again and names the new link. A listing that arrives while the question is open updates it. After any change in it, nothing in it takes a tap for a moment (`CHANGED_HOLD_MS`, `frontend/src/lib/hold.ts`), and a new warning brings it back to its top, so that the warning can be read from its start. A remembered way never ends a link by itself, and code-hub never switches to another way by itself.
+- A choice made while the app is being started or its link made for someone else isn't used or remembered: the question returns and says so. A choice whose start is refused (a busy port, a broken manifest) isn't remembered either.
 - Only a tap on a device that needs it uses the choice. A start on the computer itself, by MCP or at boot shares nothing because of it. An auto-share that gives this device a link is used as it is.
 - At one of the machine's own addresses only a running app can tell whether it is reachable, so a first Start there is a plain one; Open or Share follows. With a remembered way the app is shared only if it turns out unreachable.
 - **A new cloudflared address** takes a while to answer. Until it does the button is a spinner. When it doesn't in time the row says `No link` and the app's page "No link: the new address doesn't answer yet"; the share stays, and **Share** checks the same address again.

@@ -1,4 +1,5 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { createPortal } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
@@ -184,6 +185,28 @@ describe('in the app', () => {
     await screen.findByRole('group', { name: 'web, 4 links' });
     await waitFor(() => expect(list.top(row('web'))).toBe(top));
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  // Invariant: a choice made by the keyboard is none on the list either: the row the question was about stays where it was.
+  it('a choice by the keyboard: its row stays', async () => {
+    const { list, routes, set } = await mount([app({ id: 'web', routes: links('web', 4), here: far() }), ...many(12), app({ id: 'above', routes: links('above', 4) })], ['above', 'web']);
+    routes['POST api/apps/web/reach'] = () => {
+      set('above', { status: 'running' });
+      set('web', { status: 'running', here: far({ link: 'yes' }), tunnel: shared('https://s.example', {}, '/1', '/2', '/3', '/4') });
+      return json({ id: 'web' });
+    };
+    const user = userEvent.setup();
+    const start = button('Start web');
+    act(() => { start.focus(); });
+    await user.keyboard('{Enter}');
+    const dialog = await screen.findByRole('dialog');
+    passHold();
+    const top = list.top(row('web'));
+    act(() => { within(dialog).getByRole('button', { name: /new address each time/ }).focus(); });
+    await user.keyboard('{Enter}');
+    await screen.findByRole('group', { name: 'web, 4 links' });
+    await screen.findByRole('group', { name: 'above, 4 links' });
+    expect(list.top(row('web'))).toBe(top);
   });
 
   // Invariant: folding a section, the last one too, leaves its heading under the finger, though the page gets shorter.

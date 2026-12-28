@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@/App';
+import { CHANGED_HOLD_MS, HOLD_MS } from '@/lib/hold';
 import { app, far, isOff, json, listing, passHold, shared, stopClock, stubFetch } from '@/test/fixtures';
 import type { App as AppT } from '@/lib/types';
 
@@ -27,6 +28,8 @@ async function load(first: AppT, more: Parameters<typeof stubFetch>[0] = {}) {
   const writes = () => stub.calls.filter((c) => c.method !== 'GET').map((c) => [c.method, c.url, c.body]);
   return { ...stub, user, page, writes };
 }
+/** Past the hold after a change in an open question. */
+const passChange = () => { for (let t = 0; t <= CHANGED_HOLD_MS; t += HOLD_MS) passHold(); };
 const dialog = () => screen.findByRole('dialog');
 const gone = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
@@ -79,32 +82,51 @@ describe('asked for now', () => {
     await gone();
     expect(writes()).toStrictEqual([]);
   });
-  // Invariant: a link made elsewhere while the question is open is told in it. The options keep their place, a tap meant for
-  // the question as it was does nothing, and a choice after it names that link as the one it ends.
+  // Invariant: a link made elsewhere while the question is open is told in it, read from the start, a scrolled question too.
+  // A tap meant for the question as it was does nothing, and a choice after it names that link as the one it ends.
   it('a link made meanwhile: told, and named by the choice', async () => {
     const { user, page, routes, writes } = await load(web({ status: 'running' }));
     await user.click(within(page).getByRole('button', { name: /^Share web / }));
     const d = await dialog();
-    const option = within(d).getByRole('button', { name: TUNNEL });
-    // Each notice pushes what is below it down.
-    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      if (!d.contains(this) || this === d) return new DOMRect(0, 200, 300, 400);
-      const margin = d.getAnimations().map((a) => parseFloat(String((a.effect as KeyframeEffect).getKeyframes()[0].marginTop ?? '0'))).reduce((a, b) => a + b, 0);
-      return new DOMRect(0, 300 + 60 * d.querySelectorAll('[role=alert]').length + margin - d.scrollTop, 300, 50);
-    });
-    const top = option.getBoundingClientRect().top;
     passHold();
+    d.scrollTop = 50;
     const url = 'https://s.example';
     routes['GET api/apps'] = listing([web({ status: 'running', here: far({ link: 'yes' }), tunnel: shared(url) })]);
     await tabReturn();
     expect((await within(d).findByRole('alert')).textContent).toContain(url);
-    expect(option.getBoundingClientRect().top).toBe(top);
+    expect(d.scrollTop).toBe(0);
+    const option = within(d).getByRole('button', { name: TUNNEL });
     await user.click(option);
     expect(writes()).toStrictEqual([]);
-    passHold();
+    passChange();
     await user.click(option);
     await gone();
     expect(writes()).toStrictEqual([['POST', 'api/apps/web/reach', { mode: 'tunnel', ends: url }]]);
+  });
+  // Invariant: whatever changes in the question, or moves it, no control in it nor a press beside it counts for a moment.
+  it.each<[string, (routes: Record<string, unknown>) => unknown]>([
+    ['an option\'s text', (routes) => {
+      routes['GET api/apps'] = listing([web()], { funnelPorts: [443, 8443, 10000].map((port) => ({ port, holder: 'other' })) });
+      return tabReturn();
+    }],
+    ['the window\'s size', () => act(() => { window.dispatchEvent(new Event('resize')); })],
+  ])('%s changes: taps are held', async (_, change) => {
+    const { user, page, routes, writes } = await load(web());
+    await user.click(within(page).getByRole('button', { name: 'Start' }));
+    const d = await dialog();
+    passHold();
+    await change(routes);
+    const controls = within(d).getAllByRole('button');
+    expect(controls.length).toBeGreaterThan(4);
+    for (const b of controls) await user.click(b);
+    fireEvent.pointerDown(document.body, { pointerType: 'mouse' });
+    fireEvent.click(document.body);
+    expect(screen.queryByRole('dialog')).toBe(d);
+    expect(writes()).toStrictEqual([]);
+    passChange();
+    await user.click(within(d).getByRole('button', { name: TUNNEL }));
+    await gone();
+    expect(writes()).toHaveLength(1);
   });
   // Invariant: where the server knows of a link that the question didn't, it asks again: with the notice, and by the listing that has it.
   it('a choice refused for a link made meanwhile: asks again, naming it', async () => {
@@ -185,6 +207,19 @@ describe('asked for the project', () => {
     await user.click(within(d).getByRole('button', { name }));
     await gone();
     expect(writes()).toStrictEqual([['PUT', 'api/apps/web/open-via', { mode }]]);
+  });
+  // Invariant: the way that another device sets meanwhile shows, and a tap meant for the question as it was does nothing.
+  it('set elsewhere meanwhile: taps are held', async () => {
+    const { user, page, routes, writes } = await load(web());
+    await user.click(within(page).getByRole('button', { name: change }));
+    const d = await dialog();
+    passHold();
+    routes['GET api/apps'] = listing([web({ here: far({ openVia: { mode: 'tailscale' } }) })]);
+    await tabReturn();
+    await waitFor(() => expect(within(d).getByRole('button', { name: /same address/ }).getAttribute('aria-pressed')).toBe('true'));
+    await user.click(within(d).getByRole('button', { name: TUNNEL }));
+    expect(writes()).toStrictEqual([]);
+    expect(screen.queryByRole('dialog')).toBe(d);
   });
   // Invariant: a refusal shows in the dialog, which stays.
   it('refused: says so in place', async () => {
