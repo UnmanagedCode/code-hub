@@ -10,6 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useHub } from '@/hub';
 import { sectionCounts, sectionTitle, type Section } from '@/lib/appList';
 import { listView } from '@/lib/appView';
+import type { App } from '@/lib/types';
 import type { AppListState } from '@/lib/useAppList';
 import { cn } from '@/lib/utils';
 
@@ -54,10 +55,47 @@ export function ListTop({ find, setFind, off = false }: Pick<AppListState, 'find
   );
 }
 
-/** The apps, in sections, with the search over them. `current`: the app whose page shows beside it. */
-export function AppList({ list, closed, current, onToggleSection, onOpen, onReorder }: {
-  list: AppListState; closed: ReadonlySet<string>; current: string | null; onToggleSection: (id: string) => void; onOpen: (id: string) => void; onReorder: () => void;
+/** What every row of the list needs. `current`: the app whose page shows beside it. */
+interface RowProps {
+  list: AppListState;
+  current: string | null;
+  onOpen: (id: string) => void;
+}
+
+const Row = ({ app, list, current, onOpen }: RowProps & { app: App }) => (
+  <AppRow
+    app={app}
+    current={app.id === current}
+    find={list.find}
+    allLinks={list.allLinks.has(app.id)}
+    onToggleLinks={() => list.toggleLinks(app.id)}
+    onOpen={() => onOpen(app.id)}
+  />
+);
+
+/** The worktree of the session open in code-conductor, over the sections. `off` while the pins are reordered. */
+export function SessionRow({ list, current, onOpen, off = false }: RowProps & { off?: boolean }) {
+  const apps = useHub().data?.apps;
+  const plan = list.plan ?? [];
+  const section = plan.find((s) => s.id === 'session');
+  const app = section && apps?.find((a) => a.id === section.ids[0]);
+  if (!app) return null;
+  return (
+    <section inert={off} className={cn(off && 'opacity-45')}>
+      <div data-still="section:session" className={cn(ROWS, 'mt-2.5 bg-accent [&_[role=group]]:bg-transparent')}>
+        <h2 className="px-3.5 pt-2 text-[0.8125rem] text-accent-foreground">{sectionTitle(plan, section, 0)}</h2>
+        {/* Of its own, so that the row is the first in it and has no line above. */}
+        <div><Row key={app.id} app={app} list={list} current={current} onOpen={onOpen} /></div>
+      </div>
+    </section>
+  );
+}
+
+/** The apps, in sections, with the search over them. */
+export function AppList({ closed, onToggleSection, onReorder, ...row }: RowProps & {
+  closed: ReadonlySet<string>; onToggleSection: (id: string) => void; onReorder: () => void;
 }) {
+  const { list } = row;
   const hub = useHub();
   const apps = hub.data?.apps ?? [];
   const state = listView({ loaded: !!hub.data, error: hub.error, apps });
@@ -84,17 +122,7 @@ export function AppList({ list, closed, current, onToggleSection, onOpen, onReor
         />
         {open && (
           <div className={ROWS}>
-            {inIt.map((app) => (
-              <AppRow
-                key={app.id}
-                app={app}
-                current={app.id === current}
-                find={list.find}
-                allLinks={list.allLinks.has(app.id)}
-                onToggleLinks={() => list.toggleLinks(app.id)}
-                onOpen={() => onOpen(app.id)}
-              />
-            ))}
+            {inIt.map((app) => <Row key={app.id} app={app} {...row} />)}
           </div>
         )}
       </section>
@@ -106,7 +134,7 @@ export function AppList({ list, closed, current, onToggleSection, onOpen, onReor
       <ListTop find={list.find} setFind={list.setFind} />
       {(state === 'loading' || state === 'error') && <NoListing />}
       {state === 'empty' && <p className="py-8 text-center text-sm text-muted-foreground">No apps found. Add a .hub.json to a sibling project.</p>}
-      {state === 'list' && (plan.length ? plan.map(section)
+      {state === 'list' && (plan.length ? plan.map((s) => (s.id === 'session' ? <SessionRow key={s.id} {...row} /> : section(s)))
         : <p className="py-8 text-center text-sm text-muted-foreground">No app has that in its name, branch or links.</p>)}
       <ListFooter />
       <FootNotices />

@@ -13,6 +13,9 @@
     "category": "Runtime & systems",
     "icon": "rocket"
   },
+  "menuItems": [
+    { "label": "Show app", "scope": "worktree", "path": "/" }
+  ],
   "mcp": {
     "endpoint": "/api/mcp",
     "scope": "project",

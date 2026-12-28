@@ -6,7 +6,7 @@ import { App } from '@/App';
 import { HoldStill } from './HoldStill';
 import type { App as AppT } from '@/lib/types';
 import { CLOSED_SECTIONS_KEY } from '@/lib/useClosedSections';
-import { app, fakeList, far, json, link, listing, passHold, rows, says, setWidth, shared, stopClock, stubFetch } from '@/test/fixtures';
+import { app, fakeCc, fakeList, far, json, link, listing, passHold, rows, says, setWidth, shared, stopClock, stubFetch, worktree } from '@/test/fixtures';
 
 // The clicks that reached a link. It ends them all: happy-dom would load the app.
 let followed: string[] = [];
@@ -943,5 +943,72 @@ describe('a page beside the list', () => {
     expect(scroller('page').matches('[data-scroll]')).toBe(to > 900);
     expect(screen.getByRole('heading', { name: 'Process' })).toBe(process);
     expect(list.top(process)).toBe(40);
+  });
+});
+
+describe('a change of the open session', () => {
+  const up = { status: 'running' } as const;
+  async function mount(first: string, extra: AppT[] = []) {
+    const cc = fakeCc();
+    const tell = (key: string) => act(async () => cc.tell({ project: 'web', worktree: key }));
+    const apps = [app({ id: 'web' }), worktree('web:old', { ...up, routes: links('old', 1) }), worktree('web:new'), ...extra];
+    const { calls } = stubFetch({ 'GET api/apps': listing(apps), 'POST api/apps/web%3Anew/start': () => new Promise<Response>(() => {}) });
+    const list = fakeList();
+    stopClock();
+    await tell(first);
+    render(<App />);
+    await waitFor(() => expect(rows()[0]).toBe(`web:${first}`));
+    passHold();
+    return { list, tell, posts: () => calls.filter((c) => c.method === 'POST').map((c) => c.url) };
+  }
+  const rest = (n: number) => Array.from({ length: n }, (_, i) => app({ id: `x${i}`, lastCommitAt: new Date(Date.UTC(2026, 0, 28 - i)).toISOString() }));
+
+  // Invariant: a tap meant for the old top row, just after the change, presses nothing; after the hold it is the new one's.
+  it('a tap where the old row\'s button was', async () => {
+    const { list, tell, posts } = await mount('old');
+    const { x, y } = list.middle(screen.getByRole('link', { name: /old$/ }));
+    await tell('new');
+    expect(list.at(x, y)).toBe(button(/^Start .*new$/));
+    act(() => { list.tap(x, y); });
+    expect([posts(), followed]).toStrictEqual([[], []]);
+    passHold();
+    act(() => { list.tap(x, y); });
+    expect(posts()).toStrictEqual(['api/apps/web%3Anew/start']);
+    expect(followed).toStrictEqual([]);
+  });
+
+  // Invariant: with the search on screen the list doesn't scroll, though the pointer was last over the row that moved down.
+  it('the pointer over the old row', async () => {
+    const { list, tell } = await mount('old', rest(12));
+    const { x, y } = list.middle(row('web:old'));
+    act(() => { window.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: y, buttons: 0 })); });
+    const top = list.top(row('web:old'));
+    await tell('new');
+    expect(window.scrollY).toBe(0);
+    expect(list.top(row('web:new'))).toBe(top);
+    expect(list.top(row('web:old'))).toBeGreaterThan(top);
+  });
+
+  // Invariant: with the search scrolled away, the first row on screen that stays in its section stays where it is, whatever the pointer is over.
+  it('a scrolled list', async () => {
+    const { list, tell } = await mount('new', rest(16));
+    window.scrollTo(0, 400);
+    const first = rows().find((id) => list.top(row(id!)) >= 0)!;
+    const at = list.middle(row('x9'));
+    act(() => { window.dispatchEvent(new PointerEvent('pointermove', { clientX: at.x, clientY: at.y, buttons: 0 })); });
+    const top = list.top(row(first));
+    await tell('old');
+    expect(list.top(row(first))).toBe(top);
+  });
+
+  // Invariant: when the focused row's control goes, the focus is handed on only while this page has it: it is never taken from cc.
+  it.each([true, false])('the focus (the page has it: %s)', async (has) => {
+    const { tell } = await mount('old');
+    act(() => { row('web:old').focus(); });
+    vi.spyOn(document, 'hasFocus').mockReturnValue(has);
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    await tell('new');
+    if (has) expect(row('web:old').closest('[data-still]')!.contains(document.activeElement)).toBe(true);
+    else expect(focus).not.toHaveBeenCalled();
   });
 });

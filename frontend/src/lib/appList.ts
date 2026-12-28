@@ -5,9 +5,9 @@ import { appLabel, canStart, failure, isUp, linkUnsure, relativeTime } from './a
 import { visiblePins } from './pins';
 import type { App, Route } from './types';
 
-export type SectionId = 'pinned' | 'running' | 'rest' | 'found';
+export type SectionId = 'session' | 'pinned' | 'running' | 'rest' | 'found';
 /** Section ids in list order. `found` stands alone. */
-const ORDER: SectionId[] = ['pinned', 'running', 'rest', 'found'];
+const ORDER: SectionId[] = ['session', 'pinned', 'running', 'rest', 'found'];
 
 /** A section and the ids of its apps, as they are on screen. */
 export interface Section {
@@ -55,10 +55,14 @@ export function linkHits(app: Pick<App, 'routes'>, find: string): Route[] {
   return want ? app.routes.filter((r) => has(r.name, want)) : [];
 }
 
-/** The list worked out from nothing but the listing, the search text and the refused starts. */
-export function planList(apps: App[], pins: string[], find: string, errors: Errors): Plan {
+/**
+ * The list worked out from nothing but the listing, the search text, the refused starts and `session`, the app id of the
+ * open session's worktree. That one is on top whatever its state; any other id there changes nothing.
+ */
+export function planList(apps: App[], pins: string[], find: string, errors: Errors, session: string | null = null): Plan {
   const pinned = visiblePins(apps, pins);
-  const others = apps.filter((a) => !pinned.includes(a.id));
+  const top = apps.filter((a) => a.isWorktree && a.id === session).map((a) => a.id);
+  const others = apps.filter((a) => !pinned.includes(a.id) && !top.includes(a.id));
   // A broken manifest or a removed source is no event: such an app has its place among the rest.
   const live = others.filter((a) => a.status !== 'stopped' || errors[a.id]?.action === 'start' || errors[a.id]?.action === 'restart' || a.autoStartError);
   const rank = (a: App) => (a.alwaysOn ? 9 : RANK[rowState(a, errors[a.id])]);
@@ -66,6 +70,7 @@ export function planList(apps: App[], pins: string[], find: string, errors: Erro
   const down = others.filter((a) => !live.includes(a)).sort(byEdit);
   const listed = (a: App) => !a.isWorktree || !mains.has(a.project);
   const plan: Plan = [
+    { id: 'session', ids: top },
     { id: 'pinned', ids: pinned },
     { id: 'running', ids: live.sort((a, b) => rank(a) - rank(b) || byEdit(a, b)).map((a) => a.id) },
     { id: 'rest', ids: down.filter(listed).map((a) => a.id) },
@@ -85,11 +90,12 @@ export const sectionOf = (plan: Plan, id: string) => plan.find((s) => s.ids.incl
 /**
  * The plan on screen after a new listing: every app that is still there keeps its place, and one that `fresh` lists and
  * the plan doesn't goes last in its section. An app of `moved` leaves for the section that `fresh` has it in, if that is
- * another one: for its end, or among the rest for its place by last edit. The same object when nothing changed.
+ * another one: for its end, or among the rest for its place by last edit. So do the worktree of the session that was open
+ * and that of the one open now. The same object when nothing changed.
  */
 export function keepPlan(plan: Plan, fresh: Plan, apps: App[], moved: string[] = []): Plan {
   const there = new Set(apps.map((a) => a.id));
-  const leaving = new Set(moved.filter((id) => sectionOf(plan, id) !== sectionOf(fresh, id)));
+  const leaving = new Set([...moved, ...idsOf(plan, 'session'), ...idsOf(fresh, 'session')].filter((id) => sectionOf(plan, id) !== sectionOf(fresh, id)));
   const shown = new Set(plan.flatMap((s) => s.ids).filter((id) => !leaving.has(id)));
   const next = ORDER.flatMap((id): Plan => {
     const sorted = idsOf(fresh, id);
@@ -123,10 +129,12 @@ export function sectionCounts(apps: App[], errors: Errors): SectionCounts {
 
 export function sectionTitle(plan: Plan, section: Section, failed: number): string {
   switch (section.id) {
+    case 'session':
+      return "This session's worktree";
     case 'pinned':
       return 'Pinned';
     case 'running':
-      return `${plan.some((s) => s.id === 'pinned') ? 'Also running' : 'Running now'}${failed ? ' or failed' : ''}`;
+      return `${plan.some((s) => s.id === 'pinned' || s.id === 'session') ? 'Also running' : 'Running now'}${failed ? ' or failed' : ''}`;
     case 'rest':
       return 'Other apps';
     case 'found':

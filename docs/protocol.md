@@ -447,6 +447,7 @@ Owned by `src/webui.js`; mounted after `/api` (so the API answers first).
   - The answer is `index.html` with `Cache-Control: no-store` and no validator, so it is never a `304`.
   - It carries `<meta name="code-hub-auto-start" content="yes">` only when the request says `Sec-Fetch-Dest: document` and `Sec-Fetch-Site: none` or `same-origin` (`mayStartByItself` in `src/requestOrigin.js`): a typed address, a bookmark, a link another program opened, or a link on a page of this origin. A link on another website or port, any frame, and a browser that sends no such headers (plain http to anything but loopback) get the page without it.
   - No `GET` starts an app. The page asks with `POST …/start` or `…/reach`, by itself only when it has the meta tag; see `docs/features.md` → Direct links.
+- **Worktree menu link**: `GET /?ccProject=<project>&ccWorktree=<key>`, the address that code-conductor makes of the manifest's `menuItems` entry. The UI shows the page of the app `<project>:<key>`; with either one missing or empty it shows the list, and `open` and `app` win over both. It never starts the app, since a link on another website can lead there as well.
 
 - **Static paths** (from `frontend/dist`, `Cache-Control: no-cache`; Vite hashes the bundle names):
 

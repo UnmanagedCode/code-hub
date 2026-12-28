@@ -54,9 +54,13 @@ const inList = (place: string) => place === 'list' || place === 'reorder';
  *
  * Each pane has its own, which scrolls that pane alone: what is in use in it stays in use through presses in the other, but a
  * row that such a press sends to another section is not followed there. `wide`: whether the panes stand side by side.
+ *
+ * `top` is the app that code-conductor's open session puts on top of the list. The user changes that one in code-conductor, not
+ * here: no row counts as in use then, or the new top row could be scrolled out of view, and the focus is left where it is
+ * unless this page has it.
  */
 // A class, since only `getSnapshotBeforeUpdate` sees the layout as it is right before a commit changes it.
-export class HoldStill extends Component<{ place: string; wide?: boolean; asked?: string; children: ReactNode }> {
+export class HoldStill extends Component<{ place: string; wide?: boolean; asked?: string; top?: string; children: ReactNode }> {
   private root = createRef<HTMLDivElement>();
   private end = createRef<HTMLDivElement>();
   private room: Animation | null = null;
@@ -113,12 +117,12 @@ export class HoldStill extends Component<{ place: string; wide?: boolean; asked?
     window.removeEventListener('keydown', this.forgetPointer, true);
   }
 
-  getSnapshotBeforeUpdate({ wide: was }: { wide?: boolean }): Before {
+  getSnapshotBeforeUpdate({ wide: was, top }: { wide?: boolean; top?: string }): Before {
     const focused = this.root.current!.contains(document.activeElement) ? document.activeElement : null;
-    return { scroll: this.scroller().scrollTop, part: this.part(), spot: was !== this.props.wide || this.elsewhere ? this.spot() : null, anchor: this.anchor(focused), controls: this.controls(), focused, app: keyOf(focused), foot: !!focused?.closest(FOOT) };
+    return { scroll: this.scroller().scrollTop, part: this.part(), spot: was !== this.props.wide || this.elsewhere ? this.spot() : null, anchor: this.anchor(focused, top !== this.props.top), controls: this.controls(), focused, app: keyOf(focused), foot: !!focused?.closest(FOOT) };
   }
 
-  componentDidUpdate({ place: was }: { place: string }, _: unknown, before: Before) {
+  componentDidUpdate({ place: was, top }: { place: string; top?: string }, _: unknown, before: Before) {
     const { place, asked } = this.props;
     if (asked) {
       this.staying = `app:${asked}`;
@@ -128,7 +132,7 @@ export class HoldStill extends Component<{ place: string; wide?: boolean; asked?
     if (was !== place && !(inList(was) && inList(place))) hold(this.room!, height(0));
     else if (inList(place) && !(was === 'reorder' && place === 'reorder')) this.keepPlace(before);
     const lost = was === place && before.focused && !before.focused.isConnected && document.activeElement === document.body;
-    if (lost) this.handOn(before);
+    if (lost && (top === this.props.top || document.hasFocus())) this.handOn(before);
     if (was === place && !inList(place)) {
       this.keepPart(before);
       // Whoever uses a keyboard is to see where the focus went.
@@ -147,11 +151,11 @@ export class HoldStill extends Component<{ place: string; wide?: boolean; asked?
     return key === undefined ? null : this.root.current!.querySelector(`[data-still="${CSS.escape(key)}"]`);
   }
 
-  private anchor(focused: Element | null): Before['anchor'] {
+  private anchor(focused: Element | null, newTop: boolean): Before['anchor'] {
     const root = this.root.current!;
     const under = this.pointer && document.elementFromPoint(this.pointer.x, this.pointer.y);
     const inView = (el: Element | null) => (el && topOf(el) >= 0 && topOf(el) < window.innerHeight ? el : null);
-    const inUse = this.still(this.clicked)
+    const inUse = newTop ? null : this.still(this.clicked)
       ?? inView(this.still(this.staying))
       ?? (under && root.contains(under) ? under.closest(STILL) : null)
       ?? inView(this.still(keyOf(focused)));

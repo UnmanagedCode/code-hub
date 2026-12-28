@@ -143,6 +143,8 @@ function PinButton({ app }: { app: App }) {
 export function AppPage({ id, beside, onOpen, onBack }: { id: string; beside: boolean; onOpen: (id: string) => void; onBack: () => void }) {
   const hub = useHub();
   const app = hub.data?.apps.find((a) => a.id === id);
+  // A listing on its way may have it.
+  const missing = !!hub.data && !app && !hub.fetching;
   return (
     // The scroll margin keeps the bar off a control that the focus scrolls to, also where the bar takes two lines.
     <article data-still={`app:${id}`} aria-label={app && appLabel(app)} className="flex flex-col gap-4 wrap-anywhere [&_:is(a,button,input,pre,h1,h2)]:scroll-mt-16 @max-[14rem]:[&_:is(a,button,input,pre,h1,h2)]:scroll-mt-28">
@@ -155,7 +157,7 @@ export function AppPage({ id, beside, onOpen, onBack }: { id: string; beside: bo
       </div>
       <div className="flex flex-col gap-1">
         <h1 tabIndex={-1} className="text-xl font-semibold outline-none">
-          {app ? app.name : hub.data ? 'No such app' : id}
+          {app ? app.name : missing ? 'No such app' : id}
           {app?.isWorktree && <span className="sr-only">, {app.branch ?? app.id}</span>}
         </h1>
         {app && (
@@ -171,7 +173,7 @@ export function AppPage({ id, beside, onOpen, onBack }: { id: string; beside: bo
         )}
       </div>
       {!hub.data && !beside && <NoListing />}
-      {hub.data && !app && <p>code-hub has no app <code className="font-mono text-sm">{id}</code>. It may have been renamed or removed.</p>}
+      {missing && <p>code-hub has no app <code className="font-mono text-sm">{id}</code>. It may have been renamed or removed, or have no <code className="font-mono text-sm">.hub.json</code>.</p>}
       {app && <Details key={app.id} app={app} onOpen={onOpen} />}
       {!beside && <FootNotices />}
     </article>

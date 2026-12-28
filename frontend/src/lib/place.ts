@@ -19,11 +19,18 @@ const marked = (state: unknown, key: 'overList' | 'reorder') =>
 
 export const liesOverList = (state: unknown): boolean => marked(state, 'overList');
 
+/** The id of a worktree's app: `worktreeId` of `src/projects.js`, from the names that code-conductor gives. */
+export const worktreeAppId = (project: string, worktree: string): string => `${project}:${worktree}`;
+
 export function readPlace(search: string, state: unknown): Place {
   const link = parseDirectLink(search);
   if (link) return { kind: 'link', link };
-  const id = new URLSearchParams(search).get('app');
+  const params = new URLSearchParams(search);
+  const id = params.get('app');
   if (id) return { kind: 'app', id };
+  // What code-conductor adds to the address of a worktree's menu item.
+  const [project, worktree] = [params.get('ccProject'), params.get('ccWorktree')];
+  if (project && worktree) return { kind: 'app', id: worktreeAppId(project, worktree) };
   return marked(state, 'reorder') ? { kind: 'reorder' } : { kind: 'list' };
 }
 

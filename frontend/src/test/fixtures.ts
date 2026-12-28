@@ -4,6 +4,7 @@ import { vi } from 'vitest';
 import { HOLD_MS } from '@/lib/hold';
 import { scrollerOf } from '@/lib/scroller';
 import type { App, AppsResponse, Here, ShareLink, Tunnel } from '@/lib/types';
+import type { CcSession } from '@/lib/useSession';
 
 export const app = (over: Partial<App> = {}): App => ({
   id: 'demo',
@@ -67,6 +68,31 @@ export const listing = (apps: App[], over: Partial<AppsResponse> = {}): AppsResp
   apps,
   ...over,
 });
+
+/** A `<project>:<key>` worktree, on the branch that code-conductor would give it. */
+export const worktree = (id: string, over: Partial<App> = {}): App => {
+  const [project, key] = id.split(':');
+  return app({ id, project, name: project, isWorktree: true, branch: `code-conductor/${key}`, ...over });
+};
+
+/** Stands in for code-conductor's `pluginBridge.js`: `tell` is a message about the session that is open. `setup.ts` removes it after every test. */
+export function fakeCc() {
+  const told = new Set<() => void>();
+  let session: CcSession | null | undefined;
+  window.ccBridge = {
+    get session() { return session; },
+    onSession: (fn) => {
+      told.add(fn);
+      if (session !== undefined) fn();
+      return () => { told.delete(fn); };
+    },
+  };
+  return {
+    tell: (next: CcSession | null) => { session = next; for (const fn of told) fn(); },
+    /** How many listen. */
+    listeners: () => told.size,
+  };
+}
 
 export const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
