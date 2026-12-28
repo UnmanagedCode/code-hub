@@ -10,7 +10,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createServer } from '../server.js';
-import { CSP, securityHeaders, terminalHandlers } from '../src/webui.js';
+import { csp, securityHeaders, terminalHandlers } from '../src/webui.js';
 import * as appManager from '../src/appManager.js';
 import { fakeAppCmd, fakeCloudflaredBin, fakeTailscaleBin, mkProject, mkRoot, rmRoot } from './helpers.mjs';
 
@@ -67,13 +67,18 @@ function rawGet(base, rawPath, headers = {}) {
 
 function assertHeaders(r, label) {
   const get = (name) => (r.headers instanceof Headers ? r.headers.get(name) : r.headers[name]);
-  assert.equal(get('content-security-policy'), CSP, `${label}: CSP`);
+  assert.equal(get('content-security-policy'), csp(), `${label}: CSP`);
   assert.equal(get('x-content-type-options'), 'nosniff', `${label}: nosniff`);
 }
 
 // Invariant: the CSP is exactly the documented policy (docs/protocol.md), each directive there for a reason.
 test('CSP is the documented policy', () => {
-  assert.equal(CSP, "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'");
+  assert.equal(csp(null), "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; manifest-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'");
+});
+
+// Invariant: while the bridge check listens, its origin is the one thing added, to connect-src.
+test('CSP with the bridge check allows requests to that one origin', () => {
+  assert.equal(csp('http://192.0.2.7:4321'), csp(null).replace("connect-src 'self'", "connect-src 'self' http://192.0.2.7:4321"));
 });
 
 // Invariant: / serves the built index.html as HTML, revalidated on every load, with the security headers.

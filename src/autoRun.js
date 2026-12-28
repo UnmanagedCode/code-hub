@@ -13,7 +13,7 @@ const states = new Map();
 // id → the latest tracked transition: { finished, started, over, resume }.
 // `finished` resolves once it is over and out of this map, `started` once the
 // start itself is over, its auto-share perhaps still running. `resume`: the
-// transition it was tracked over, which goes on if this one is refused.
+// transition it was tracked over, which may outlast this one.
 const transitions = new Map();
 // A process-wide counter, not per id: forget() drops an id's entry, and a
 // per-id count restarting from zero would let a stopped start's run pass the
@@ -88,8 +88,9 @@ const settledEitherWay = (promise) => promise.then(() => {}, () => {});
 
 // Follow `promise` as `id`'s transition until it settles (either way). `started`
 // settles when the start itself is over, for a transition that goes on after it.
-// A rejection means it was refused: unless forget() ran since, the app's process
-// was not touched, and the transition before it is `id`'s again.
+// Then the one it was tracked over is `id`'s again while that still runs: a share
+// goes on behind its link's check, and a refused start touched nothing. Unless
+// forget() ran since.
 export function track(id, promise, started = promise) {
   const t = { over: false, resume: transitions.get(id) ?? null };
   const end = (next) => {
@@ -98,7 +99,7 @@ export function track(id, promise, started = promise) {
     if (next && !next.over) transitions.set(id, next);
     else transitions.delete(id);
   };
-  t.finished = promise.then(() => end(null), () => end(t.resume));
+  t.finished = settledEitherWay(promise).then(() => end(t.resume));
   // The same promise when it can be: a waiter must find the map up to date.
   t.started = started === promise ? t.finished : settledEitherWay(started);
   transitions.set(id, t);

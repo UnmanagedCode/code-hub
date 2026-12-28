@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import { createServer } from '../server.js';
 import * as appManager from '../src/appManager.js';
 import * as appSettings from '../src/appSettings.js';
+import * as bridgeCheck from '../src/bridgeCheck.js';
 import * as bridgeForward from '../src/bridgeForward.js';
 import { _setEnvironmentProbe, _setLocalIPv4sProbe, _setBridgeProbe } from '../src/net.js';
 import { storeRoot, unregisterInMemory } from '../src/projects.js';
@@ -443,4 +444,33 @@ test('L7: a parked LAN share of the old record leaves the new record\'s forwarde
   hold.release();
   assert.equal((await sharing).status, 409);
   assert.equal(await holdsBridge(port), true);
+});
+
+// Invariant: the check that a page on localhost makes is answered with nothing, on the bridge address alone, and the
+// listing sends a page there only for an app at that address.
+test('C1: the bridge check answers 204 on the bridge address only, and the listing names it', async (t) => {
+  const booted = await boot(t);
+  if (!booted) return;
+  const { base } = booted;
+  assert.equal((await listing(base)).bridgeCheckUrl, null);
+  assert.equal((await listed(base)).here.direct, 'no');
+  await bridgeCheck.init();
+  t.after(() => bridgeCheck.stop());
+  const url = new URL(bridgeCheck.url());
+  assert.equal(url.hostname, BRIDGE);
+  const r = await fetch(url);
+  assert.deepEqual([r.status, await r.text()], [204, '']);
+  await assert.rejects(fetch(`http://127.0.0.1:${url.port}`));
+  assert.equal((await listing(base)).bridgeCheckUrl, url.origin);
+  assert.equal((await listed(base)).here.direct, 'check');
+  await startApp(base);
+  assert.equal((await listed(base)).here.direct, 'check');
+});
+
+// Invariant: outside a container or WSL there is no such listener.
+test('C2: no bridge address, no check', async (t) => {
+  const booted = await boot(t, { container: false });
+  if (!booted) return;
+  await bridgeCheck.init();
+  assert.equal(bridgeCheck.url(), null);
 });

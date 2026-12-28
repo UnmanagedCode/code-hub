@@ -30,6 +30,12 @@ export function hostPort(id) {
   return mirrors.get(id)?.handle.hostPort() ?? null;
 }
 
+// Resolves once the relay has reported on app `id`'s mirror, or won't soon (see
+// hostRelay.expose); at once when there is none.
+export async function ready(id) {
+  await mirrors.get(id)?.handle.ready;
+}
+
 // Test seam: drop every mirror.
 export function reset() {
   for (const m of mirrors.values()) m.handle.close();

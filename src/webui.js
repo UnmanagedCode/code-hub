@@ -3,20 +3,22 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as bridgeCheck from './bridgeCheck.js';
 import { mayStartByItself } from './requestOrigin.js';
 
 // The built UI: `npm install` runs `prepare`, which builds frontend/ into here.
 export const DEFAULT_DIST = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'frontend', 'dist');
 
 // Each directive beyond the minimum is explained in docs/protocol.md ("UI serving & headers").
-export const CSP = [
+// `checkOrigin`: the bridge check's, while it listens.
+export const csp = (checkOrigin = bridgeCheck.url()) => [
   "default-src 'none'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self'",
   "img-src 'self' data:",
   "manifest-src 'self'",
-  "connect-src 'self'",
+  `connect-src 'self'${checkOrigin ? ` ${checkOrigin}` : ''}`,
   "base-uri 'none'",
   "form-action 'none'",
   "frame-ancestors 'self'",
@@ -30,7 +32,7 @@ const NOT_BUILT = 'UI not built — run npm install';
 
 // First middleware, so every response carries them: the API's, the 404, the 503 and errors.
 export function securityHeaders(_req, res, next) {
-  res.set({ 'Content-Security-Policy': CSP, 'X-Content-Type-Options': 'nosniff' });
+  res.set({ 'Content-Security-Policy': csp(), 'X-Content-Type-Options': 'nosniff' });
   next();
 }
 

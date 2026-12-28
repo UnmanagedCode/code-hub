@@ -416,3 +416,21 @@ test('the listing exposes the manifest port beside the settings port', async (t)
   assert.equal((await getApp(base, 'pinned:feat')).manifestPort, null);
   assert.equal((await getApp(base)).manifestPort, null);
 });
+
+// Invariant: how other devices open the project is remembered on disk beside its settings, survives them and a restart
+// of code-hub, goes with null, and can't be set through the settings.
+test('open-via is kept across a restart and other settings; null withdraws it; the settings PUT refuses it', async (t) => {
+  const { base } = await setup(t, { running: false });
+  const via = async () => (await getApp(base)).here.openVia;
+  assert.equal((await j(base, 'PUT', '/api/apps/app/settings', { openVia: { mode: 'tunnel' } })).status, 400);
+  assert.equal(await via(), null);
+  assert.deepEqual((await j(base, 'PUT', '/api/apps/app/open-via', { mode: 'tunnel' })).body, { id: 'app', openVia: { mode: 'tunnel' } });
+  await j(base, 'PUT', '/api/apps/app/settings', { username: 'alice' });
+  await j(base, 'PUT', '/api/apps/app/settings', { username: null });
+  await appManager.init();
+  assert.deepEqual(await via(), { mode: 'tunnel' });
+  for (const body of [{}, { mode: 'pigeon' }]) assert.equal((await j(base, 'PUT', '/api/apps/app/open-via', body)).status, 400);
+  assert.deepEqual((await j(base, 'PUT', '/api/apps/app/open-via', { mode: null })).body, { id: 'app', openVia: null });
+  assert.equal(await via(), null);
+  assert.deepEqual(JSON.parse(await fs.readFile(appSettings.appSettingsFile(), 'utf8')), {});
+});
