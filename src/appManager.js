@@ -1602,6 +1602,12 @@ export async function unregisterApp(id) {
   return { id, registered: false };
 }
 
+// The end of an app's log, for its page. An app with a broken manifest, or whose source is gone while it runs, has one too.
+export async function readLog(id) {
+  await projectOf(id); // 404 for an id that is no app's
+  return appLog.readEnd(id, runner.OUTPUT_CAP);
+}
+
 // What the MCP list_apps adds for an app: where its output goes, and (from this
 // process's runtime, when it has one) the crash reason and retained output.
 export function runDetail(id) {

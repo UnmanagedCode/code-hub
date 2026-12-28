@@ -173,6 +173,19 @@ export interface SharePatch {
   passwordIsDefault?: boolean;
 }
 
+/** The end of an app's output (`GET api/apps/:id/log`); `cut`: there is more in its file. */
+export interface AppLog {
+  text: string;
+  cut: boolean;
+}
+
+/** The UI's per-app log, once asked for: the last one that came, and why the latest load failed. */
+export interface LogState {
+  loading: boolean;
+  log: AppLog | null;
+  error: string | null;
+}
+
 /** The UI's per-app share state: the Funnel ports unfolded, a share in flight, its failure, or the share response. */
 export type ShareState = { funnel: true } | 'loading' | { error: string } | Tunnel;
 

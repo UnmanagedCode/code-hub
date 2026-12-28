@@ -11,7 +11,7 @@ import { dropMove, visiblePins, withMove, type PinPlace } from '@/lib/pins';
 import { reachesBridge, useBridgeChecked } from '@/lib/bridgeCheck';
 import { onTap, type Question } from '@/lib/shareQuestion';
 import { useApps, type AppsFeed } from '@/lib/useApps';
-import type { CredDraft, ShareKind, ShareState, Tunnel } from '@/lib/types';
+import type { AppLog, CredDraft, LogState, ShareKind, ShareState, Tunnel } from '@/lib/types';
 
 /** The control an app's in-flight action belongs to (its button shows the spinner; the pin controls only dim). */
 export type BusyAction = 'start' | 'stop' | 'restart' | 'share' | 'unshare' | 'save' | 'pin';
@@ -31,6 +31,10 @@ export interface Hub extends AppsFeed {
   /** The route whose link and QR code an app's share shows, by its key (`PanelLink`). */
   shareRoute: Record<string, string>;
   chooseShareRoute: (id: string, key: string) => void;
+  /** The logs asked for on the apps' pages. */
+  logs: Record<string, LogState>;
+  /** Loads the end of an app's log, once: nothing follows it. */
+  loadLog: (id: string) => Promise<void>;
   /** Changes when the list's order is to be worked out anew. */
   orderKey: number;
   /** Loads the listing and then, if one arrived, has the list's order worked out anew. */
@@ -107,6 +111,7 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
   const [share, setShare] = useState<Record<string, ShareState>>({});
   const [credEdit, setCredEdit] = useState<Record<string, CredDraft>>({});
   const [shareRoute, setShareRoute] = useState<Record<string, string>>({});
+  const [logs, setLogs] = useState<Record<string, LogState>>({});
   const [orderKey, setOrderKey] = useState(0);
   // Set by a pin action: the first load after this many sorts the list, whichever brings a listing.
   const [sortAfter, setSortAfter] = useState<number | null>(null);
@@ -143,6 +148,7 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
     };
     setCredEdit(pruned);
     setShareRoute(pruned);
+    setLogs(pruned);
   }, [data]);
 
   // A share response stands in for the listing only until the listing has the
@@ -304,6 +310,16 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
       if (result.error) throw result.error;
       setCredEdit((m) => omit(m, id));
     }),
+    loadLog: async (id: string) => {
+      setLogs((m) => ({ ...m, [id]: { loading: true, log: m[id]?.log ?? null, error: null } }));
+      // An app that left the listing meanwhile stays forgotten.
+      const done = (over: Partial<LogState>) => setLogs((m) => (m[id] ? { ...m, [id]: { ...m[id], loading: false, ...over } } : m));
+      try {
+        done({ log: await api<AppLog>(appPath(id, 'log'), { cache: 'no-store' }) });
+      } catch (e) {
+        done({ error: message(e) });
+      }
+    },
     saveSettings: async (id: string, body: SettingsPatch) => {
       await api(appPath(id, 'settings'), json('PUT', body));
       await refresh();
@@ -316,6 +332,6 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
   }), [action, clearShare, press, reach, refresh, setShareFor, start]);
 
   const pinOrder = pinMove ? withMove(storedPins, pinMove) : storedPins;
-  const hub: Hub = { ...feed, data, question, share, credEdit, shareRoute, orderKey, reload, busy, actionError, pinMove, pinOrder, ...actions };
+  const hub: Hub = { ...feed, data, question, share, credEdit, shareRoute, logs, orderKey, reload, busy, actionError, pinMove, pinOrder, ...actions };
   return <HubContext.Provider value={hub}>{children}</HubContext.Provider>;
 }

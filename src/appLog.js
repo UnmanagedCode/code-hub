@@ -89,6 +89,23 @@ export function tail(file, maxBytes) {
   };
 }
 
+// The last `maxBytes` that the app's latest run wrote, across a rotation; `cut`: it wrote more. No log: empty.
+export function readEnd(id, maxBytes) {
+  const end = (file) => {
+    let t;
+    try { t = tail(file, maxBytes); } catch (e) {
+      if (e.code === 'ENOENT') return null;
+      throw e;
+    }
+    try { return t.read(); } finally { t.close(); }
+  };
+  const live = end(logFile(id));
+  // A start removes the rotated part, so what is there belongs to this run.
+  const rotated = live && !live.skipped ? end(logFile(id) + '.1') : null;
+  const text = (rotated?.text ?? '') + (live?.text ?? '');
+  return { text: text.slice(-maxBytes), cut: !!live?.skipped || !!rotated };
+}
+
 // Keep the last `capBytes` of `file` in `file.1` (older bytes are dropped; the
 // cut is byte-based, so the kept text can begin mid-line or mid-character),
 // then truncate it. O_APPEND makes the child's next write land at the new end (0).

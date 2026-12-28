@@ -1,5 +1,6 @@
 import { ArrowLeftIcon, GitBranchIcon, PinIcon, XIcon } from 'lucide-react';
 import { NoListing, ROWS } from '@/components/AppList';
+import { AppLog } from '@/components/AppLog';
 import { AppStatus, StatusDot } from '@/components/AppStatus';
 import { FootNotices } from '@/components/FootNotices';
 import { LinkNote } from '@/components/LinkNote';
@@ -105,11 +106,17 @@ function Details({ app, onOpen }: { app: App; onOpen: (id: string) => void }) {
       <Section title={app.routes.length > 1 ? 'Links' : 'Link'}><LinkNote app={app} /><RouteList app={app} /></Section>
       <ShareSection app={app} />
       <Versions app={app} onOpen={onOpen} />
-      <div className="flex flex-wrap items-center gap-2">
-        {c.restart && <RestartButton app={app} disabled={c.restart.disabled} className={BUTTON} />}
-        {c.stop && <StopButton app={app} disabled={c.stop.disabled} className={BUTTON} />}
-        <SettingsDialog app={app} />
-      </div>
+      {(c.restart || c.stop) && (
+        <Section title="Process" aside={app.port && <span className="font-mono text-xs text-muted-foreground">:{app.port}</span>}>
+          <div className="flex flex-wrap items-center gap-2">
+            {c.restart && <RestartButton app={app} disabled={c.restart.disabled} className={BUTTON} />}
+            {c.stop && <StopButton app={app} disabled={c.stop.disabled} className={BUTTON} />}
+          </div>
+          {app.tunnel && <p className="text-[13px] text-muted-foreground">Restart keeps the link. Stop ends it.</p>}
+        </Section>
+      )}
+      <AppLog app={app} />
+      <SettingsDialog app={app} />
     </>
   );
 }
@@ -156,7 +163,6 @@ export function AppPage({ id, onOpen, onBack }: { id: string; onOpen: (id: strin
             <div className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground tabular-nums">
               <StatusDot app={app} />
               <span><AppStatus app={app} brief /></span>
-              {app.port ? <span className="font-mono text-xs">:{app.port}</span> : null}
             </div>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
               {metaItems(app, Date.now()).map((item) => <Meta key={item.kind} item={item} />)}
