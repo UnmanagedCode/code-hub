@@ -13,7 +13,7 @@ import { useHold } from '@/lib/hold';
 import { mainAction } from '@/lib/mainAction';
 import { ARRIVAL, linkedApp, linkedRoute, nextPast, openView } from '@/lib/openView';
 import { useElapsed } from '@/lib/useElapsed';
-import type { App, Route } from '@/lib/types';
+import type { Route } from '@/lib/types';
 
 const TITLE = {
   loading: () => 'Loading…',
@@ -24,21 +24,12 @@ const TITLE = {
   stopped: (name: string) => `${name} is not running`,
   failed: (name: string) => `${name} did not start`,
   starting: (name: string) => `Starting ${name}`,
+  linking: (name: string) => `Making the link for ${name}`,
+  noLink: (name: string) => `${name} has no link yet`,
   slow: (name: string) => `${name} is taking a while`,
   running: (name: string) => `${name} is running`,
   go: (name: string) => `Opening ${name}`,
 };
-
-/** For a browser that the app's own address may not work in: its share, when it has one. */
-function MayNotReach({ app, route }: { app: App; route: Route }) {
-  const shared = app.tunnel && !app.tunnel.paused ? app.tunnel.links.find((l) => l.path === route.path) : undefined;
-  return (
-    <div className="flex flex-col gap-1">
-      <p>This device may not reach it{shared ? ', except through its share:' : '.'}</p>
-      {shared && <ExternalLink url={shared.openUrl} className="text-primary hover:underline">Open the shared link</ExternalLink>}
-    </div>
-  );
-}
 
 /** The routes an app has, for a link to one it hasn't. Held like the main button: each link can start the app. */
 function RouteLinks({ id, routes }: { id: string; routes: Route[] }) {
@@ -60,7 +51,7 @@ function RouteLinks({ id, routes }: { id: string; routes: Route[] }) {
   );
 }
 
-/** A direct link's page: starts the app where it may, shows how that goes, and goes on to it. */
+/** A direct link's page: starts or shares the app where it may, shows how that goes, and goes on to it. */
 export function OpenPage({ link, goTo, onLeave }: { link: DirectLink; goTo: (url: string) => void; onLeave: () => void }) {
   const hub = useHub();
   const [mayStart] = useState(takeAutoStart);
@@ -73,15 +64,17 @@ export function OpenPage({ link, goTo, onLeave }: { link: DirectLink; goTo: (url
   const next = nextPast(past, app, busy);
   if (next !== past) setPast(next);
 
-  const pageHost = location.hostname;
   const view = openView({
-    link, apps, offline: !!hub.error, busy, actionError, past: next, mayStart, pageHost, framed: window.self !== window.top,
+    link, apps, offline: !!hub.error, busy, actionError, past: next, mayStart, page: location, framed: window.self !== window.top,
   });
   const seconds = useElapsed(app?.startingForMs ?? null, hub.updatedAt);
 
   // On every render: a tab opened in the background starts it once it is looked at, by a listing loaded then.
   useLayoutEffect(() => {
-    if (view.kind === 'stopped' && view.start && !hub.fetching && document.visibilityState === 'visible') void hub.start(link.app);
+    const act = (view.kind === 'stopped' && view.start) || (view.kind === 'running' && view.share);
+    if (!act || hub.fetching || document.visibilityState !== 'visible') return;
+    setPast({ ...next, arrival: false }); // it may only ask, which leaves no other trace
+    void hub.press(link.app);
   });
 
   const gone = useRef(false);
@@ -136,15 +129,19 @@ export function OpenPage({ link, goTo, onLeave }: { link: DirectLink; goTo: (url
             <p className="text-muted-foreground">You can close this tab. The app keeps starting.</p>
           </>
         );
+      case 'linking':
+        return <p className="text-muted-foreground">You can close this tab. code-hub goes on.</p>;
+      case 'noLink':
+        return <Alert variant="destructive"><AlertDescription className="wrap-anywhere">No link: {view.reason}</AlertDescription></Alert>;
       case 'slow':
         return (
           <>
             <Alert variant="warning"><AlertDescription className="wrap-anywhere">{readinessNotice(app!)}</AlertDescription></Alert>
-            {!view.reachable && <MayNotReach app={app!} route={route!} />}
+            {view.unreached && <p>This device can't reach the app yet.</p>}
           </>
         );
       case 'running':
-        return view.reachable ? null : <MayNotReach app={app!} route={route!} />;
+        return view.unreached ? <p>This device can't reach the app yet.</p> : null;
       case 'go':
         return null;
     }
@@ -166,11 +163,12 @@ export function OpenPage({ link, goTo, onLeave }: { link: DirectLink; goTo: (url
         <div className="flex flex-wrap gap-3">
           <MainButton
             app={app}
-            action={mainAction(app, busy, route, pageHost)}
-            label={view.kind === 'failed' ? 'Try again' : view.kind === 'slow' ? 'Open anyway' : undefined}
+            action={mainAction(app, busy, route, location)}
+            label={view.kind === 'failed' || view.kind === 'noLink' ? 'Try again' : view.kind === 'slow' && !view.unreached ? 'Open anyway' : undefined}
             className="h-11 w-36"
             current={mainButton}
           />
+          {view.kind === 'noLink' && <Button variant="outline" className="h-11 px-4" onClick={() => hub.ask(link.app, 'now')}>Share another way</Button>}
           {stop && (view.kind === 'starting' || view.kind === 'slow') && <StopButton app={app} disabled={stop.disabled} className="h-11 px-4" />}
         </div>
       )}

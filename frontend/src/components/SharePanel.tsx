@@ -106,14 +106,14 @@ export function SharePanel({ app, view: v }: { app: App; view: SharePanelView })
     return (
       <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
         <LoaderCircleIcon className="size-4 animate-spin" aria-hidden />
-        Sharing automatically…
+        Making the link…
       </p>
     );
   }
   if (v.view === 'autoFailed') {
     return (
       <Alert variant="destructive">
-        <AlertDescription>Auto-share failed: {v.error}</AlertDescription>
+        <AlertDescription>Sharing failed: {v.error}</AlertDescription>
       </Alert>
     );
   }

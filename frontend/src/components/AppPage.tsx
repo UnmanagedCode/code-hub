@@ -15,7 +15,9 @@ import { Button } from '@/components/ui/button';
 import { useHub } from '@/hub';
 import { rowTitle } from '@/lib/appList';
 import { appLabel, controlsFor, failure, isUp, metaItems, readinessNotice, type MetaItem } from '@/lib/appView';
+import { mainAction } from '@/lib/mainAction';
 import { canPin } from '@/lib/pins';
+import { WAY_NAME } from '@/lib/shareQuestion';
 import { sharePanelView } from '@/lib/shareState';
 import type { App } from '@/lib/types';
 
@@ -109,20 +111,44 @@ function Versions({ app, onOpen }: { app: App; onOpen: (id: string) => void }) {
   );
 }
 
+/** The share, and how devices that can't reach the app open it. */
+function Share({ app }: { app: App }) {
+  const hub = useHub();
+  const c = controlsFor(app, !!hub.busy[app.id]).share;
+  const view = sharePanelView(hub.share[app.id], app, !!hub.credEdit[app.id], hub.data!.environment);
+  const { direct, link, linkError, openVia } = app.here;
+  const failed = isUp(app.status) && direct === 'no' && linkError;
+  // The main button is a Share of its own then.
+  const main = mainAction(app, hub.busy[app.id], app.routes[0], location);
+  if (app.alwaysOn && !c && view.view === 'none') return null;
+  return (
+    <Section title="Share">
+      {c && <Button variant="outline" className={`${BUTTON} w-fit`} disabled={c.disabled} onClick={() => hub.chooseShare(app.id)}>{main.kind === 'share' ? 'Share options' : 'Share'}</Button>}
+      <SharePanel app={app} view={view} />
+      {failed && (
+        <>
+          {(link === 'unanswered' || view.view !== 'autoFailed') && <Trouble>No link: {linkError}</Trouble>}
+          <Button variant="outline" className={`${BUTTON} w-fit`} onClick={() => hub.ask(app.id, 'now')}>Share another way</Button>
+        </>
+      )}
+      {!app.alwaysOn && (
+        <div className="flex flex-wrap items-center justify-between gap-x-3 text-sm text-muted-foreground">
+          <p className="min-w-0 flex-[1_1_12rem]">Devices that can't reach it: {openVia ? WAY_NAME[openVia.mode] : 'asks the first time'}, for the whole project</p>
+          <Button variant="outline" className={BUTTON} aria-label="Change how other devices open it" onClick={() => hub.ask(app.id, 'project')}>Change</Button>
+        </div>
+      )}
+    </Section>
+  );
+}
+
 function Details({ app, onOpen }: { app: App; onOpen: (id: string) => void }) {
   const hub = useHub();
   const c = controlsFor(app, !!hub.busy[app.id]);
-  const share = sharePanelView(hub.share[app.id], app, !!hub.credEdit[app.id], hub.data!.environment);
   return (
     <>
       <Notices app={app} />
       <Section title={app.routes.length > 1 ? 'Links' : 'Link'}><RouteList app={app} /></Section>
-      {(c.share || share.view !== 'none') && (
-        <Section title="Share">
-          {c.share && <Button variant="outline" className={`${BUTTON} w-fit`} disabled={c.share.disabled} onClick={() => hub.chooseShare(app.id)}>Share</Button>}
-          <SharePanel app={app} view={share} />
-        </Section>
-      )}
+      <Share app={app} />
       <Versions app={app} onOpen={onOpen} />
       <div className="flex flex-wrap items-center gap-2">
         {c.restart && <RestartButton app={app} disabled={c.restart.disabled} className={BUTTON} />}

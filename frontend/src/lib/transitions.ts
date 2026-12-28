@@ -3,7 +3,7 @@
 
 import type { App } from './types';
 
-type Phase = Pick<App, 'id' | 'status' | 'autoShareStatus'>;
+type Phase = Pick<App, 'id' | 'status' | 'autoShareStatus' | 'here'>;
 
 /** One followed app: the server wait to open (null: none, only reload), and a key that changes when the app moves on. */
 export interface Followed {
@@ -13,14 +13,14 @@ export interface Followed {
 
 /**
  * The apps to follow for a listing: one mid-start (its wait ends with the start, not with the auto-share after it) or
- * with an auto-share running. `watched` is the app of a direct link's page: it is also followed while its
+ * with a link being made or checked. `watched` is the app of a direct link's page: it is also followed while its
  * readiness is unconfirmed, and while code-hub can't be reached (`failed`: the latest load did).
  */
 export function appsToFollow(apps: Phase[] | null, failed: boolean, watched: string | null): Map<string, Followed> {
   const follow = new Map<string, Followed>();
-  for (const { id, status, autoShareStatus } of apps ?? []) {
+  for (const { id, status, autoShareStatus, here } of apps ?? []) {
     if (status === 'starting') follow.set(id, { wait: 'settled?until=started', phase: status });
-    else if (autoShareStatus === 'pending') follow.set(id, { wait: 'settled', phase: `${status}, sharing` });
+    else if (autoShareStatus === 'pending' || here.link === 'wait') follow.set(id, { wait: 'settled', phase: `${status}, sharing` });
     else if (id === watched && status === 'unconfirmed') follow.set(id, { wait: null, phase: status });
   }
   if (watched !== null && failed && !follow.has(watched)) follow.set(watched, { wait: null, phase: 'unreachable' });

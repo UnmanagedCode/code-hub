@@ -1,7 +1,7 @@
 // Direct links: `<hub base>/?open=<app id>&route=<path>`.
 
 import { safeHref } from './safeHref';
-import type { Route } from './types';
+import type { Route, Tunnel } from './types';
 
 export interface DirectLink {
   app: string;
@@ -32,6 +32,16 @@ export function openTarget(route: Route, pageHost: string): string | null {
   const reaches = (u: string) => !!safeHref(u) && (isLoopback(pageHost) || new URL(u).hostname === pageHost);
   const candidates = isLoopback(pageHost) ? route.urls.slice(0, 1) : route.urls;
   return candidates.find(reaches) ?? null;
+}
+
+/** The link of an app's share for a route, at the page's own host for a network share: its `openUrl` is built on its first address only. */
+export function sharedTarget(tunnel: Tunnel | null, route: Route, pageHost: string): string | null {
+  const link = tunnel?.links.find((l) => l.path === route.path && l.name === route.name) ?? tunnel?.links.find((l) => l.path === route.path);
+  if (!link || !safeHref(link.openUrl)) return null;
+  if (tunnel!.kind !== 'lan') return link.openUrl;
+  const url = new URL(link.openUrl);
+  url.hostname = pageHost;
+  return url.href;
 }
 
 /**

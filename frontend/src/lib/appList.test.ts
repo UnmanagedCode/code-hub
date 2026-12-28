@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ActionError, BusyAction } from '@/hub';
-import { app, link } from '@/test/fixtures';
+import { app, far, link } from '@/test/fixtures';
 import { keepPlan, linkHits, linksShown, planList, rowNotes, rowStatus, rowTitle, sectionCounts, sectionTitle, type Plan } from './appList';
 import type { App, Route } from './types';
 
@@ -165,6 +165,19 @@ describe('rowStatus', () => {
   ])('%s', (_, over, state, text, { error, busy } = {}) => {
     const s = rowStatus(app(over), { error, busy, now: NOW });
     expect([s.state, [s.mark && `[${s.mark}]`, s.text].filter(Boolean).join(': ')]).toStrictEqual([state, text]);
+  });
+  // Invariant: on a device that needs a link, a running app's row says whether there is one that opens here, and why not.
+  it.each<[string, Partial<App['here']>, Partial<App>, string, { error?: ActionError; busy?: BusyAction }?]>([
+    ['being made', { link: 'wait' }, {}, 'Running, making the link'],
+    ['just asked for', {}, {}, 'Running, making the link', { busy: 'share' }],
+    ['failed', { linkError: 'no cloudflared\nlog' }, {}, '[No link]: no cloudflared'],
+    ['refused', {}, {}, '[No link]: refused', { error: { action: 'share', text: 'refused' } }],
+    ['none', {}, {}, 'Running, not shared'],
+    ['of no use here', {}, { tunnel }, 'Running, shared on its network only'],
+    ['works', { link: 'yes' }, { tunnel }, 'Running, shared'],
+  ])('link %s', (_, h, over, text, { error, busy } = {}) => {
+    const s = rowStatus(app({ status: 'running', here: far(h), ...over }), { error, busy, now: NOW });
+    expect([s.mark && `[${s.mark}]`, s.text].filter(Boolean).join(': ')).toBe(text);
   });
 });
 

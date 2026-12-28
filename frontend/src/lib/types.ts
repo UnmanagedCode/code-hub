@@ -72,6 +72,34 @@ export interface AppSettings {
   port: number | null;
 }
 
+/** How a project's apps are shared with a device that can't reach them; `funnelPort`: the main checkout's own. */
+export interface OpenVia {
+  mode: ShareKind;
+  funnelPort?: number;
+}
+
+/** A way to share an app with this device. */
+export interface Way {
+  mode: ShareKind;
+  /** Why it can't be used now, or null. */
+  problem: string | null;
+  /** The problem is this page's alone: other devices of the project may use it. */
+  forOthers: boolean;
+}
+
+/** What an app is to the device that shows this page (src/access.js). */
+export interface Here {
+  /** Whether the app's own address opens here. `check`: this page has to find out (lib/bridgeCheck.ts). `unknown`: not before it is up. */
+  direct: 'yes' | 'check' | 'unknown' | 'no';
+  /** Its share's link here. `wait`: being made or checked. `paused`: once the app is up. `unanswered`: it was made, but its address doesn't answer. */
+  link: 'yes' | 'wait' | 'paused' | 'unanswered' | 'no';
+  /** Why there is no link to open. */
+  linkError: string | null;
+  /** The project's remembered way; null: ask. */
+  openVia: OpenVia | null;
+  ways: Way[];
+}
+
 export interface App {
   id: string;
   project: string;
@@ -103,6 +131,7 @@ export interface App {
   error: string | null;
   manifestError: string | null;
   alwaysOn: boolean;
+  here: Here;
 }
 
 /** Hub-wide settings (`PUT api/hub-settings`). */
@@ -129,6 +158,8 @@ export interface AppsResponse {
   environment: HubEnvironment;
   /** Pinned app ids in pin order, those with no app included (see lib/pins.ts). */
   pins: string[];
+  /** What a page on localhost asks to learn whether it reaches the bridge address; null: no such check. */
+  bridgeCheckUrl: string | null;
   apps: App[];
 }
 

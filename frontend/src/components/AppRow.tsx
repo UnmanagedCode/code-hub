@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button';
 import { useHub } from '@/hub';
 import { hasButton, linksShown, rowNotes, rowTitle } from '@/lib/appList';
 import { appLabel } from '@/lib/appView';
-import { mainAction } from '@/lib/mainAction';
+import { linksReady, mainAction } from '@/lib/mainAction';
 import { cn } from '@/lib/utils';
 import type { App } from '@/lib/types';
 
@@ -20,8 +20,8 @@ export function AppRow({ app, find, allLinks, onToggleLinks, onOpen }: {
   const hub = useHub();
   const busy = hub.busy[app.id];
   const label = appLabel(app);
-  const action = mainAction(app, busy, app.routes[0], location.hostname);
-  const unfolded = app.routes.length > 1 && (action.kind === 'open' || action.kind === 'none');
+  const action = mainAction(app, busy, app.routes[0], location);
+  const unfolded = app.routes.length > 1 && linksReady(app, action);
   const { before, after } = rowNotes(app, { error: hub.actionError[app.id], busy, now: Date.now() }, find, unfolded);
   const button = !unfolded && hasButton(app);
   const row = (
@@ -52,7 +52,7 @@ export function AppRow({ app, find, allLinks, onToggleLinks, onOpen }: {
         {links.map((route) => (
           <div key={`${route.name}\u0000${route.path}`} className="grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 py-0.5 pr-2 pl-3">
             <span className="line-clamp-2 text-sm leading-tight wrap-anywhere">{route.name}</span>
-            <MainButton app={app} action={mainAction(app, busy, route, location.hostname)} name={`${route.name}, ${label}`} quiet className={MAIN} />
+            <MainButton app={app} action={mainAction(app, busy, route, location)} name={`${route.name}, ${label}`} quiet className={MAIN} />
           </div>
         ))}
         {more > 0 && (

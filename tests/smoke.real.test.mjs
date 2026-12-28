@@ -6,6 +6,7 @@ import dns from 'node:dns/promises';
 import * as tunnel from '../src/tunnel.js';
 import * as tailscale from '../src/tailscale.js';
 import { startAuthProxy } from '../src/authproxy.js';
+import { linkAnswers } from '../src/linkCheck.js';
 import { waitFor, pidAlive } from './helpers.mjs';
 
 // Gated real-dependency smoke test: exercises the ACTUAL cloudflared binary.
@@ -209,4 +210,20 @@ test('real tailscale funnel through auth proxy: 401 without creds, 200 with', { 
     proxy.close();
     app.close();
   }
+});
+
+// Invariant: the link check finds a real new link by its zone's own name servers
+// and takes the share proxy's answer for it; once the tunnel is gone it doesn't.
+test('the link check passes for a real quick tunnel, and not after it ended', { skip: !run }, async () => {
+  delete process.env.CODEHUB_CLOUDFLARED_BIN;
+  const proxy = await startAuthProxy(() => 1); // the check never gets past the sign-in
+  const { url, pid } = await tunnel.startTunnel(proxy.port);
+  try {
+    assert.equal(await linkAnswers(url), true);
+  } finally {
+    tunnel.stopTunnel(pid);
+    proxy.close();
+  }
+  await waitFor(() => !pidAlive(pid), { timeout: 5000 });
+  assert.equal(await linkAnswers(url, { limitMs: 3000 }), false);
 });

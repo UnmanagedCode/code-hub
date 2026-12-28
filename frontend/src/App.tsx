@@ -4,6 +4,7 @@ import { AppList } from '@/components/AppList';
 import { AppPage } from '@/components/AppPage';
 import { HoldStill } from '@/components/HoldStill';
 import { OpenPage } from '@/components/OpenPage';
+import { ShareQuestion } from '@/components/ShareQuestion';
 import { ReorderPins } from '@/components/ReorderPins';
 import { HubProvider, useHub } from '@/hub';
 import { useAppList } from '@/lib/useAppList';
@@ -34,7 +35,7 @@ export function App({ goTo = replacePage }: { goTo?: (url: string) => void }) {
   const places = usePlace();
   const page = useRef<HTMLElement>(null);
   useDialogHold(page);
-  const { place } = places;
+  const { place, toList } = places;
   const link = place.kind === 'link' ? place.link.app : null;
   return (
     <HubProvider watched={link}>
@@ -43,6 +44,7 @@ export function App({ goTo = replacePage }: { goTo?: (url: string) => void }) {
         <div className="mx-auto max-w-[45rem]">
           <Shown places={places} goTo={goTo} />
         </div>
+        <ShareQuestion linked={link} onCancel={toList} />
         <Announcer only={place.kind === 'app' ? place.id : link} />
       </main>
     </HubProvider>

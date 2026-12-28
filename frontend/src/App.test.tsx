@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { App as AppT, Tunnel } from '@/lib/types';
-import { app, isOff, json, link, listing, passHold, stubFetch } from '@/test/fixtures';
+import { app, far, here, isOff, json, link, listing, passHold, shared, stubFetch } from '@/test/fixtures';
 
 // The app's own page, which nearly all of these are about.
 beforeEach(() => { history.replaceState(null, '', '/?app=web'); });
@@ -666,7 +666,7 @@ describe('transitions and automation', () => {
     routes['GET api/apps'] = listing([running({ autoShareStatus: 'pending' })]);
     start.release();
     expect(await within(page).findByRole('link', { name: 'Open' })).toBeTruthy();
-    expect(within(page).getByText('Sharing automatically…')).toBeTruthy();
+    expect(within(page).getByText('Making the link…')).toBeTruthy();
   });
 
   // Invariant: a starting app counts the seconds from the age the server gives.
@@ -677,7 +677,7 @@ describe('transitions and automation', () => {
   });
 
   // Invariant: the page shows an auto-share in flight as a status, and its failure as an alert with the reason.
-  it('auto-share pending shows "Sharing automatically…", failed shows the error', async () => {
+  it('auto-share pending shows "Making the link…", failed shows the error', async () => {
     const user = userEvent.setup();
     const { routes } = stubFetch({
       'GET api/apps': listing([running({ autoShareStatus: 'pending' })]),
@@ -685,11 +685,11 @@ describe('transitions and automation', () => {
     });
     render(<App />);
     const page = await screen.findByRole('article', { name: 'web' });
-    expect(within(page).getByRole('status').textContent).toBe('Sharing automatically…');
+    expect(within(page).getByRole('status').textContent).toBe('Making the link…');
     routes['GET api/apps'] = listing([running({ autoShareStatus: 'failed', autoShareError: "'other' already has a tailscale share" })]);
     await tabReturn();
     const alert = await within(page).findByRole('alert');
-    expect(alert.textContent).toContain('Auto-share failed');
+    expect(alert.textContent).toContain('Sharing failed');
     expect(alert.textContent).toContain("'other' already has a tailscale share");
   });
 
@@ -704,12 +704,12 @@ describe('transitions and automation', () => {
     });
     render(<App />);
     const page = await screen.findByRole('article', { name: 'code-conductor' });
-    expect(within(page).getByRole('status').textContent).toBe('Sharing automatically…');
+    expect(within(page).getByRole('status').textContent).toBe('Making the link…');
     expect(isOff(within(page).getByRole('button', { name: 'Share' }))).toBe(true);
     routes['GET api/apps'] = listing([conductor({ autoShareStatus: 'failed', autoShareError: 'cloudflared is not installed' })]);
     await tabReturn();
     const alert = await within(page).findByRole('alert');
-    expect(alert.textContent).toContain('Auto-share failed');
+    expect(alert.textContent).toContain('Sharing failed');
     expect(alert.textContent).toContain('cloudflared is not installed');
   });
 
@@ -801,5 +801,69 @@ describe('pinning', () => {
     await waitFor(() => expect(gets(calls)).toBe(before + 1));
     expect(within(screen.getByRole('form', { name: 'App settings' })).getByPlaceholderText('hub')).toBe(input);
     expect(input.value).toBe('alice');
+  });
+});
+
+describe('on a device that can\'t reach the app', () => {
+  const S = 'https://s.example';
+  // Invariant: one tap and one choice lead from Start to an Open that works, by one request, with nothing to press between.
+  it('Start, the question, a spinner, Open', async () => {
+    const user = userEvent.setup();
+    const up = (h: Partial<AppT['here']>, over: Partial<AppT> = {}) => listing([running({ here: far({ openVia: { mode: 'tunnel' }, ...h }), ...over })]);
+    let settle = () => {};
+    const { routes, calls } = stubFetch({
+      'GET api/apps': listing([app({ id: 'web', here: far() })]),
+      'POST api/apps/web/reach': () => { routes['GET api/apps'] = up({ link: 'wait' }); return json({ id: 'web' }); },
+      'GET api/apps/web/settled': () => new Promise<Response>((r) => { settle = () => r(json({ id: 'web', settled: true })); }),
+    });
+    render(<App />);
+    const page = await screen.findByRole('article', { name: 'web' });
+    passHold();
+    await user.click(within(page).getByRole('button', { name: 'Start' }));
+    const dialog = await screen.findByRole('dialog');
+    passHold();
+    await user.click(within(dialog).getByRole('button', { name: /new address each time/ }));
+    const spinner = await within(page).findByRole('button', { name: /^Making the link/ });
+    expect(isOff(spinner)).toBe(true);
+    expect(within(page).queryByRole('link', { name: 'Open' })).toBeNull();
+    routes['GET api/apps'] = up({ link: 'yes' }, { tunnel: shared(S) });
+    await act(async () => settle());
+    const opens = await within(page).findAllByRole('link', { name: 'Open' }); // the main button's and the share's
+    expect(new Set(opens.map((a) => a.getAttribute('href')))).toStrictEqual(new Set([`${S}/?__hubauth=t`]));
+    expect(within(page).queryByRole('button', { name: /^Making the link/ })).toBeNull();
+    expect(writes(calls)).toStrictEqual([{ method: 'POST', url: 'api/apps/web/reach', body: { mode: 'tunnel' } }]);
+  });
+
+  // Invariant: the page says how the project's other devices open it, why a link failed, and offers another way.
+  it('the Share section: the answer, the reason, another way', async () => {
+    const user = userEvent.setup();
+    stubFetch({ 'GET api/apps': listing([running({ tunnel: shared(S), here: far({ link: 'unanswered', linkError: 'The link does not answer.', openVia: { mode: 'tunnel' } }) })]) });
+    render(<App />);
+    const page = within(await screen.findByRole('article', { name: 'web' }));
+    expect(page.getByText(/a Cloudflare link/)).toBeTruthy();
+    expect(page.getByRole('alert').textContent).toContain('The link does not answer.');
+    await user.click(page.getByRole('button', { name: 'Share another way' }));
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+
+  // Invariant: a tap before the page knows whether it reaches the app waits for that, and then doesn't ask needlessly.
+  it('Start while the browser check runs: decides by its answer', async () => {
+    const user = userEvent.setup();
+    const CHECK = 'http://172.17.0.2:9/';
+    let answer = () => {};
+    const { calls } = stubFetch({
+      'GET api/apps': listing([app({ id: 'web', here: here({ direct: 'check' }) })], { bridgeCheckUrl: CHECK }),
+      [`GET ${CHECK}`]: () => new Promise<Response>((r) => { answer = () => r(new Response()); }),
+      'POST api/apps/web/start': { id: 'web' },
+    });
+    render(<App />);
+    const page = await screen.findByRole('article', { name: 'web' });
+    passHold();
+    await user.click(within(page).getByRole('button', { name: 'Start' }));
+    expect(writes(calls)).toStrictEqual([]);
+    await act(async () => answer());
+    await waitFor(() => expect(writes(calls).map((c) => c.url)).toStrictEqual(['api/apps/web/start']));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(calls.filter((c) => c.url === CHECK)).toHaveLength(1);
   });
 });

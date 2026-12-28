@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { announcement } from './announce';
-import { app } from '@/test/fixtures';
+import { app, far } from '@/test/fixtures';
 import type { App } from './types';
 
 const web = (over: Partial<App>) => [app({ id: 'web', ...over })];
@@ -30,4 +30,12 @@ it('says every app that changed', () => {
   const wt = (status: App['status']) => app({ id: 'web:k', name: 'web', isWorktree: true, branch: 'feat', status });
   const said = announcement([...web({}), wt('starting')], [...web({ status: 'starting' }), wt('running')]);
   expect(said).toBe('web is starting. web — feat is running');
+});
+// Invariant: where this device needs a link, being up is not enough: it says how the link goes, and once it works, that the app is up.
+it('says how the link goes on a device that needs one', () => {
+  const up = (here: Partial<App['here']>) => web({ status: 'running', here: far(here) });
+  expect(announcement(web({ status: 'starting' }), up({ link: 'wait' }))).toBe('web is running, making the link');
+  expect(announcement(up({ link: 'wait' }), up({ link: 'yes' }))).toBe('web is running');
+  expect(announcement(up({ link: 'wait' }), up({ link: 'unanswered', linkError: 'no answer\ndetails' }))).toBe('web has no link: no answer');
+  expect(announcement(web({ status: 'starting' }), up({}))).toBe('web is running, not shared');
 });
