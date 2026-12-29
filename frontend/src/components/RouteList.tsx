@@ -1,4 +1,5 @@
 import { LinkMenu } from '@/components/LinkMenu';
+import { LinkRow, LINKS, MAIN, MONO, ROW } from '@/components/LinkRow';
 import { MainButton } from '@/components/MainButton';
 import { useHub } from '@/hub';
 import { hasButton } from '@/lib/appList';
@@ -8,11 +9,7 @@ import { linksReady, mainAction } from '@/lib/mainAction';
 import { safeHref } from '@/lib/safeHref';
 import type { App } from '@/lib/types';
 
-const LIST = 'flex flex-col divide-y rounded-md bg-muted/50 px-3';
-const ROW = 'flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5';
-const MAIN = 'h-11 rounded-lg';
 const NOTE = 'text-[0.8125rem] text-muted-foreground';
-const MONO = 'font-mono text-xs text-muted-foreground';
 
 const linkOf = (app: App, route: App['routes'][number]) => (isUp(app.status) || app.status === 'starting' ? shareLinkOf(app.tunnel, route) : null);
 
@@ -34,7 +31,7 @@ export function RouteList({ app }: { app: App }) {
   return (
     <>
       {several && address && <p className={MONO}>{new URL(address).origin}</p>}
-      <ul className={LIST} aria-label="Links">
+      <ul className={LINKS} aria-label="Links">
         {apart && hasButton(app) && (
           <li className={ROW}>
             <span className={`min-w-0 flex-[1_1_8rem] ${NOTE}`}>
@@ -49,19 +46,19 @@ export function RouteList({ app }: { app: App }) {
           const direct = app.alwaysOn ? null : directLinkUrl(location.href, app.id, r.path);
           const main = !apart && hasButton(app);
           return (
-            <li key={`${r.name}\u0000${r.path}`} className={ROW}>
-              <div className="flex min-w-0 flex-[1_1_7rem] flex-col">
-                <span className="text-sm leading-tight font-medium">{r.name}</span>
-                <code className={MONO}>{(!several && address) || r.path}</code>
-                {!apart && cant}
-              </div>
-              {(main || direct || shared) && (
-                <div className="ml-auto flex items-center gap-1">
+            <LinkRow
+              key={`${r.name}\u0000${r.path}`}
+              actions={(main || direct || shared) && (
+                <>
                   {main && <MainButton app={app} action={mainAction(app, busy, r, location)} name={several ? r.name : undefined} className={MAIN} />}
                   {(direct || shared) && <LinkMenu name={r.name} direct={direct} share={shared} />}
-                </div>
+                </>
               )}
-            </li>
+            >
+              <span className="text-sm leading-tight font-medium">{r.name}</span>
+              <code className={MONO}>{(!several && address) || r.path}</code>
+              {!apart && cant}
+            </LinkRow>
           );
         })}
       </ul>

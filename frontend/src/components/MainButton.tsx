@@ -1,4 +1,4 @@
-import { useCallback, useContext, useRef, type KeyboardEvent, type RefObject } from 'react';
+import { useCallback, useContext, useRef, type ComponentProps, type KeyboardEvent, type RefObject } from 'react';
 import { ExternalLinkIcon, LoaderCircleIcon, PlayIcon } from 'lucide-react';
 import { ExternalLink } from '@/components/ExternalLink';
 import { Button } from '@/components/ui/button';
@@ -18,6 +18,18 @@ const WAITS: Record<Extract<MainAction, { kind: 'wait' }>['for'], (name?: string
   link: (name) => `Making the link${name ? ` for ${name}` : ''}`,
   check: (name) => ['Checking', name].filter(Boolean).join(' '),
 };
+
+/** A link styled as a row's button, reading `text`; nothing for a URL that can't be opened. */
+export function OpenLink({ text = 'Open', className, ...props }: Omit<ComponentProps<typeof ExternalLink>, 'fallback' | 'children'> & { text?: string }) {
+  return (
+    <Button asChild variant="outline" size="sm" className={cn('w-22', className)}>
+      <ExternalLink {...props} fallback="none">
+        {text}
+        <ExternalLinkIcon aria-hidden />
+      </ExternalLink>
+    </Button>
+  );
+}
 
 /**
  * An app's main button: Start, a spinner, Open, or Share where this device can't open it. It keeps its size, and the keyboard focus, as it changes. `label`
@@ -47,20 +59,16 @@ export function MainButton({ app, action, name, label, quiet = false, className,
   const text = label ?? (action.kind === 'start' ? 'Start' : action.kind === 'share' ? 'Share' : 'Open');
   if (action.kind === 'open') {
     return (
-      <Button asChild variant="outline" size="sm" className={cn('w-22', className)}>
-        <ExternalLink
-          ref={handOver}
-          url={action.url}
-          fallback="none"
-          data-main=""
-          aria-label={name && `${text} ${name}`}
-          onKeyDown={ignoreHeldEnter}
-          onClick={(e) => { if (tooSoon(e)) e.preventDefault(); }}
-        >
-          {text}
-          <ExternalLinkIcon aria-hidden />
-        </ExternalLink>
-      </Button>
+      <OpenLink
+        ref={handOver}
+        url={action.url}
+        text={text}
+        className={className}
+        data-main=""
+        aria-label={name && `${text} ${name}`}
+        onKeyDown={ignoreHeldEnter}
+        onClick={(e) => { if (tooSoon(e)) e.preventDefault(); }}
+      />
     );
   }
   const waiting = action.kind === 'wait';
