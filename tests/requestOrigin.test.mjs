@@ -8,10 +8,12 @@ import { promises as fs } from 'node:fs';
 import { createServer } from '../server.js';
 import * as appManager from '../src/appManager.js';
 import { startAuthProxy } from '../src/authproxy.js';
-import { mkRoot, rmRoot, mkProject, fakeAppCmd, fakeCloudflaredBin, fakeTailscaleBin } from './helpers.mjs';
+import { mkRoot, rmRoot, mkProject, fakeAppCmd, fakeCloudflaredBin, fakeTailscaleBin, resetConductorOverlay } from './helpers.mjs';
 
 process.env.CODEHUB_CLOUDFLARED_BIN = fakeCloudflaredBin;
 process.env.CODEHUB_TAILSCALE_BIN = fakeTailscaleBin;
+// Standalone unless a test embeds itself, whatever environment the run inherits.
+resetConductorOverlay();
 
 // `dump` is a file the app writes as soon as it is spawned.
 async function boot(t) {

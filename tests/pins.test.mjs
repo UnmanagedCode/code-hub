@@ -158,6 +158,15 @@ test('unpinning the host conductor sticks', async (t) => {
   assert.deepEqual((await pin(ctx.base, 'code-conductor')).body, { pins: ['code-conductor'] });
 });
 
+// Invariant: once the host conductor is unpinned, pinning another app does not bring it back.
+test('pinning another app after unpinning the host conductor pins only that app', async (t) => {
+  const { base } = await setupEmbedded(t);
+  await unpin(base, 'code-conductor');
+  assert.deepEqual(await stored(), []);
+  assert.deepEqual((await pin(base, 'a')).body, { pins: ['a'] });
+  assert.deepEqual(await listed(base), ['a']);
+});
+
 // Invariant: embedded, an existing file is taken as it is, an empty list included.
 test('the host conductor is never added to an existing file', async (t) => {
   const { base } = await setupEmbedded(t);
@@ -168,15 +177,17 @@ test('the host conductor is never added to an existing file', async (t) => {
   }
 });
 
-// Invariant: embedded, a broken file is moved aside and the list is what a missing file gives.
-test('a broken file gives the default pin when embedded', async (t) => {
-  const warnings = captureWarnings(t);
+// Invariant: embedded, a file that is not a JSON array is moved aside and the list is what a missing file gives.
+test('broken JSON and a non-array give the default pin when embedded', async (t) => {
+  captureWarnings(t);
   const { base } = await setupEmbedded(t);
-  await seed('["a",');
-  assert.deepEqual(await listed(base), ['code-conductor']);
-  assert.equal(await fs.readFile(`${pinsFile()}.corrupt`, 'utf8'), '["a",');
-  assert.ok(warnings.some((w) => w.includes(pinsFile())));
-  assert.deepEqual((await pin(base, 'a')).body.pins, ['code-conductor', 'a']);
+  for (const raw of ['["a",', '{"a":1}']) {
+    await seed(raw);
+    assert.deepEqual(await listed(base), ['code-conductor'], raw);
+    assert.equal(await fs.readFile(`${pinsFile()}.corrupt`, 'utf8'), raw);
+    assert.deepEqual((await pin(base, 'a')).body.pins, ['code-conductor', 'a'], raw);
+    await fs.rm(pinsFile());
+  }
 });
 
 // Invariant: a move lands the card next to its anchor, and repeating it changes nothing.
@@ -247,10 +258,8 @@ test('broken JSON and a non-array are moved aside', async (t) => {
   }
 });
 
-// Invariant: a pins file that can't be read is never taken for an empty list: the listing and a pin fail, and the
-// file is left as it is. (A directory in its place is unreadable for every user, root included.)
-test('an unreadable pins file fails the listing and is left alone', async (t) => {
-  const { base } = await setup(t);
+// A directory in the file's place is unreadable for every user, root included.
+async function assertUnreadableIsAnError(base) {
   await fs.mkdir(pinsFile());
   await fs.writeFile(path.join(pinsFile(), 'kept'), 'x');
   const res = await j(base, 'GET', '/api/apps');
@@ -259,6 +268,20 @@ test('an unreadable pins file fails the listing and is left alone', async (t) =>
   assert.equal((await pin(base, 'a')).status, 500);
   assert.deepEqual(await fs.readdir(pinsFile()), ['kept']);
   await assert.rejects(fs.access(`${pinsFile()}.corrupt`), { code: 'ENOENT' });
+}
+
+// Invariant: a pins file that can't be read is never taken for an empty list: the listing and a pin fail, and the
+// file is left as it is.
+test('an unreadable pins file fails the listing and is left alone', async (t) => {
+  const { base } = await setup(t);
+  await assertUnreadableIsAnError(base);
+});
+
+// Invariant: embedded, a pins file that can't be read is never taken for a missing one: no default list, and a pin
+// does not overwrite it.
+test('an unreadable pins file is not replaced by the default pin when embedded', async (t) => {
+  const { base } = await setupEmbedded(t);
+  await assertUnreadableIsAnError(base);
 });
 
 // Invariant: bad entries are dropped with a warning; the good ids keep their order.
