@@ -327,9 +327,26 @@ describe('share panel', () => {
   it('a failed copy says Copy failed', async () => {
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn(async () => { throw new Error('denied'); }) } });
     await renderPage(web());
-    const copy = screen.getByRole('button', { name: 'Copy share link' });
+    await act(async () => { fireEvent.click(menuButton('Main share link')); });
+    const menu = within(screen.getByRole('dialog', { name: 'More for Main share link' }));
+    const copy = menu.getByRole('button', { name: 'Copy share link' });
     await act(async () => { fireEvent.click(copy); });
     expect(copy.textContent).toBe('Copy failed');
+    expect(menu.getByRole('link').textContent).toBe('https://x.trycloudflare.com/?__hubauth=T');
+  });
+
+  // Invariant: while the Link row's menu is on the page too, the share's row has a menu button named apart from it, whose
+  // menu offers the share link alone; the row shows the address without the token and opens the signed-in one.
+  it('the share row: the address, Open and a menu of its own', async () => {
+    const user = userEvent.setup();
+    await renderPage(web({ routes: [{ name: 'Main', path: '/', urls: ['http://127.0.0.1:5000/'] }] }));
+    expect(menuButton('Main')).toBeTruthy();
+    const share = within(screen.getByRole('region', { name: 'Share' }));
+    expect(share.getByText('https://x.trycloudflare.com')).toBeTruthy();
+    expect(share.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe('https://x.trycloudflare.com/?__hubauth=T');
+    expect(share.getByRole('button', { name: 'More for Main share link' })).toBeTruthy();
+    const menu = await openMenu(user, 'Main share link');
+    expect(menu.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toStrictEqual(['Copy share link']);
   });
 });
 
@@ -414,8 +431,9 @@ describe('share links per route', () => {
       expect(within(share).queryByRole('link', { name: `${extra}/app/` })).toBeNull();
     }
     expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe(`${base}/edit?__hubauth=T`);
-    await user.click(within(share).getByRole('button', { name: 'Copy share link' }));
+    await user.click((await openMenu(user, 'Editor share link')).getByRole('button', { name: 'Copy share link' }));
     expect(writeText).toHaveBeenCalledWith(`${base}/edit?__hubauth=T`);
+    await user.keyboard('{Escape}');
     const thumb = within(share).getByRole('button', { name: 'Enlarge QR code' });
     expect(qrIn(thumb)).toContain('Editor');
     await user.click(thumb);
@@ -450,7 +468,7 @@ describe('share links of an unconfirmed app', () => {
     const share = screen.getByRole('region', { name: 'Share' });
     expect(within(share).getAllByRole('radio')).toHaveLength(2);
     expect(within(share).getByRole('link', { name: /open/i }).getAttribute('href')).toBe('https://h.example/app/?__hubauth=T');
-    expect(within(share).getByRole('button', { name: 'Copy share link' })).toBeTruthy();
+    expect(within(share).getByRole('button', { name: 'More for /app/ share link' })).toBeTruthy();
   });
 });
 
@@ -503,7 +521,7 @@ describe('a paused share', () => {
     await renderPage(app({ id: 'web', status: 'starting', tunnel }));
     const share = screen.getByRole('region', { name: 'Share' });
     expect(within(share).getByText(pausedNotice({ status: 'starting' }, tunnel)!)).toBeTruthy();
-    expect(within(share).getByRole('button', { name: 'Copy share link' })).toBeTruthy();
+    expect(within(share).getByRole('button', { name: 'More for Main share link' })).toBeTruthy();
   });
 });
 

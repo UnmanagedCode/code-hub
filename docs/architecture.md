@@ -129,7 +129,7 @@ frontend/
     hub.tsx             app-level UI state and the actions that change it (I/O)
     index.css           the recipe's block verbatim, plus a `@source not` that keeps test files out of Tailwind's scan; imports cc-theme-fallback.css
     components/         the list: AppList, AppRow, AppStatus, SectionHeading, ListFooter, FootNotices, HubSettingsDialog, ReorderPins
-                        the app's page: AppPage, PageSection, RouteList, LinkMenu, ShareSection, WayButton (ShareQuestion's too), CredEditForm, QrDialog,
+                        the app's page: AppPage, PageSection, RouteList, LinkRow, LinkMenu, ShareSection, WayButton (ShareQuestion's too), CredEditForm, QrDialog,
                         StopButton, RestartButton, AppLog, LogView, AppSettings
                         OpenPage (a direct link), and shared: Announcer, CopyButton, ExternalLink, HoldStill, LinkNote, MainButton,
                         ShareQuestion (rendered once, by App)

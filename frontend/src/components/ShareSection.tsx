@@ -1,8 +1,11 @@
 import { useId, useState } from 'react';
-import { ExternalLinkIcon, LoaderCircleIcon } from 'lucide-react';
+import { LoaderCircleIcon } from 'lucide-react';
 import { CopyButton } from '@/components/CopyButton';
 import { CredEditForm } from '@/components/CredEditForm';
 import { ExternalLink } from '@/components/ExternalLink';
+import { LinkMenu } from '@/components/LinkMenu';
+import { LinkRow, LINKS, MAIN, MONO } from '@/components/LinkRow';
+import { OpenLink } from '@/components/MainButton';
 import { BUTTON, Section, useEditFocus, Trouble } from '@/components/PageSection';
 import { QrDialog } from '@/components/QrDialog';
 import { WayButton } from '@/components/WayButton';
@@ -163,16 +166,18 @@ function LiveShare({ app, view: v }: { app: App; view: Extract<SharePanelView, {
           <QrDialog open={qrOpen} onOpenChange={setQrOpen} src={qrSrc} app={appLabel(app)} route={links.length > 1 ? link.name : null} url={link.url} openUrl={link.openUrl} />
         </>
       )}
-      <span className="font-mono text-sm break-all">{link.url}</span>
-      <div className="flex flex-wrap gap-2">
-        <CopyButton value={link.openUrl} label="Copy share link" text="Copy share link" className={BUTTON} />
-        <Button asChild variant="outline" className={BUTTON}>
-          <ExternalLink url={link.openUrl} fallback="none">
-            Open
-            <ExternalLinkIcon aria-hidden />
-          </ExternalLink>
-        </Button>
-      </div>
+      <ul className={LINKS}>
+        <LinkRow
+          actions={(
+            <>
+              <OpenLink url={link.openUrl} className={MAIN} />
+              <LinkMenu name={`${link.name} share link`} direct={null} share={link.openUrl} />
+            </>
+          )}
+        >
+          <code className={`${MONO} break-all`}>{link.url}</code>
+        </LinkRow>
+      </ul>
       <p className={NOTE}>{v.credNote}</p>
       {v.pausedNotice && <p className={NOTE}>{v.pausedNotice}</p>}
       {v.fixedPortNotice && <Notice notice={v.fixedPortNotice} />}
