@@ -2,10 +2,12 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { storeRoot } from './projects.js';
 import { httpError } from './httpError.js';
+import { isEmbedded, HOST_CONDUCTOR_ID } from './hostConductor.js';
 
 // The pinned project cards: a JSON array of app ids in pin order, in code-hub's
-// data dir (storeRoot()). No file means no pins. An id that names no listed
-// main checkout keeps its place and has no effect (see the UI's lib/pins.ts).
+// data dir (storeRoot()). No file means the default list (defaultPins). An id
+// that names no listed main checkout keeps its place and has no effect (see the
+// UI's lib/pins.ts).
 // Changes are single operations on the stored list, never a replacement of it,
 // so two clients changing different pins both keep their change.
 export const PINS_FILENAME = 'pins.json';
@@ -14,24 +16,30 @@ export function pinsFile() {
   return path.join(storeRoot(), PINS_FILENAME);
 }
 
+// The list while there is no file: the host conductor when embedded in it. A
+// change starts from it and writes the whole result, so unpinning it sticks.
+function defaultPins() {
+  return isEmbedded() ? [HOST_CONDUCTOR_ID] : [];
+}
+
 // A broken file is moved aside so a later write can't overwrite it. The parse
 // error isn't logged: its message can quote the input.
 async function moveAside(file, why) {
   await fs.rename(file, file + '.corrupt');
-  console.warn(`[code-hub] ${file}: ${why}, moved aside to ${file}.corrupt — no pins`);
-  return [];
+  console.warn(`[code-hub] ${file}: ${why}, moved aside to ${file}.corrupt — using the default pins`);
+  return defaultPins();
 }
 
 // Read on every call (no cache), so a hand edit shows on the next listing. A
-// read error other than a missing file propagates: read as empty, the next pin
-// would erase the list.
+// read error other than a missing file propagates: read as missing, the next
+// change would overwrite the list.
 async function read() {
   const file = pinsFile();
   let raw;
   try {
     raw = await fs.readFile(file, 'utf8');
   } catch (e) {
-    if (e.code === 'ENOENT') return [];
+    if (e.code === 'ENOENT') return defaultPins();
     throw e;
   }
   let value;

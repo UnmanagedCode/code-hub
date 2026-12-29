@@ -31,6 +31,9 @@ const j = async (base, method, path, body) => {
 
 const manifest = { start: fakeAppCmd() };
 
+// Standalone unless a test embeds itself, whatever environment the run inherits.
+resetConductorOverlay();
+
 // A fresh root holding the projects `ids`, and a server over it.
 async function setup(t, ids = ['a', 'b', 'c'], extra) {
   const root = await mkRoot();
@@ -66,6 +69,12 @@ test('pins and their order survive a restart', async (t) => {
   ctx.server.close();
   ({ server: ctx.server, base: ctx.base } = await boot());
   assert.deepEqual(await listed(ctx.base), ['b', 'a']);
+});
+
+// Invariant: standalone, a missing file means no pins, a project named code-conductor included.
+test('standalone, nothing is pinned by default', async (t) => {
+  const { base } = await setup(t, ['a', 'code-conductor']);
+  assert.deepEqual(await listed(base), []);
 });
 
 // Invariant: a new pin goes last, and pinning a pinned project does not move it.
@@ -121,16 +130,53 @@ test('a worktree, including the host conductor\'s, cannot be pinned, and an unkn
   await assert.rejects(fs.access(pinsFile()), { code: 'ENOENT' });
 });
 
-// Invariant: the always-on host conductor pins and unpins like a project's main checkout, and its pin is in the listing.
-test('the host conductor can be pinned and unpinned', async (t) => {
+// Invariant: embedded with no file, the listing holds the host conductor's pin and writes nothing.
+test('the host conductor is pinned by default, and listing writes nothing', async (t) => {
   const { base } = await setupEmbedded(t);
   const host = (await j(base, 'GET', '/api/apps')).body.apps.find((x) => x.id === 'code-conductor');
   assert.equal(host.alwaysOn, true, 'the host is always on');
-  assert.deepEqual((await pin(base, 'code-conductor')).body, { pins: ['code-conductor'] });
   assert.deepEqual(await listed(base), ['code-conductor']);
+  await assert.rejects(fs.access(pinsFile()), { code: 'ENOENT' });
+});
+
+// Invariant: the default is the starting list of a first pin, and a move works against the default pin.
+test('a first pin goes after the default one, which can be moved past', async (t) => {
+  const { base } = await setupEmbedded(t);
   assert.deepEqual((await pin(base, 'a')).body, { pins: ['code-conductor', 'a'] });
-  assert.deepEqual((await unpin(base, 'code-conductor')).body, { pins: ['a'] });
-  assert.deepEqual(await listed(base), ['a']);
+  assert.deepEqual(await stored(), ['code-conductor', 'a']);
+  assert.deepEqual((await move(base, 'a', { before: 'code-conductor' })).body, { pins: ['a', 'code-conductor'] });
+});
+
+// Invariant: unpinning the default pin sticks across reloads and restarts, and it can be pinned again.
+test('unpinning the host conductor sticks', async (t) => {
+  const ctx = await setupEmbedded(t);
+  assert.deepEqual((await unpin(ctx.base, 'code-conductor')).body, { pins: [] });
+  assert.deepEqual(await listed(ctx.base), []);
+  ctx.server.close();
+  ({ server: ctx.server, base: ctx.base } = await boot());
+  assert.deepEqual(await listed(ctx.base), []);
+  assert.deepEqual((await pin(ctx.base, 'code-conductor')).body, { pins: ['code-conductor'] });
+});
+
+// Invariant: embedded, an existing file is taken as it is, an empty list included.
+test('the host conductor is never added to an existing file', async (t) => {
+  const { base } = await setupEmbedded(t);
+  for (const ids of [[], ['a']]) {
+    await seed(ids);
+    assert.deepEqual(await listed(base), ids);
+    assert.deepEqual(await stored(), ids);
+  }
+});
+
+// Invariant: embedded, a broken file is moved aside and the list is what a missing file gives.
+test('a broken file gives the default pin when embedded', async (t) => {
+  const warnings = captureWarnings(t);
+  const { base } = await setupEmbedded(t);
+  await seed('["a",');
+  assert.deepEqual(await listed(base), ['code-conductor']);
+  assert.equal(await fs.readFile(`${pinsFile()}.corrupt`, 'utf8'), '["a",');
+  assert.ok(warnings.some((w) => w.includes(pinsFile())));
+  assert.deepEqual((await pin(base, 'a')).body.pins, ['code-conductor', 'a']);
 });
 
 // Invariant: a move lands the card next to its anchor, and repeating it changes nothing.
