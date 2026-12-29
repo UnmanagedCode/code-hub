@@ -120,9 +120,9 @@ Hub-wide settings (`src/hubSettings.js`, filename `HUB_SETTINGS_FILENAME`). Mana
 
 The pinned apps (`src/pins.js`, filename `PINS_FILENAME`), managed by the `…/pin` routes below; the list rides on every `GET /api/apps` as `pins`.
 
-- **Shape:** a JSON array of app ids in pin order, e.g. `["web","api"]`. No file = no pins.
+- **Shape:** a JSON array of app ids in pin order, e.g. `["web","api"]`. No file = the default list: `["code-conductor"]` (the host conductor's id) when embedded in code-conductor, `[]` standalone. Reading writes nothing; the first change that alters the default writes the whole list. An existing file is taken as it is, `[]` included.
 - **Read on every call** (no cache), so a hand edit shows on the next listing.
-- **Invalid file:** invalid JSON, or not an array → renamed to `pins.json.corrupt`, a `console.warn` naming the path (without the parse error), no pins. Entries that aren't non-empty strings, and repeats (the first wins), are skipped with a `console.warn` and dropped from the file at the next change. A file that exists but can't be read is an error (`500`), never an empty list.
+- **Invalid file:** invalid JSON, or not an array → renamed to `pins.json.corrupt`, a `console.warn` naming the path (without the parse error), and the list is the default one, as with no file. Entries that aren't non-empty strings, and repeats (the first wins), are skipped with a `console.warn` and dropped from the file at the next change. A file that exists but can't be read is an error (`500`), never an empty list.
 - **Dormant pins:** an id that names no listed main checkout keeps its place and has no effect. Removing or unregistering an app leaves its pin; `DELETE …/pin` never `404`s, so it can be removed.
 - **Concurrency:** operations run one at a time and each changes the stored list rather than replacing it, so changes to different pins from different clients are all kept. Pinning a pinned id and unpinning an unpinned one succeed and change nothing.
 - **Writes:** tmp file → rename; an operation that leaves the order unchanged writes nothing.

@@ -247,7 +247,7 @@ Closed, the section says the stored values in words: the port, whether the app s
 
 ## Pins
 
-A pinned app is in the **Pinned** section, running or not. The pins and their order are the same in every browser and across code-hub restarts. A new pin goes last. A pin whose project isn't listed (removed, moved, or code-conductor unreachable) is kept without showing, and returns to its place when the project is listed again under the same id. A renamed project is a new id, so it isn't pinned.
+A pinned app is in the **Pinned** section, running or not. The pins and their order are the same in every browser and across code-hub restarts. Embedded in code-conductor, the always-on `code-conductor` app is pinned until you change the pins; unpinning it sticks. A pin list already saved, an empty one included, stays as it is. Standalone, nothing is pinned by default. A new pin goes last. A pin whose project isn't listed (removed, moved, or code-conductor unreachable) is kept without showing, and returns to its place when the project is listed again under the same id. A renamed project is a new id, so it isn't pinned.
 
 ### Reorder
 

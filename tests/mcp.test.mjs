@@ -17,6 +17,9 @@ import {
   dataDirIn, gitCommit, altLoopbackBindable, writeRegistrations, useConductorOverlay, resetConductorOverlay, nonEphemeralPort, FIXED_PORT_SKIP,
 } from './helpers.mjs';
 
+// Standalone unless a test embeds itself, whatever environment the run inherits.
+resetConductorOverlay();
+
 // Boots a server over a fresh scratch root. `setup(root)` creates projects
 // before init(). Cleanup stops every app the test left running.
 async function boot(t, setup) {
