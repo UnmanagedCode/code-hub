@@ -78,7 +78,8 @@ function Setup() {
 
   return (
     <DialogContent
-      className="grid-cols-[minmax(0,1fr)]"
+      // Anchored at the top, so that a longer status doesn't move Copy.
+      className="top-4 translate-y-0 grid-cols-[minmax(0,1fr)] max-sm:p-4"
       showCloseButton={false}
       onOpenAutoFocus={(e) => { e.preventDefault(); title.current!.focus(); }}
       // A listing can take the opener away meanwhile: its section's heading stands for it.
