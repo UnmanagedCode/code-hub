@@ -676,7 +676,7 @@ test('B2: a burst of 50 incoming frames never exceeds maxHubHandshakes in flight
 });
 
 // Invariant: a secret that can't be created leaves the relay off, with the reason, which names the path, in status().
-test('H13: an unprovisionable rendezvous dir leaves the relay off with a reason', async (t) => {
+test('H20: an unprovisionable rendezvous dir leaves the relay off with a reason', async (t) => {
   const root = await mkRoot();
   _setEnvironmentProbe(() => 'container');
   t.after(async () => {

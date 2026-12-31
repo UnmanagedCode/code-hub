@@ -10,7 +10,7 @@ const setVisibility = async (state: 'visible' | 'hidden') => {
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
 };
-const answer = { state: 'absent', error: null, addresses: [], setup: null };
+const answer = { state: 'absent', error: null, addresses: [], setup: { python: '3.9', commands: [] } };
 
 // Invariant: the next request is sent RELAY_POLL_MS after the last one was answered, never while one is out.
 it('asks again after each answer, never twice at once', async () => {

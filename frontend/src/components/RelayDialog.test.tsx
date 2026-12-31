@@ -26,7 +26,7 @@ const tabReturn = () => act(async () => {
   document.dispatchEvent(new Event('visibilitychange'));
 });
 
-function start(first: AppsResponse, status: RelayStatus = relay()) {
+function start(first: AppsResponse, status: unknown = relay()) {
   const user = userEvent.setup();
   stopClock();
   const stub = stubFetch({ 'GET api/apps': first, 'GET api/relay': status });
@@ -37,7 +37,7 @@ function start(first: AppsResponse, status: RelayStatus = relay()) {
 }
 
 /** From the app's page, where the reach warning is. */
-async function fromShare(status?: RelayStatus, tunnel: Tunnel = lan()) {
+async function fromShare(status?: unknown, tunnel: Tunnel = lan()) {
   history.replaceState(null, '', '/?app=web');
   const s = start(hubWith(tunnel), status);
   const page = await screen.findByRole('article', { name: 'web' });
@@ -148,9 +148,12 @@ describe('the dialog', () => {
 
   // Invariant: the status changes while the dialog is open, in the one live region that was there from the start.
   it('the status changes in place', async () => {
-    const s = await fromShare();
-    const status = within(s.dialog).getAllByRole('status').find((el) => el.textContent?.startsWith('Not connected'))!;
-    expect(status.textContent).toBe('Not connected: no relay is running.');
+    let answer!: () => void;
+    const s = await fromShare(() => new Promise<Response>((r) => { answer = () => r(json(relay())); }));
+    const status = within(s.dialog).getByRole('status');
+    expect(status.textContent).toBe('Checking the connection…');
+    await act(async () => answer());
+    await waitFor(() => expect(status.textContent).toBe('Not connected: no relay is running.'));
     s.routes['GET api/relay'] = UP;
     await tabReturn();
     await waitFor(() => expect(status.textContent).toBe('Connected. LAN shares are on 192.0.2.9.'));
@@ -219,7 +222,7 @@ describe('from a share', () => {
   });
 
   // Invariant: the listing is loaded once on close when the relay connected while the dialog was open, else not.
-  it.each([['connected', UP, 1], ['no change', relay(), 0]] as const)('%s: %i reload', async (_, then, reloads) => {
+  it.each([['connected', 1, UP], ['no change', 0, relay()]] as const)('%s: %i reload', async (_, reloads, then) => {
     const s = await fromShare();
     s.routes['GET api/relay'] = then;
     await tabReturn();

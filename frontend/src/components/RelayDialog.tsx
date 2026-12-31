@@ -50,7 +50,7 @@ function RunIt({ setup, wsl }: { setup: RelaySetup; wsl: boolean }) {
         </p>
       )}
       {setup.commands.map((c) => <Command key={c.platform} command={c} wsl={wsl} />)}
-      {problem !== 'data-dir' && <p>Keep that window open: closing it stops the relay.{wsl && ' If Windows Firewall asks, allow Python.'}</p>}
+      {problem !== 'data-dir' && <p>Keep the window it runs in open: closing it stops the relay.{wsl && ' If Windows Firewall asks, allow Python.'}</p>}
     </Part>
   );
 }
