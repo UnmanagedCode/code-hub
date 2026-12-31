@@ -674,3 +674,20 @@ test('B2: a burst of 50 incoming frames never exceeds maxHubHandshakes in flight
   assert.ok(fake.maxPreAuth > 1, 'handshakes do run in parallel');
   assert.ok(maxSeen <= P.maxHubHandshakes, `${maxSeen} in flight`);
 });
+
+// Invariant: a secret that can't be created leaves the relay off, with the reason, which names the path, in status().
+test('H23: an unprovisionable rendezvous dir leaves the relay off with a reason', async (t) => {
+  const root = await mkRoot();
+  _setEnvironmentProbe(() => 'container');
+  t.after(async () => {
+    hostRelay.stop();
+    _setEnvironmentProbe(null);
+    await rmRoot(root);
+  });
+  const blocked = path.join(dataDirIn(root), 'relay');
+  await fs.writeFile(blocked, '');
+  await hostRelay.init();
+  const { state, error } = hostRelay.status();
+  assert.equal(state, 'off');
+  assert.ok(error.includes(blocked), error);
+});
