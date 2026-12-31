@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { LoaderCircleIcon } from 'lucide-react';
 import { CopyButton } from '@/components/CopyButton';
 import { CredEditForm } from '@/components/CredEditForm';
@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { useHub } from '@/hub';
 import { appLabel, canStart, isUp } from '@/lib/appView';
 import { funnelPortChoices } from '@/lib/funnelPorts';
+import { offersRelaySetup } from '@/lib/relaySetup';
 import { shareFacts, WAY_NAME, wayText } from '@/lib/shareQuestion';
 import { credRowValues, pickLink, qrImageSrc, shareChooserModes, sharePanelView, type PanelLink, type SharePanelView } from '@/lib/shareState';
 import type { App, ShareKind } from '@/lib/types';
@@ -118,9 +119,9 @@ function RouteChoice({ links, chosen, onChoose }: { links: PanelLink[]; chosen: 
   );
 }
 
-function Notice({ notice }: { notice: { level: 'warn' | 'note'; text: string } }) {
+function Notice({ notice, children }: { notice: { level: 'warn' | 'note'; text: string }; children?: ReactNode }) {
   return notice.level === 'warn'
-    ? <Alert variant="warning"><AlertDescription>{notice.text}</AlertDescription></Alert>
+    ? <Alert variant="warning"><AlertDescription>{notice.text}{children}</AlertDescription></Alert>
     : <p className={NOTE}>{notice.text}</p>;
 }
 
@@ -181,7 +182,13 @@ function LiveShare({ app, view: v }: { app: App; view: Extract<SharePanelView, {
       <p className={NOTE}>{v.credNote}</p>
       {v.pausedNotice && <p className={NOTE}>{v.pausedNotice}</p>}
       {v.fixedPortNotice && <Notice notice={v.fixedPortNotice} />}
-      {v.reachNotice && <Notice notice={v.reachNotice} />}
+      {v.reachNotice && (
+        <Notice notice={v.reachNotice}>
+          {v.reachNotice.level === 'warn' && offersRelaySetup(hub.data!.environment) && (
+            <Button type="button" variant="outline" className={`${BUTTON} mt-1 text-foreground`} onClick={hub.openRelaySetup}>Set up the host relay</Button>
+          )}
+        </Notice>
+      )}
       {link.extraUrls.length > 0 && (
         <div className="flex flex-wrap gap-x-3 gap-y-0.5">
           {link.extraUrls.map((u) => (

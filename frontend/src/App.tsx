@@ -4,6 +4,7 @@ import { AppList } from '@/components/AppList';
 import { AppPage } from '@/components/AppPage';
 import { HoldStill } from '@/components/HoldStill';
 import { OpenPage } from '@/components/OpenPage';
+import { RelayDialog } from '@/components/RelayDialog';
 import { ShareQuestion } from '@/components/ShareQuestion';
 import { ReorderPins } from '@/components/ReorderPins';
 import { HubProvider, useHub } from '@/hub';
@@ -95,6 +96,7 @@ export function App({ goTo = replacePage }: { goTo?: (url: string) => void }) {
       <main ref={page} className={cn('min-h-full [overflow-anchor:none]', wide && !link && 'flex')}>
         <Shown places={places} goTo={goTo} />
         <ShareQuestion linked={link} onCancel={toList} />
+        <RelayDialog />
         <Announcer only={wide && open ? null : open ?? link} open={open} />
       </main>
     </HubProvider>

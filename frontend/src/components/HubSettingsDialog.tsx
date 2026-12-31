@@ -1,12 +1,15 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { LoaderCircleIcon, SettingsIcon } from 'lucide-react';
+import { BUTTON } from '@/components/PageSection';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { useHub } from '@/hub';
+import { useHold } from '@/lib/hold';
 import { hubSettingsDraftFor, hubSettingsPatch, type HubSettingsDraft } from '@/lib/hubSettingsForm';
+import { offersRelaySetup } from '@/lib/relaySetup';
 
 /**
  * The hub-wide settings, behind the gear under the list. The draft is seeded from the listing when the dialog opens, so
@@ -20,10 +23,16 @@ export function HubSettingsDialog() {
   const [draft, setDraft] = useState<HubSettingsDraft>({ bridgeFallback: true });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Once the relay's setup has been opened from here: the second tap of a double tap on its Close would land on this
+  // dialog or beside it, and could lose the draft.
+  const relayOpened = useRef(false);
+  const tooSoon = useHold(String(hub.relaySetup));
+  const held = (e: { timeStamp: number }) => relayOpened.current && tooSoon({ nativeEvent: e });
   const onOpenChange = (next: boolean) => {
     if (next && current) {
       setDraft(hubSettingsDraftFor(current));
       setError(null);
+      relayOpened.current = false;
     }
     setOpen(next);
   };
@@ -48,7 +57,11 @@ export function HubSettingsDialog() {
         <SettingsIcon aria-hidden />
       </Button>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent
+          className="sm:max-w-md"
+          onClickCapture={(e) => { if (held(e.nativeEvent)) { e.preventDefault(); e.stopPropagation(); } }}
+          onPointerDownOutside={(e) => { if (held(e.detail.originalEvent)) e.preventDefault(); }}
+        >
           <DialogHeader>
             <DialogTitle>Hub settings</DialogTitle>
             <DialogDescription>Apply to every app code-hub serves.</DialogDescription>
@@ -77,6 +90,11 @@ export function HubSettingsDialog() {
                 a plain forwarder — no TLS, no login. Turned off, apps show their localhost URL.
               </p>
             </div>
+            {hub.data && offersRelaySetup(hub.data.environment) && (
+              <Button type="button" variant="outline" className={`${BUTTON} w-fit`} onClick={() => { relayOpened.current = true; hub.openRelaySetup(); }}>
+                Set up the host relay
+              </Button>
+            )}
             {error && (
               <Alert variant="destructive">
                 <AlertDescription>{error}</AlertDescription>

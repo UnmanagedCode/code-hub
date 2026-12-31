@@ -59,6 +59,10 @@ export interface Hub extends AppsFeed {
   question: Question | null;
   ask: (id: string, about: Question['about'], pane: PaneName | null) => void;
   closeQuestion: () => void;
+  /** Whether the host relay's setup dialog is open. */
+  relaySetup: boolean;
+  openRelaySetup: () => void;
+  closeRelaySetup: () => void;
   /** Shares the app this way, starting it first when it is down; the project remembers it. `ends`: the URL of the app's link that the question said this ends. */
   choose: (id: string, mode: ShareKind, ends: string | null, pane: PaneName | null) => Promise<void>;
   /** Sets how the project's other devices open it; null: ask. Throws to its caller, which shows the error in place. */
@@ -125,6 +129,7 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
   const dataRef = useRef(data);
   dataRef.current = data;
   const [question, setQuestion] = useState<Question | null>(null);
+  const [relaySetup, setRelaySetup] = useState(false);
   const [share, setShare] = useState<Record<string, ShareState>>({});
   const [credEdit, setCredEdit] = useState<Record<string, CredDraft>>({});
   const [shareRoute, setShareRoute] = useState<Record<string, string>>({});
@@ -263,6 +268,8 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
     press,
     ask: (id: string, about: Question['about'], pane: PaneName | null) => setQuestion({ id, about, pane }),
     closeQuestion: () => setQuestion(null),
+    openRelaySetup: () => setRelaySetup(true),
+    closeRelaySetup: () => setRelaySetup(false),
     choose: (id: string, mode: ShareKind, ends: string | null, pane: PaneName | null) => reach(id, pane, { mode, ends }),
     setOpenVia: async (id: string, mode: ShareKind | null) => {
       await api(appPath(id, 'open-via'), json('PUT', { mode }));
@@ -381,6 +388,6 @@ export function HubProvider({ watched = null, children }: { watched?: string | n
   }), [action, clearShare, press, reach, refresh, setShareFor, start]);
 
   const pinOrder = pinMove ? withMove(storedPins, pinMove) : storedPins;
-  const hub: Hub = { ...feed, data, question, share, credEdit, shareRoute, logs, settingsEdit, orderKey, reload, busy, acted, actionError, pinMove, pinOrder, ...actions };
+  const hub: Hub = { ...feed, data, question, relaySetup, share, credEdit, shareRoute, logs, settingsEdit, orderKey, reload, busy, acted, actionError, pinMove, pinOrder, ...actions };
   return <HubContext.Provider value={hub}>{children}</HubContext.Provider>;
 }

@@ -196,3 +196,28 @@ export interface CredDraft {
   auth?: boolean;
   tls?: boolean;
 }
+
+export interface RelayCommand {
+  platform: 'posix' | 'windows';
+  command: string;
+}
+
+/** How to start the host relay (src/relaySetup.js). `problem`: why there is no command. `folder`: where to run it, as code-hub sees it; null: anywhere. */
+export interface RelaySetup {
+  python: string;
+  projectsRoot: string;
+  checkout: string;
+  dataDir: string;
+  expectedDataDir: string;
+  problem: null | 'data-dir' | 'outside';
+  folder: string | null;
+  commands: RelayCommand[];
+}
+
+/** `GET api/relay`; `setup` is null on a plain host. */
+export interface RelayStatus {
+  state: 'off' | 'absent' | 'connecting' | 'retrying' | 'waiting' | 'up';
+  error: string | null;
+  addresses: string[];
+  setup: RelaySetup | null;
+}

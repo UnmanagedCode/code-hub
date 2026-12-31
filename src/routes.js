@@ -1,5 +1,7 @@
 import express from 'express';
 import * as appManager from './appManager.js';
+import * as hostRelay from './hostRelay.js';
+import { relaySetup } from './relaySetup.js';
 import * as mcp from './mcp.js';
 import { pageHostOf } from './access.js';
 import { refuseForeignWrites } from './requestOrigin.js';
@@ -37,6 +39,7 @@ export function buildRoutes() {
   r.put('/apps/:id/pin', wrap((req) => appManager.pinApp(req.params.id)));
   r.delete('/apps/:id/pin', wrap((req) => appManager.unpinApp(req.params.id)));
   r.post('/apps/:id/pin/move', wrap((req) => appManager.movePin(req.params.id, req.body)));
+  r.get('/relay', wrap(async () => ({ ...hostRelay.status(), setup: await relaySetup() })));
   r.put('/hub-settings', wrap((req) => appManager.setHubSettings(req.body)));
 
   // MCP tool-call bridge for code-conductor: unlike wrap()'s statusCode

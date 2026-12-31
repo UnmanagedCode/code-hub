@@ -79,6 +79,7 @@ export async function init() {
     await relayStore.ensureSecret();
   } catch (e) {
     console.error(`[hostRelay] ${e.message} — the host relay stays off`);
+    if (myGen === gen) error = e.message;
     return;
   }
   if (myGen !== gen || environment() === 'host') return;
