@@ -82,6 +82,14 @@ function hit(url, headers = {}) {
   });
 }
 
+// The fingerprint of the certificate served at host:port.
+function fingerprint(host, port) {
+  return new Promise((resolve, reject) => {
+    const sock = tls.connect({ host, port, rejectUnauthorized: false }, () => { resolve(sock.getPeerCertificate().fingerprint256); sock.destroy(); });
+    sock.on('error', reject);
+  });
+}
+
 const upWithHostUrl = (base, id = 'app') => waitFor(async () => (await tunnelOf(base, id))?.relay?.state === 'up', { timeout: 4000 });
 
 // Invariant (S1): with no relay configuration anywhere, a TLS LAN share of a
@@ -139,14 +147,15 @@ for (const env of ['container', 'wsl']) {
 
 // Invariant (S1/S5): a relay that starts AFTER a TLS share was made still
 // carries it — the listing turns to the host URL within seconds, and the
-// certificate is re-issued to cover the newly advertised address.
-test('W2: a relay started after the share picks it up, SAN included', async (t) => {
+// certificate served through the relay is the one the share already served.
+test('W2: a relay started after the share picks it up, with the same certificate', async (t) => {
   if (!requirePython(t)) return;
   if (!(await altLoopbackBindable())) { t.skip(`${ALT_LOOPBACK} is not bindable on this host (no loopback alias)`); return; }
   const { root, base } = await boot(t, { routes: [{ name: 'Main', path: '/' }, { name: 'Editor', path: '/edit' }] });
   const s = (await share(base, {})).body;
   assert.equal(s.relay, null, 'no relay yet');
   assert.equal(portOf(s.url), s.proxyPort);
+  const before = await fingerprint('127.0.0.1', s.proxyPort);
   await relayFor(t, { projectsRoot: root, advertise: ALT_LOOPBACK });
   const startedAt = Date.now();
   await upWithHostUrl(base);
@@ -161,11 +170,7 @@ test('W2: a relay started after the share picks it up, SAN included', async (t) 
     assert.equal(svg, await qrSvg(openUrl));
     assert.notEqual(svg, s.links[i].qrSvg);
   }
-  const san = await new Promise((resolve, reject) => {
-    const sock = tls.connect({ host: ALT_LOOPBACK, port: tunnel.relay.port, rejectUnauthorized: false }, () => { resolve(sock.getPeerCertificate().subjectaltname); sock.destroy(); });
-    sock.on('error', reject);
-  });
-  assert.ok(san.split(', ').includes(`IP Address:${ALT_LOOPBACK}`), san);
+  assert.equal(await fingerprint(ALT_LOOPBACK, tunnel.relay.port), before);
 });
 
 // Invariant: a share kept through a restart still follows the relay: one that comes

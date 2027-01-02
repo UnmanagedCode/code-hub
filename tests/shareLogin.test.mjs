@@ -2,17 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import net from 'node:net';
-import path from 'node:path';
 import { once } from 'node:events';
-import { spawn } from 'node:child_process';
-import { promises as fs, readFileSync } from 'node:fs';
+import { promises as fs } from 'node:fs';
 import { createServer } from '../server.js';
 import * as appManager from '../src/appManager.js';
 import { loginKeyFile } from '../src/loginKey.js';
-import { allocatePort, _setLocalIPv4sProbe } from '../src/net.js';
+import { _setLocalIPv4sProbe } from '../src/net.js';
 import {
-  mkRoot, rmRoot, mkProject, mkWorktree, fakeAppCmd, fakeCloudflaredBin, fakeTailscaleBin, fakeTailscalePortDir,
-  dataDirIn, nonEphemeralPort, FIXED_PORT_SKIP, ALT_LOOPBACK, altLoopbackBindable, REPO_ROOT,
+  mkRoot, rmRoot, mkProject, mkWorktree, fakeAppCmd, fakeCloudflaredBin, fakeTailscaleBin, hubs,
+  nonEphemeralPort, FIXED_PORT_SKIP, ALT_LOOPBACK, altLoopbackBindable,
 } from './helpers.mjs';
 
 // Logins across shares and across code-hub processes, over HTTP. Every share is
@@ -174,44 +172,6 @@ async function upgradeStatus(port, cookie) {
   const [first] = await once(socket, 'data');
   socket.destroy();
   return Number(first.toString().split(' ')[1]);
-}
-
-// Real `node server.js` processes on one data dir, all gone after `t`, with the app.
-async function hubs(t) {
-  const root = await mkRoot();
-  const running = [];
-  let live = null;
-  t.after(async () => {
-    if (live) await fetch(`${live}${appPath('app', '/stop')}`, { method: 'POST' }).catch(() => {});
-    try {
-      const st = JSON.parse(readFileSync(path.join(dataDirIn(root), 'state.json'), 'utf8'));
-      for (const rec of Object.values(st.apps ?? {})) if (rec?.pgid > 1) { try { process.kill(-rec.pgid, 'SIGKILL'); } catch { /* gone */ } }
-    } catch { /* no state */ }
-    for (const hub of running) await hub.kill();
-    await rmRoot(root);
-  });
-  const spawnHub = async () => {
-    const port = await allocatePort();
-    const env = {
-      ...process.env, PROJECTS_ROOT: root, CONDUCTOR_PLUGIN_DATA_DIR: dataDirIn(root),
-      CODEHUB_CLOUDFLARED_BIN: fakeCloudflaredBin, CODEHUB_TAILSCALE_BIN: fakeTailscaleBin,
-      FAKE_TAILSCALE_PORT_DIR: fakeTailscalePortDir(root), HOST: '127.0.0.1', PORT: String(port),
-    };
-    for (const k of ['CONDUCTOR_URL', 'CONDUCTOR_PLUGIN_ID', 'CONDUCTOR_PROJECT_DIR']) delete env[k];
-    const proc = spawn(process.execPath, [path.join(REPO_ROOT, 'server.js')], { env, stdio: ['ignore', 'pipe', 'inherit'] });
-    const exited = new Promise((r) => proc.once('exit', r));
-    const kill = async () => { proc.kill('SIGKILL'); await exited; };
-    running.push({ kill });
-    const base = `http://127.0.0.1:${port}`;
-    await new Promise((resolve, reject) => {
-      let buf = '';
-      proc.stdout.on('data', (d) => { buf += d; if (buf.includes(`code-hub listening on ${base}`)) resolve(); });
-      proc.once('exit', () => reject(new Error('hub exited before listening')));
-    });
-    live = base;
-    return { base, kill: async () => { live = null; await kill(); } };
-  };
-  return { root, spawnHub };
 }
 
 const sharedPort = async (base) => (await j(base, 'POST', appPath('app', '/share'), MODES.lan)).proxyPort;

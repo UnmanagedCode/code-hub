@@ -10,6 +10,7 @@ import * as conductorProjects from '../src/conductorProjects.js';
 import * as appSettings from '../src/appSettings.js';
 import * as hubSettings from '../src/hubSettings.js';
 import { HUB_SETTINGS_FILENAME } from '../src/hubSettings.js';
+import { allocatePort } from '../src/net.js';
 import { _setLinkCheck } from '../src/linkCheck.js';
 
 // A fake cloudflared's link answers nowhere, and no test uses the network.
@@ -571,4 +572,42 @@ export async function nonEphemeralPort(t) {
     return port;
   }
   throw new Error(`nonEphemeralPort: no free port found in ${PORT_PICK_ATTEMPTS} attempts`);
+}
+
+// Real `node server.js` processes on one data dir, all gone after `t`, with the app `app`.
+export async function hubs(t) {
+  const root = await mkRoot();
+  const running = [];
+  let live = null;
+  t.after(async () => {
+    if (live) await fetch(`${live}/api/apps/app/stop`, { method: 'POST' }).catch(() => {});
+    try {
+      const st = JSON.parse(readFileSync(path.join(dataDirIn(root), 'state.json'), 'utf8'));
+      for (const rec of Object.values(st.apps ?? {})) if (rec?.pgid > 1) { try { process.kill(-rec.pgid, 'SIGKILL'); } catch { /* gone */ } }
+    } catch { /* no state */ }
+    for (const hub of running) await hub.kill();
+    await rmRoot(root);
+  });
+  const spawnHub = async () => {
+    const port = await allocatePort();
+    const env = {
+      ...process.env, PROJECTS_ROOT: root, CONDUCTOR_PLUGIN_DATA_DIR: dataDirIn(root),
+      CODEHUB_CLOUDFLARED_BIN: fakeCloudflaredBin, CODEHUB_TAILSCALE_BIN: fakeTailscaleBin,
+      FAKE_TAILSCALE_PORT_DIR: fakeTailscalePortDir(root), HOST: '127.0.0.1', PORT: String(port),
+    };
+    for (const k of ['CONDUCTOR_URL', 'CONDUCTOR_PLUGIN_ID', 'CONDUCTOR_PROJECT_DIR']) delete env[k];
+    const proc = spawn(process.execPath, [path.join(REPO_ROOT, 'server.js')], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+    const exited = new Promise((r) => proc.once('exit', r));
+    const kill = async () => { proc.kill('SIGKILL'); await exited; };
+    running.push({ kill });
+    const base = `http://127.0.0.1:${port}`;
+    await new Promise((resolve, reject) => {
+      let buf = '';
+      proc.stdout.on('data', (d) => { buf += d; if (buf.includes(`code-hub listening on ${base}`)) resolve(); });
+      proc.once('exit', () => reject(new Error('hub exited before listening')));
+    });
+    live = base;
+    return { base, kill: async () => { live = null; await kill(); } };
+  };
+  return { root, spawnHub };
 }

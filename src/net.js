@@ -179,16 +179,16 @@ let interfaceIPv4sProbe = interfaceIPv4s;
 
 // Test seam: replace the os.networkInterfaces()-derived list localIPv4s()
 // starts from (`null` restores the real one), so app URLs, share binds and the
-// cert SAN all see the same addresses.
+// names of a new LAN certificate all see the same addresses.
 export function _setLocalIPv4sProbe(fn) { interfaceIPv4sProbe = fn ?? interfaceIPv4s; }
 
 // Non-internal IPv4 addresses the machine exposes (LAN access from a phone).
 // The `ip`/`ifconfig` shell-out fallback only runs when `lanFallback` is true —
 // it's for the LAN-share path (appManager.js), which needs a real LAN IP to
-// hand to another device (and, for LAN HTTPS, to put in the cert SAN); plain
+// hand to another device (and to name in a LAN certificate made now); plain
 // app-card URLs should reflect only what Node's os.networkInterfaces() sees.
-// Single source of truth for local IPs — used by both URL enumeration and the
-// self-signed cert's subjectAltName.
+// Single source of truth for local IPs — used by both URL enumeration and a new
+// LAN certificate's names (src/lanCert.js).
 export function localIPv4s({ lanFallback = false } = {}) {
   const ips = new Set(interfaceIPv4sProbe());
   if (ips.size === 0 && lanFallback) {

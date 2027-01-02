@@ -24,7 +24,7 @@ import { qrSvg } from './qr.js';
 import { headSha, currentBranch, lastCommitAt } from './git.js';
 import { startAuthProxy } from './authproxy.js';
 import { loginKey } from './loginKey.js';
-import { generateSelfSigned } from './selfsigned.js';
+import { lanCert } from './lanCert.js';
 import { isEmbedded, isHostConductorId, hostConductorPort, hostConductorDir, HOST_CONDUCTOR_ID } from './hostConductor.js';
 import * as conductorProjects from './conductorProjects.js';
 import * as appSettings from './appSettings.js';
@@ -1025,7 +1025,7 @@ export async function stop(id) {
 //   `auth: false` (LAN only) drops the gate entirely: no token/cookie/Basic,
 //   the proxy forwards every request/upgrade unconditionally and the share
 //   URL is the plain proxy URL. `tls` (LAN only, default on — see
-//   validateShareOptions) wraps the proxy in HTTPS with a per-share self-signed cert
+//   validateShareOptions) wraps the proxy in HTTPS with the app's self-signed cert
 //   so the LAN hop is encrypted; set it false for plain HTTP.
 // - 'tailscale': a Tailscale Funnel points at the auth proxy, publishing the
 //   node's MagicDNS name (https://<machine>.<tailnet>.ts.net) — public, and
@@ -1144,10 +1144,13 @@ async function shareRecord(id, op, { mode, auth, tls, funnelPort, pickPort }) {
   const markDefault = () => { if (creds.password) defaultPasswordShares.add(id); };
 
   if (mode === 'lan') {
-    replacePrevious();
     const useTls = tls; // validateShareOptions defaults it to on; the UI/API `tls` flag overrides
     const scheme = useTls ? 'https' : 'http';
-    const lanIps = localIPv4s({ lanFallback: true }); // one list for the cert SAN and the bind hosts
+    const lanIps = localIPv4s({ lanFallback: true });
+    // Before replacePrevious: a certificate that can't be read or stored fails
+    // this share and leaves the running one alone.
+    const tlsOpt = useTls ? await lanCert(id, [...new Set([...lanIps, ...hostRelay.addresses(), '127.0.0.1'])]) : null;
+    replacePrevious();
     // In a container or WSL 2 (NAT), the share is also exposed on the host's LAN address
     // through the host relay (see hostRelay.js), whenever a relay session is
     // up — now or later. A relay problem is reported on the share and never
@@ -1162,15 +1165,6 @@ async function shareRecord(id, op, { mode, auth, tls, funnelPort, pickPort }) {
     let fixedPortHolder = null;
     let tunnelRec; // the share's `tunnel`, which a restart moves to the new record
     try {
-      // Self-signed cert covering the LAN IPs, the relay's advertised host IPs
-      // and loopback, generated per share and held in memory only (via the
-      // proxy) — nothing on disk; regenerated when the relay advertises an
-      // address it lacks. Browsers show a one-time "not private" warning
-      // (self-signed); documented as a limitation.
-      let tlsOpt = null;
-      const sanIps = new Set([...lanIps, ...hostRelay.addresses(), '127.0.0.1']);
-      const makeCert = () => generateSelfSigned({ ipAddresses: [...sanIps], dnsNames: ['localhost'] });
-      if (useTls) tlsOpt = makeCert();
       // Same-port LAN share: measured on Linux, a proxy CAN bind
       // <lanIp>:<fixedPort> while the app holds 127.0.0.1:<fixedPort>, but NOT
       // while the app holds the wildcard (SO_REUSEADDR doesn't permit
@@ -1248,15 +1242,9 @@ async function shareRecord(id, op, { mode, auth, tls, funnelPort, pickPort }) {
       rec.tunnel = tunnelRec;
       // A relay change (session up or lost, port bound, addresses changed)
       // re-points the share's URLs — only while the app still holds this
-      // share, whichever record a restart has moved it to. The links and QRs follow them through linksFor's key; a new
-      // advertised address joins the certificate's SAN.
+      // share, whichever record a restart has moved it to. The links and QRs follow them through linksFor's key.
       onRelayChange = () => {
         if (store.apps[id]?.tunnel !== tunnelRec) return;
-        const missing = hostRelay.addresses().filter((ip) => !sanIps.has(ip));
-        if (useTls && missing.length) {
-          for (const ip of missing) sanIps.add(ip);
-          proxy.setTls(makeCert());
-        }
         Object.assign(tunnelRec, reach());
         persist().catch((e) => console.error(`[appManager] ${id}: persisting a relay change failed — ${e.message}`));
       };
