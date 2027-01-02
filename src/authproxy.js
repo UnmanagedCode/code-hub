@@ -139,7 +139,7 @@ function answerNotServing(req, res, setCookie) {
 // Start an auth proxy in front of the port `target()` returns, called on every
 // request and upgrade so that no port is kept past the app that held it; null
 // means the app isn't serving. Resolves once it is listening. Returns { port,
-// hosts, auth, username, password, token, setCredentials(), setAuth(), setTls(),
+// hosts, auth, username, password, token, setCredentials(), setAuth(),
 // dropConnections(), close() }.
 // The password is the caller's `password` (an app's default share login — see
 // appManager.share) or, when none is given, CSPRNG-generated; the token and the
@@ -349,12 +349,6 @@ export async function startAuthProxy(target, { username = 'hub', password = null
     // (appManager) persists the new state and only allows this for LAN shares
     // (every other kind is always gated).
     setAuth(enabled) { currentAuth = !!enabled; },
-    // Swaps the certificate for new TLS connections — no restart, so the
-    // share URL/token/proxy port never change. A no-op for a plain-HTTP proxy.
-    setTls({ key, cert }) {
-      if (!tls) return;
-      for (const s of servers) s.setSecureContext({ key, cert });
-    },
     // Ends every request and upgrade in flight to the app: one not yet answered
     // gets what `target()` calls for now, any other connection is cut.
     dropConnections() {

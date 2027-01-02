@@ -3,9 +3,8 @@ import crypto from 'node:crypto';
 // Generate a self-signed X.509 certificate with node:crypto only — no openssl
 // shell-out (not installed on the target device) and no dependency (keeps deps
 // at express+qrcode, per authproxy.js's note). Used to wrap LAN shares in TLS;
-// the cert is generated fresh per share and held in memory only (never written
-// to disk). Being self-signed, browsers show a one-time "not private" warning —
-// this is documented as a known limitation for LAN HTTPS.
+// src/lanCert.js keeps one per app. Being self-signed, browsers show a "not
+// private" warning — documented as a known limitation for LAN HTTPS.
 //
 // Certs are built by hand-encoding ASN.1 DER: node exposes key generation and
 // signing but no certificate builder, so we assemble the TBSCertificate
