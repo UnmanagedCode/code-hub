@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import tls from 'node:tls';
+import { formatWithOptions } from 'node:util';
 import { promises as fs } from 'node:fs';
 import { createServer } from '../server.js';
 import * as appManager from '../src/appManager.js';
@@ -76,10 +77,20 @@ async function boot(t, ids = ['app']) {
   return base;
 }
 
+// What the console prints through `methods`, with nothing inside an object cut off.
+const WHOLE = { depth: Infinity, maxArrayLength: Infinity, maxStringLength: Infinity };
 function capture(t, methods) {
   const lines = [];
-  for (const m of methods) t.mock.method(console, m, (...a) => { lines.push(a.map((x) => x?.stack ?? String(x)).join(' ')); });
+  for (const m of methods) t.mock.method(console, m, (...a) => { lines.push(formatWithOptions(WHOLE, ...a)); });
   return lines;
+}
+
+// Whether `text` holds any FRAGMENT characters in a row of the base64 in `pem`.
+const FRAGMENT = 12;
+function quotes(text, pem) {
+  const body = pem.replace(/-----[^-]+-----/g, '').replace(/\s/g, '');
+  for (let i = 0; i + FRAGMENT <= body.length; i++) if (text.includes(body.slice(i, i + FRAGMENT))) return true;
+  return false;
 }
 
 async function store(pem) {
@@ -126,6 +137,14 @@ test('another app and a worktree each have their own', async (t) => {
   assert.equal(seen.size, ids.length);
 });
 
+// Invariant: the certificate a worktree's share serves is the one in the file that docs/protocol.md tells the user to delete.
+test('a worktree keeps its certificate at the documented path', async (t) => {
+  const base = await boot(t, ['app:k']);
+  const served = await sharedFingerprint(base, 'app:k');
+  const pem = await fs.readFile(path.join(storeRoot(), 'lan-certs', 'app%3Ak.pem'), 'utf8');
+  assert.equal(new crypto.X509Certificate(pem).fingerprint256, served);
+});
+
 // Invariant: the stored key is readable by its owner only, whatever the umask.
 test('the key file is 0600', async (t) => {
   const base = await boot(t);
@@ -170,7 +189,7 @@ test('an unusable file is replaced once', async (t) => {
     await unshare(base);
     assert.equal(warnings.length, 1, name);
     assert.ok(warnings[0].includes(file), name);
-    assert.ok(!content.split('\n').some((line) => line && warnings[0].includes(line)), `${name}: the warning quotes the file`);
+    assert.ok(!quotes(warnings[0], content), `${name}: the warning quotes the file`);
   }
 });
 
